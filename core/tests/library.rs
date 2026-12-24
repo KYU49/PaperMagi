@@ -625,3 +625,41 @@ async fn creates_and_deletes_nested_labels() {
     assert_ne!(again, rna);
     assert!(search(&lib, Scope::Label(again), "").is_empty());
 }
+
+/// 登録済みの論文に追加するPDFは、本文がなければ本文、あれば補足資料になる。
+#[tokio::test]
+async fn attached_pdf_becomes_main_only_once() {
+    let s = memory();
+    let lib = device(&s).await;
+    let ris = "TY  - JOUR\nTI  - PDFのない論文\nDO  - 10.1234/papermagi.2026.001\nER  - \n";
+    assert_eq!(
+        lib.import_references(ris.as_bytes()).await.unwrap().added,
+        1
+    );
+
+    let c = lib
+        .prepare_import(fixture("paper.pdf"), "paper.pdf", None)
+        .await
+        .unwrap();
+    let d = c.duplicates[0].clone();
+    assert!(!d.has_main);
+    let to = ImportAction::MergeInto {
+        paper_id: d.paper_id,
+    };
+    let p = lib.commit_import(c, to).await.unwrap();
+    assert_eq!(p.files[0].role, FileRole::Main);
+    assert_eq!(p.biblio.title, "PDFのない論文");
+
+    let c = lib
+        .prepare_import(fixture("paper.pdf"), "paper.pdf", None)
+        .await
+        .unwrap();
+    assert!(c.duplicates[0].has_main);
+    let other = lib
+        .prepare_import(fixture("japanese.pdf"), "si.pdf", None)
+        .await
+        .unwrap();
+    let p = lib.commit_import(other, to).await.unwrap();
+    let roles: Vec<_> = p.files.iter().map(|f| f.role).collect();
+    assert_eq!(roles, [FileRole::Main, FileRole::Supporting]);
+}

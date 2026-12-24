@@ -62,6 +62,8 @@ pub struct Duplicate {
     pub paper_id: Uuid,
     pub title: String,
     pub in_trash: bool,
+    /// 本文のPDFがあるか。なければ、取り込むPDFを本文にできる。
+    pub has_main: bool,
     pub reasons: Vec<DuplicateReason>,
 }
 
@@ -75,6 +77,7 @@ pub enum ImportAction {
         role: FileRole,
     },
     /// 既存の論文にPDFを追加し、空いている書誌の項目も埋める。
+    /// 本文のPDFがなければ本文、あれば補足資料にする。
     MergeInto {
         paper_id: Uuid,
     },
@@ -713,12 +716,16 @@ impl Library {
             match self.repo.paper(id).await {
                 // 統合済みの論文は、統合先のほうが見つかる
                 Ok(p) if p.merged_into.is_some() => {}
-                Ok(p) => out.push(Duplicate {
-                    paper_id: id,
-                    title: p.biblio.title,
-                    in_trash: p.deleted_at.is_some(),
-                    reasons: vec![reason],
-                }),
+                Ok(p) => {
+                    let has_main = p.active_files().any(|f| f.role == FileRole::Main);
+                    out.push(Duplicate {
+                        paper_id: id,
+                        title: p.biblio.title,
+                        in_trash: p.deleted_at.is_some(),
+                        has_main,
+                        reasons: vec![reason],
+                    });
+                }
                 Err(Error::NotFound(_)) => {}
                 Err(e) => return Err(e),
             }

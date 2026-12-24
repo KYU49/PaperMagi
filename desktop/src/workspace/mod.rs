@@ -704,6 +704,12 @@ impl Workspace {
             return;
         };
         let c = list.remove(0);
+        if let Some(ImportAction::MergeInto { paper_id }) = action {
+            // 残りにも同じ論文があれば、次からは補足資料になる
+            let rest = list.iter_mut().flat_map(|c| &mut c.duplicates);
+            rest.filter(|d| d.paper_id == paper_id)
+                .for_each(|d| d.has_main = true);
+        }
         if list.is_empty() {
             self.modal = None;
         }

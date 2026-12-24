@@ -123,7 +123,7 @@ in_trash = "The existing paper is in the trash"
 remaining = "Remaining: %{n}"
 new = "Add as a separate paper"
 attach = "Attach as supporting information"
-merge = "Merge"
+attach_main = "Add as the PDF of this paper"
 skip = "Skip"
 same_pdf = "Not added because a PDF with the same content is already in the library"
 

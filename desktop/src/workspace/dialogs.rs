@@ -126,7 +126,6 @@ impl Workspace {
         let width = match modal {
             Modal::Cite(_) => 900.,
             Modal::Edit(_) => 720.,
-            Modal::Duplicates(_) => 680.,
             _ => 560.,
         };
         let mut card = div()
@@ -147,11 +146,12 @@ impl Workspace {
                     button(id, label, kind)
                         .on_click(cx.listener(move |this, _, _, cx| this.resolve_duplicate(a, cx)))
                 };
-                let attach = ImportAction::AttachTo {
-                    paper_id,
-                    role: FileRole::Supporting,
+                // 本文のPDFがまだなければ、本文として追加される
+                let attach = if d.has_main {
+                    tr!("duplicate.attach")
+                } else {
+                    tr!("duplicate.attach_main")
                 };
-                let merge = ImportAction::MergeInto { paper_id };
                 card.child(heading(tr!("duplicate.title")))
                     .child(tr!("duplicate.incoming", file = c.file_name))
                     .child(tr!("duplicate.existing", title = d.title))
@@ -166,22 +166,16 @@ impl Workspace {
                     .child(
                         buttons
                             .child(action(
+                                "attach",
+                                attach,
+                                Kind::Quiet,
+                                Some(ImportAction::MergeInto { paper_id }),
+                            ))
+                            .child(action(
                                 "new",
                                 tr!("duplicate.new"),
                                 Kind::Quiet,
                                 Some(ImportAction::CreateNew),
-                            ))
-                            .child(action(
-                                "attach",
-                                tr!("duplicate.attach"),
-                                Kind::Quiet,
-                                Some(attach),
-                            ))
-                            .child(action(
-                                "merge",
-                                tr!("duplicate.merge"),
-                                Kind::Quiet,
-                                Some(merge),
                             ))
                             .child(action("skip", tr!("duplicate.skip"), Kind::Primary, None)),
                     )

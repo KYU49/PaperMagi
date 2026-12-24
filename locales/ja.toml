@@ -124,7 +124,7 @@ in_trash = "登録済みの論文はゴミ箱にあります"
 remaining = "残り%{n}件"
 new = "別の論文として追加"
 attach = "補足資料として追加"
-merge = "登録済みの論文と統合"
+attach_main = "この論文のPDFとして追加"
 skip = "追加しない"
 same_pdf = "同じ内容のPDFが登録済みのため、追加しませんでした"
 
