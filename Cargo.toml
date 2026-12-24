@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["core", "cli"]
+members = ["core", "pdf", "cli", "desktop"]
+# Rust 1.97以前やGUIのない環境でも、coreとcliだけを普通にビルドできるようにする
+default-members = ["core", "pdf", "cli"]
 
 [workspace.package]
 version = "0.1.0"

@@ -5,6 +5,8 @@
 - 仕様: `docs/spec.md` / 決定の理由: `docs/decisions/` / 進み具合と残作業: `docs/roadmap.md`
 - 確認: `cargo test` と `cargo clippy --all-targets -- -D warnings`
 
+- 最初に `python tools/fetch_pdfium.py` を実行する（`papermagi-pdf` のテストに必要）
+- デスクトップ版: `cargo run -p papermagi-desktop -- <試験用フォルダ>`。最新の安定版のRustが必要。`cargo test` の対象には入らないので、変更したら `cargo clippy -p papermagi-desktop -- -D warnings` も実行し、画面で確かめる
 - Web版向けの確認: `cargo check -p papermagi-core --no-default-features --target wasm32-unknown-unknown`
 - **GitHub Actionsを使わない。** 使用量を節約するため、テストは手元で実行する。`.github/workflows` を追加しない。
 - 書誌取得の確認には、DOI `10.1038/nature12373` を使う。
@@ -24,3 +26,4 @@
 - コメント・ドキュメント・メッセージは日本語。
 - 「正本」という語は使わない（多義的なため）。「元データ」などと書く。
 - 仕様に関わる決定をしたら `docs/decisions/` に追加する。
+- UIのスレッドで時間のかかる処理をしない。`Workspace::run` か `Session::spawn` で別のスレッドに渡す。

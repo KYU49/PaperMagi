@@ -1,8 +1,9 @@
 //! PDFの解析（テキスト抽出と、注釈に影響されないハッシュ）。
 //!
-//! 表示と注釈の書き込みはPhase 2で扱う。
+//! 表示と、より正確なテキスト抽出は `papermagi-pdf`（pdfium）が受け持つ。
 
-use crate::model::Protection;
+use crate::{model::Protection, storage::MaybeSendSync};
+use async_trait::async_trait;
 use lopdf::{Dictionary, Document, Object};
 use sha2::{Digest, Sha256};
 use std::{
@@ -35,8 +36,25 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// PDFからページごとのテキストを取り出す。
+///
+/// デスクトップ版はpdfium（`papermagi-pdf`）を使う。指定しなければ、対応範囲の狭い内蔵の処理を使う。
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+pub trait TextExtractor: MaybeSendSync {
+    /// 取り出せなければ `None`。
+    async fn extract(&self, data: &[u8]) -> Option<Vec<String>>;
+}
+
 /// 壊れたPDFでもエラーにせず、分かった範囲を返す。取り込み自体は止めない。
 pub fn analyze(data: &[u8]) -> PdfAnalysis {
+    let mut a = analyze_structure(data);
+    a.pages = extract_builtin(data, a.protection);
+    a
+}
+
+/// テキスト以外を調べる。
+pub fn analyze_structure(data: &[u8]) -> PdfAnalysis {
     let (doc, protection) = open(data);
     let content_fingerprint = doc.as_ref().and_then(|d| {
         catch_unwind(AssertUnwindSafe(|| fingerprint(d)))
@@ -51,11 +69,29 @@ pub fn analyze(data: &[u8]) -> PdfAnalysis {
             .map(|d| d.get_pages().len() as u32)
             .filter(|n| *n > 0),
         protection,
-        pages: if protection == Protection::Locked {
-            vec![]
-        } else {
-            extract_pages(data)
-        },
+        pages: vec![],
+    }
+}
+
+/// 指定された処理を優先し、だめなら内蔵の処理でテキストを取り出す。
+pub async fn extract_text(
+    data: &[u8],
+    protection: Protection,
+    extractor: Option<&dyn TextExtractor>,
+) -> Vec<String> {
+    if let Some(x) = extractor
+        && let Some(pages) = x.extract(data).await
+    {
+        return pages;
+    }
+    extract_builtin(data, protection)
+}
+
+fn extract_builtin(data: &[u8], protection: Protection) -> Vec<String> {
+    if protection == Protection::Locked {
+        vec![]
+    } else {
+        extract_pages(data)
     }
 }
 
@@ -89,7 +125,7 @@ fn open(data: &[u8]) -> (Option<Document>, Protection) {
 }
 
 /// 既知の制限: pdf-extractは、日本語PDFの一部（`UniJIS-UCS2-H` などの定義済みCMapを使うもの）を
-/// 読めない。Phase 2でpdfiumを導入するときに置き換え、テキストのない論文は抽出し直す。
+/// 読めない。pdfiumを使える環境では [`TextExtractor`] で置き換える。
 fn extract_pages(data: &[u8]) -> Vec<String> {
     // pdf-extractは想定外のPDFでpanicすることがある
     match catch_unwind(|| pdf_extract::extract_text_from_mem_by_pages(data)) {

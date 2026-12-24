@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 papermagi-core = { path = "../core" }
+papermagi-pdf = { path = "../pdf" }
 clap = { version = "4", features = ["derive", "env"] }
 serde_json = "1"
 uuid = "1"

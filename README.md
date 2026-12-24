@@ -2,11 +2,22 @@
 
 自分のクラウド同期フォルダ（Google Drive / OneDrive / Dropboxなど）にデータを置く、論文管理ソフトです。開発者のサーバーにはデータを保存しません。
 
-現在はPhase 1（コア機能と動作確認用CLI）まで実装しています。画面はまだありません。進み具合は [docs/roadmap.md](docs/roadmap.md)、仕様は [docs/spec.md](docs/spec.md) にあります。
+画面での整理、PDFの表示、検索ができます。ハイライトやメモの書き込みは、まだできません。進み具合は [docs/roadmap.md](docs/roadmap.md)、仕様は [docs/spec.md](docs/spec.md) にあります。
 
-## 試す
+## デスクトップ版を動かす
 
-Rust 1.89以降が必要です。**最初は、同期フォルダではなく試験用の空のフォルダで試してください。**
+最新の安定版のRust（`rustup update stable`）とPythonが必要です。**最初は、同期フォルダではなく試験用の空のフォルダで試してください。**
+
+```sh
+python tools/fetch_pdfium.py    # 最初の1回だけ。PDFの表示に使う部品を取得する
+cargo run --release -p papermagi-desktop
+```
+
+Linuxでは、`libxkbcommon-dev` `libxkbcommon-x11-dev` `libwayland-dev` `libfontconfig-dev` とVulkanのドライバーも必要です。
+
+## コマンドで試す
+
+Rust 1.89以降で動きます。
 
 ```sh
 cargo build --release

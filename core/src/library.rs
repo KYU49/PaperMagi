@@ -10,7 +10,7 @@ use crate::{
     identifiers::{self, Identifier},
     metadata::{self, HttpClient},
     model::*,
-    pdf::{self, PdfAnalysis},
+    pdf::{self, PdfAnalysis, TextExtractor},
     repository::{Repository, layout},
     storage::{FileMeta, RelPath, StorageBackend},
     sync::{SyncCoordinator, conflict},
@@ -27,6 +27,7 @@ pub struct Library {
     sync: Arc<dyn SyncCoordinator>,
     cache: Mutex<Cache>,
     device_id: Uuid,
+    extractor: Option<Arc<dyn TextExtractor>>,
 }
 
 #[derive(Debug, Default)]
@@ -106,10 +107,17 @@ impl Library {
             sync,
             cache: Mutex::new(cache),
             device_id,
+            extractor: None,
         };
         lib.write_agents_md().await?;
         let report = lib.sync().await?;
         Ok((lib, report))
+    }
+
+    /// PDFのテキスト抽出に使う処理を指定する。
+    pub fn with_text_extractor(mut self, extractor: Arc<dyn TextExtractor>) -> Self {
+        self.extractor = Some(extractor);
+        self
     }
 
     pub fn repository(&self) -> &Repository {
@@ -499,7 +507,9 @@ impl Library {
         if !pdf::looks_like_pdf(&data) {
             return Err(Error::Pdf(format!("{file_name} はPDFではありません")));
         }
-        let analysis = pdf::analyze(&data);
+        let mut analysis = pdf::analyze_structure(&data);
+        analysis.pages =
+            pdf::extract_text(&data, analysis.protection, self.extractor.as_deref()).await;
         let doi = identifiers::detect_doi(&analysis.pages);
         let pmid = identifiers::detect_pmid(&analysis.pages);
         let id = doi
@@ -634,6 +644,47 @@ impl Library {
         self.save_paper(&mut paper).await?;
         self.reflect(written, vec![]).await?;
         Ok(paper)
+    }
+
+    /// テキストのないPDFから抽出し直す。抽出できた数を返す。
+    ///
+    /// 抽出の性能が上がったときや、テキストの同期に失敗したときのため。
+    pub async fn extract_missing_texts(&self) -> Result<usize> {
+        let mut count = 0;
+        for (file_id, paper_id, _) in self.cache_pdf_paths()? {
+            let paper = self.repo.paper(paper_id).await?;
+            let Some(f) = paper.active_files().find(|f| f.id == file_id) else {
+                continue;
+            };
+            let path = match f.role {
+                FileRole::Main => layout::text(paper_id),
+                FileRole::Supporting => layout::supporting_text(paper_id, file_id),
+            };
+            if f.protection == Protection::Locked
+                || self.repo.storage().metadata(&path).await?.is_some()
+            {
+                continue;
+            }
+            let Ok((data, _)) = self.read_pdf(f).await else {
+                continue;
+            };
+            let pages = pdf::extract_text(&data, f.protection, self.extractor.as_deref()).await;
+            if pages.iter().any(|p| !p.trim().is_empty()) {
+                let text = pages.join("\u{c}\n");
+                let meta = self
+                    .repo
+                    .storage()
+                    .write_atomic(&path, text.as_bytes())
+                    .await?;
+                self.reflect(vec![meta], vec![]).await?;
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    fn cache_pdf_paths(&self) -> Result<Vec<(Uuid, Uuid, String)>> {
+        self.cache().pdf_paths()
     }
 
     /// DOI / PMIDから、PDFのない論文を登録する。すでにあれば、その重複を返して登録しない。

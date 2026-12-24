@@ -13,6 +13,7 @@ use papermagi_core::{
     storage::{StorageBackend, local_fs::LocalFsBackend},
     sync::FolderSyncCoordinator,
 };
+use papermagi_pdf::PdfEngine;
 use std::{path::PathBuf, sync::Arc};
 use uuid::Uuid;
 
@@ -73,6 +74,8 @@ enum Command {
         #[arg(long)]
         apply: bool,
     },
+    /// 本文を取り出せていないPDFから、もう一度取り出す
+    ExtractMissing,
     /// 同期フォルダの変更を取り込む
     Sync,
     /// キャッシュDBの場所を表示する
@@ -107,6 +110,13 @@ async fn run(cli: Cli) -> Result<()> {
         paths::device_id(&data_dir)?,
     )
     .await?;
+    let lib = match PdfEngine::start() {
+        Ok(engine) => lib.with_text_extractor(Arc::new(engine)),
+        Err(e) => {
+            eprintln!("警告: {e}。日本語PDFの一部は本文を検索できません");
+            lib
+        }
+    };
     for e in &report.errors {
         eprintln!("警告: {e}");
     }
@@ -231,6 +241,12 @@ async fn run(cli: Cli) -> Result<()> {
                 } else {
                     "が対象です（--apply で実行）"
                 }
+            );
+        }
+        Command::ExtractMissing => {
+            println!(
+                "{}件の本文を取り出しました",
+                lib.extract_missing_texts().await?
             );
         }
         Command::Sync => print_report(&report),

@@ -1,0 +1,16 @@
+[package]
+name = "papermagi-pdf"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+papermagi-core = { path = "../core" }
+async-trait = "0.1"
+futures-channel = "0.3"
+pdfium-render = { version = "0.9.8", default-features = false, features = ["pdfium_latest", "thread_safe"] }
+regex = "1"
+thiserror = "2"
+
+[dev-dependencies]
+futures-executor = "0.3"
