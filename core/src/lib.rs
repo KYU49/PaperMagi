@@ -15,6 +15,7 @@
 
 pub mod agents_md;
 pub mod annotations;
+pub mod chat;
 pub mod citation;
 pub mod error;
 pub mod filename;

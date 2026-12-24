@@ -2,7 +2,7 @@
 
 自分のクラウド同期フォルダ（Google Drive / OneDrive / Dropboxなど）にデータを置く、論文管理ソフトです。開発者のサーバーにはデータを保存しません。
 
-画面での整理、PDFの表示と検索、ハイライトとメモができます。引用のコピーと、BibTeX・RIS・CSL-JSONの取り込みと書き出しもできます。ハイライトとメモはPDF自体に書き込むので、他のアプリでも見られます。進み具合は [docs/roadmap.md](docs/roadmap.md)、仕様は [docs/spec.md](docs/spec.md) にあります。
+画面での整理、PDFの表示と検索、ハイライトとメモができます。論文の内容について、手元のAI（llama-server、LM Studio、Ollamaなど）に質問できます。引用のコピーと、BibTeX・RIS・CSL-JSONの取り込みと書き出しもできます。ハイライトとメモはPDF自体に書き込むので、他のアプリでも見られます。進み具合は [docs/roadmap.md](docs/roadmap.md)、仕様は [docs/spec.md](docs/spec.md) にあります。
 
 ## デスクトップ版を動かす
 
@@ -42,6 +42,8 @@ $papermagi rename-pdfs                  # 既存のPDFの変更予定を見る�
 cargo build --release -p papermagi-mcp
 claude mcp add papermagi "<このフォルダ>/target/release/papermagi-mcp" -s user   # Claude Codeの場合
 ```
+
+`papermagi-mcp` をアプリと同じフォルダに置くと、設定の「AI」から登録用のコマンドをコピーできます。
 
 ## 開発
 

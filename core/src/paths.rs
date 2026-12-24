@@ -19,6 +19,12 @@ pub fn cache_path(data_dir: &Path, library_id: Uuid) -> PathBuf {
     data_dir.join(library_id.to_string()).join("cache.sqlite")
 }
 
+/// 論文についてのAIとの会話の保存先。
+pub fn chat_path(data_dir: &Path, library_id: Uuid, paper_id: Uuid) -> PathBuf {
+    let dir = data_dir.join(library_id.to_string()).join("chats");
+    dir.join(format!("{paper_id}.json"))
+}
+
 /// この端末のID。初回に作って保存する。
 pub fn device_id(data_dir: &Path) -> Result<Uuid> {
     let file = data_dir.join("device-id");

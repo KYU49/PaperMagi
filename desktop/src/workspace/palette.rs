@@ -187,6 +187,7 @@ impl Workspace {
             for (icon, name, side) in [
                 ("highlighter", tr!("reader.notes"), ReaderSide::Notes),
                 ("info", tr!("reader.info"), ReaderSide::Info),
+                ("sparkles", tr!("reader.ai"), ReaderSide::Ai),
             ] {
                 out.push(Item::new(icon, name, move |this, _, cx| {
                     this.show_side(side, cx)
@@ -233,7 +234,7 @@ impl Workspace {
                 this.choose_folder(cx)
             }),
             Item::new("settings", tr!("settings.title"), |this, w, cx| {
-                this.open_settings(w, cx)
+                this.open_settings(SettingsTab::General, w, cx)
             }),
         ]);
         let mut go = |icon, name: SharedString, scope| {

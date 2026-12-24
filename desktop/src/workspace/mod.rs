@@ -3,6 +3,8 @@
 //! いちばん左に固定した「論文リスト」と、開いた論文をタブで切り替える。論文を開いている間は
 //! 一覧を出さず、PDFを広く表示する。
 
+mod ai_settings;
+mod chat;
 mod cite;
 mod dialogs;
 mod edit;
@@ -37,7 +39,7 @@ use papermagi_core::{
 use papermagi_pdf::{PdfEngine, search::SearchOptions};
 use rust_i18n::t;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     future::Future,
     path::{Path, PathBuf},
     sync::Arc,
@@ -75,6 +77,13 @@ struct Detail {
 enum ReaderSide {
     Notes,
     Info,
+    Ai,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum SettingsTab {
+    General,
+    Ai,
 }
 
 struct Status {
@@ -122,8 +131,11 @@ enum Modal {
     },
     /// PDFの注釈の削除。
     DeleteNote(Entity<PdfView>, String),
+    ClearChat(Uuid),
     Settings {
+        tab: SettingsTab,
         template: String,
+        ai: Box<ai_settings::AiSettings>,
     },
     Marks(marks::MarkEditor),
     Cite(cite::CiteDialog),
@@ -183,6 +195,9 @@ pub struct Workspace {
 
     detail: Option<Detail>,
     reader_side: ReaderSide,
+    /// 読み込んだ、AIとの会話。
+    chats: HashMap<Uuid, chat::Chat>,
+    chat_input: Entity<TextareaState>,
     /// マークを選ぶメニューの対象と、出す位置。
     mark_menu: Option<(Vec<Uuid>, Point<Pixels>)>,
     /// 追加の方法を選ぶメニューを出す位置。
@@ -219,7 +234,21 @@ impl Workspace {
         let (list_search, label_input, pdf_search, template_input) =
             (input(), input(), input(), input());
         let identifiers_input = cx.new(|cx| TextareaState::new(window, cx));
+        let chat_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 8)
+                .submit_on_enter(true)
+        });
         let subscriptions = vec![
+            cx.subscribe_in(
+                &chat_input,
+                window,
+                |this, _, e: &InputEvent, window, cx| {
+                    if matches!(e, InputEvent::PressEnter { shift: false, .. }) {
+                        this.send_chat(window, cx);
+                    }
+                },
+            ),
             // 終了する前に、書き込み待ちの注釈をPDFに書き込む
             cx.on_app_quit(|this, cx| {
                 for t in &this.tabs {
@@ -317,6 +346,8 @@ impl Workspace {
             active: None,
             detail: None,
             reader_side: ReaderSide::Notes,
+            chats: HashMap::new(),
+            chat_input,
             mark_menu: None,
             import_menu: None,
             file_menu: None,
@@ -353,6 +384,9 @@ impl Workspace {
             tr!("import.example")
         );
         self.identifiers_input
+            .update(cx, |i, cx| i.set_placeholder(text, window, cx));
+        let text = tr!("ai.placeholder");
+        self.chat_input
             .update(cx, |i, cx| i.set_placeholder(text, window, cx));
     }
 
@@ -550,6 +584,7 @@ impl Workspace {
     }
 
     fn load_detail(&mut self, cx: &mut Context<Self>) {
+        self.load_chat(cx);
         let id = match self.active {
             Some(i) => Some(self.tabs[i].paper_id),
             None => self.selected.last().copied(),
@@ -981,6 +1016,7 @@ impl Workspace {
         for t in self.tabs.drain(..) {
             t.view.update(cx, |v, cx| v.close(cx));
         }
+        self.chats.clear();
         self.active = None;
     }
 

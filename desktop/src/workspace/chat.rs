@@ -1,0 +1,413 @@
+//! 開いている論文について、AIに質問する欄。
+
+use super::*;
+use crate::ai;
+use gpui_component::{
+    input::Textarea,
+    text::{TextView, TextViewState},
+};
+use papermagi_core::{
+    chat::{self, Delta, Finish, Message, Role},
+    repository::layout,
+};
+
+/// 裏の処理。捨てると止まる。
+struct Running {
+    abort: tokio::task::AbortHandle,
+    _task: Task<()>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.abort.abort();
+    }
+}
+
+struct Shown {
+    message: Message,
+    /// 回答を、Markdownとして表示する部品。
+    view: Option<Entity<TextViewState>>,
+}
+
+impl Shown {
+    fn new(message: Message, cx: &mut App) -> Self {
+        let view = (message.role == Role::Assistant)
+            .then(|| cx.new(|cx| TextViewState::markdown(&message.text, cx)));
+        Self { message, view }
+    }
+}
+
+/// 論文1件の会話。
+#[derive(Default)]
+pub(super) struct Chat {
+    messages: Vec<Shown>,
+    running: Option<Running>,
+    error: Option<SharedString>,
+    scroll: ScrollHandle,
+}
+
+impl Chat {
+    fn to_save(&self) -> Vec<Message> {
+        let messages = self.messages.iter().map(|m| m.message.clone());
+        messages.filter(|m| !m.text.is_empty()).collect()
+    }
+
+    /// 一番下を見ているか。読み返しているときは、回答が届いても動かさない。
+    fn at_bottom(&self) -> bool {
+        self.scroll.max_offset().y + self.scroll.offset().y < px(40.)
+    }
+}
+
+impl Workspace {
+    fn reading(&self) -> Option<Uuid> {
+        self.active.map(|i| self.tabs[i].paper_id)
+    }
+
+    /// 保存してある会話を読み込む。
+    pub(super) fn load_chat(&mut self, cx: &mut Context<Self>) {
+        let (Some(s), Some(id)) = (self.session.clone(), self.reading()) else {
+            return;
+        };
+        if self.reader_side != ReaderSide::Ai || self.chats.contains_key(&id) {
+            return;
+        }
+        let library = s.id;
+        self.run(
+            async move { ai::load(library, id) },
+            move |this, messages, cx| {
+                let same = this.session.as_ref().is_some_and(|s| s.id == library);
+                if same && !this.chats.contains_key(&id) {
+                    let messages = messages.into_iter().map(|m| Shown::new(m, cx)).collect();
+                    let chat = Chat {
+                        messages,
+                        ..Default::default()
+                    };
+                    chat.scroll.scroll_to_bottom();
+                    this.chats.insert(id, chat);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn save_chat(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let (Some(s), Some(chat)) = (self.session.clone(), self.chats.get(&id)) else {
+            return;
+        };
+        let (library, messages) = (s.id, chat.to_save());
+        self.run(
+            async move { ai::save(library, id, &messages) },
+            |this, result, cx| {
+                if let Err(e) = result {
+                    this.fail(e, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    /// 入力欄に書いた質問を送る。
+    pub(super) fn send_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let question = self.chat_input.read(cx).value().trim().to_owned();
+        if !question.is_empty() && self.ask(Some(question), cx) {
+            self.chat_input
+                .update(cx, |i, cx| i.set_value("", window, cx));
+        }
+    }
+
+    /// 質問する。`None` は、答えのなかった質問をもう一度送る。送れたら真を返す。
+    fn ask(&mut self, question: Option<String>, cx: &mut Context<Self>) -> bool {
+        let (Some(s), Some(id)) = (self.session.clone(), self.reading()) else {
+            return false;
+        };
+        let Some(chat) = self.chats.get_mut(&id).filter(|c| c.running.is_none()) else {
+            return false;
+        };
+        if let Some(text) = question {
+            let role = Role::User;
+            chat.messages.push(Shown::new(Message { role, text }, cx));
+        }
+        chat.error = None;
+        let messages = chat.to_save();
+        let config = self.config.ai.clone();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let answer = self.runtime.spawn(async move {
+            let repo = s.library.repository();
+            let paper = repo.paper(id).await?;
+            let text = repo.text(&layout::text(id)).await?;
+            let instructions = chat::instructions(&paper.biblio, text.as_deref())?;
+            let server = ai::ready_server(config).await?;
+            server
+                .ask(&instructions, &messages, |d| {
+                    let _ = tx.send(d);
+                })
+                .await
+        });
+        let abort = answer.abort_handle();
+        let task = cx.spawn(async move |this, cx| {
+            while let Some(first) = rx.recv().await {
+                // 1文字ずつ描き直さないように、少しためてから反映する
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+                let mut text = String::new();
+                let mut next = Some(first);
+                while let Some(d) = next {
+                    if let Delta::Text(t) = d {
+                        text.push_str(&t);
+                    }
+                    next = rx.try_recv().ok();
+                }
+                if !text.is_empty() {
+                    let _ = this.update(cx, |this, cx| this.extend_answer(id, &text, cx));
+                }
+            }
+            let result = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                let error = match result {
+                    Ok(Ok(Finish::Complete)) => None,
+                    Ok(Ok(Finish::Truncated)) => Some(tr!("ai.truncated")),
+                    Ok(Err(e)) => Some(e.to_string().into()),
+                    Err(e) => Some(tr!("common.failed", detail = e)),
+                };
+                this.finish_answer(id, error, cx);
+            });
+        });
+        if let Some(chat) = self.chats.get_mut(&id) {
+            chat.running = Some(Running { abort, _task: task });
+            chat.scroll.scroll_to_bottom();
+        }
+        self.save_chat(id, cx);
+        cx.notify();
+        true
+    }
+
+    fn extend_answer(&mut self, id: Uuid, text: &str, cx: &mut Context<Self>) {
+        let Some(chat) = self.chats.get_mut(&id) else {
+            return;
+        };
+        let follow = chat.at_bottom();
+        match chat.messages.last_mut() {
+            Some(Shown {
+                message,
+                view: Some(view),
+            }) => {
+                message.text.push_str(text);
+                view.update(cx, |v, cx| v.push_str(text, cx));
+            }
+            _ => {
+                let message = Message {
+                    role: Role::Assistant,
+                    text: text.into(),
+                };
+                chat.messages.push(Shown::new(message, cx));
+            }
+        }
+        if follow {
+            chat.scroll.scroll_to_bottom();
+        }
+        cx.notify();
+    }
+
+    fn finish_answer(&mut self, id: Uuid, error: Option<SharedString>, cx: &mut Context<Self>) {
+        if let Some(chat) = self.chats.get_mut(&id) {
+            chat.running = None;
+            chat.error = error;
+            if chat.at_bottom() {
+                chat.scroll.scroll_to_bottom();
+            }
+            self.save_chat(id, cx);
+            cx.notify();
+        }
+    }
+
+    /// 会話を消す。論文を完全に削除したときにも使う。
+    pub(super) fn clear_chats(&mut self, ids: Vec<Uuid>, cx: &mut Context<Self>) {
+        let Some(library) = self.session.as_ref().map(|s| s.id) else {
+            return;
+        };
+        for id in &ids {
+            self.chats.remove(id);
+        }
+        self.run(
+            async move { ids.iter().try_for_each(|id| ai::save(library, *id, &[])) },
+            |this, result, cx| {
+                if let Err(e) = result {
+                    this.fail(e, cx);
+                }
+                this.load_chat(cx);
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn render_chat(&self, cx: &mut Context<Self>) -> Div {
+        let base = div().size_full().flex().flex_col();
+        let (Some(id), theme) = (self.reading(), cx.theme()) else {
+            return base;
+        };
+        let Some(chat) = self.chats.get(&id) else {
+            return base;
+        };
+        let (muted, danger, bubble) = (theme.muted_foreground, theme.danger, theme.muted);
+        let running = chat.running.is_some();
+        let waiting = running
+            && chat
+                .messages
+                .last()
+                .is_none_or(|m| m.message.role == Role::User);
+        let model = match self.config.ai.model.as_str() {
+            "" => tr!("ai.auto_model"),
+            m => m.to_owned().into(),
+        };
+        let header = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(36.))
+            .px_1()
+            .child(
+                ui::choice_row("chat-model", None, cx)
+                    .min_w_0()
+                    .px_2()
+                    .text_color(muted)
+                    .child(div().truncate().child(model))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_settings(SettingsTab::Ai, window, cx)
+                    })),
+            )
+            .child(div().flex_1())
+            .when(!chat.messages.is_empty(), |d| {
+                d.child(
+                    icon_button("chat-clear", "trash", None, tr!("ai.clear"), cx).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.modal = Some(Modal::ClearChat(id));
+                            cx.notify();
+                        }),
+                    ),
+                )
+            });
+        let messages = chat.messages.iter().enumerate().map(|(i, m)| {
+            let Some(view) = &m.view else {
+                return div().flex().justify_end().child(
+                    div()
+                        .max_w(relative(0.9))
+                        .px_3()
+                        .py_2()
+                        .rounded(px(8.))
+                        .bg(bubble)
+                        .child(m.message.text.clone()),
+                );
+            };
+            let last = i + 1 == chat.messages.len();
+            div()
+                .child(TextView::new(view).selectable(true))
+                .when(!(running && last), |d| {
+                    let text = m.message.text.clone();
+                    d.child(
+                        div().flex().child(
+                            icon_button(("chat-copy", i), "copy", None, tr!("note.copy"), cx)
+                                .ml(px(-5.))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                                    this.say(tr!("cite.copied"), cx);
+                                })),
+                        ),
+                    )
+                })
+        });
+        let suggestions = chat.messages.is_empty().then(|| {
+            let list = [
+                tr!("ai.ask_summary"),
+                tr!("ai.ask_novelty"),
+                tr!("ai.ask_method"),
+                tr!("ai.ask_limits"),
+            ];
+            // 行の余白の分だけずらし、文字の左端をそろえる
+            div()
+                .flex()
+                .flex_col()
+                .ml(px(-8.))
+                .children(list.into_iter().enumerate().map(|(i, text)| {
+                    let question = text.to_string();
+                    ui::choice_row(("chat-suggestion", i), None, cx)
+                        .px_2()
+                        .child(text)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.ask(Some(question.clone()), cx);
+                        }))
+                }))
+        });
+        let unanswered = chat
+            .messages
+            .last()
+            .is_some_and(|m| m.message.role == Role::User);
+        let error = chat
+            .error
+            .as_ref()
+            .map(|e| div().text_color(danger).child(e.clone()));
+        let retry =
+            (unanswered && !running).then(|| {
+                div()
+                    .flex()
+                    .ml(px(-8.))
+                    .gap_2()
+                    .child(button("chat-retry", tr!("ai.retry"), Kind::Quiet).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            let _ = this.ask(None, cx);
+                        }),
+                    ))
+                    .child(
+                        button("chat-settings", tr!("ai.open_settings"), Kind::Quiet).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.open_settings(SettingsTab::Ai, window, cx)
+                            }),
+                        ),
+                    )
+            });
+        let send = if running {
+            icon_button("chat-stop", "circle-stop", None, tr!("ai.stop"), cx)
+                .on_click(cx.listener(move |this, _, _, cx| this.finish_answer(id, None, cx)))
+        } else {
+            icon_button("chat-send", "send-horizontal", None, tr!("ai.send"), cx)
+                .on_click(cx.listener(|this, _, window, cx| this.send_chat(window, cx)))
+        };
+        let border = cx.theme().border;
+        base.child(header)
+            .child(
+                div()
+                    .id("chat-messages")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&chat.scroll)
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .px_3()
+                    .pb_3()
+                    .children(suggestions)
+                    .children(messages)
+                    .when(waiting, |d| {
+                        d.child(div().text_color(muted).child(tr!("ai.waiting")))
+                    })
+                    .children(error)
+                    .children(retry),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_end()
+                    .gap_1()
+                    .p_2()
+                    .border_t_1()
+                    .border_color(border)
+                    .child(ime::field(
+                        &self.chat_input,
+                        Textarea::new(&self.chat_input),
+                    ))
+                    .child(send),
+            )
+    }
+}

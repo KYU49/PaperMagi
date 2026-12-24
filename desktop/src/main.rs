@@ -1,5 +1,6 @@
 //! PaperMagi デスクトップ版。
 
+mod ai;
 mod assets;
 mod config;
 mod ime;

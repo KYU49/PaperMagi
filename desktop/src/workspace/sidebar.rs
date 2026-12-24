@@ -478,9 +478,9 @@ impl Workspace {
                     )
                     .child(
                         icon_button("settings", "settings", None, tr!("settings.title"), cx)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.open_settings(window, cx)),
-                            ),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_settings(SettingsTab::General, window, cx)
+                            })),
                     ),
             )
     }

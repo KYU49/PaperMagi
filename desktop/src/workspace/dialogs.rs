@@ -1,6 +1,6 @@
 //! 画面の中央に出すダイアログ。
 
-use super::*;
+use super::{ai_settings::AiSettings, *};
 use gpui_component::{
     Disableable, Sizable,
     button::Button,
@@ -9,20 +9,31 @@ use gpui_component::{
 use papermagi_core::{filename, model::FileRole, repository::layout};
 
 impl Workspace {
-    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_settings(
+        &mut self,
+        tab: SettingsTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(s) = self.session.clone() else {
             return;
         };
         let input = self.template_input.clone();
         let handle = window.window_handle();
+        let ai = Box::new(AiSettings::new(&self.config.ai, window, cx));
         self.run(
             async move { s.library.repository().settings().await },
             move |this, result, cx| match result {
                 Ok(settings) => {
                     let template = settings.pdf_filename_template;
                     this.modal = Some(Modal::Settings {
+                        tab,
                         template: template.clone(),
+                        ai,
                     });
+                    if tab == SettingsTab::Ai {
+                        this.check_ai(cx);
+                    }
                     cx.defer(move |cx| {
                         let _ = handle.update(cx, |_, window, cx| {
                             input.update(cx, |i, cx| i.set_value(template, window, cx));
@@ -105,7 +116,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let (muted, danger, overlay) = (theme.muted_foreground, theme.danger, theme.overlay);
+        let (muted, overlay) = (theme.muted_foreground, theme.overlay);
         let buttons = div().flex().flex_wrap().justify_end().gap_2().pt_3();
         // 入力や閲覧の画面は、右上のアイコンで閉じる
         let closable = |s: SharedString| {
@@ -235,6 +246,7 @@ impl Workspace {
                     button("ok", tr!("list.purge"), Kind::Danger),
                     move |this, cx| {
                         this.selected.clear();
+                        this.clear_chats(ids.clone(), cx);
                         this.change_papers(
                             ids.clone(),
                             |s, id| async move { s.library.purge(id).await },
@@ -314,59 +326,44 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, _, cx| this.save_marks(cx))),
                     ),
                 ),
-            Modal::Settings { template } => {
-                let current = self.template_input.read(cx).value().to_string();
-                let valid = filename::resolve_template(&current);
-                // 選んでいる論文を例にする
-                let example = self.detail.as_ref().map(|d| &d.paper.biblio).and_then(|b| {
-                    let stem = filename::stem(valid.as_ref().ok()?, b, FileRole::Main).ok()?;
-                    let path = layout::pdf(&stem).ok()?;
-                    Some(tr!("settings.template_example", name = path.file_name()))
+            Modal::ClearChat(id) => {
+                let id = *id;
+                card.child(self.confirm(
+                    tr!("ai.clear_title"),
+                    None,
+                    button("ok", tr!("ai.clear"), Kind::Danger),
+                    move |this, cx| this.clear_chats(vec![id], cx),
+                    cx,
+                ))
+            }
+            Modal::Settings { tab, template, ai } => {
+                let tabs = [
+                    (
+                        "settings-general",
+                        tr!("settings.general"),
+                        SettingsTab::General,
+                    ),
+                    ("settings-ai", tr!("reader.ai"), SettingsTab::Ai),
+                ];
+                let tabs = tabs.map(|(id, label, to)| {
+                    ui::switch(id, label, to == *tab, cx).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            if let Some(Modal::Settings { tab, .. }) = &mut this.modal {
+                                *tab = to;
+                            }
+                            if to == SettingsTab::Ai {
+                                this.check_ai(cx);
+                            }
+                            cx.notify();
+                        },
+                    ))
                 });
                 card.child(closable(tr!("settings.title")))
-                    .child(ui::field_title(tr!("settings.language")).pt_0())
-                    .child(self.render_languages(cx))
-                    .child(ui::field_title(tr!("settings.pdf_name")))
-                    .children(filename::PRESETS.iter().map(|(_, t)| {
-                        ui::choice_row(*t, (*t == current).then_some(theme::PICKED), cx)
-                            .px_2()
-                            .child(describe_template(t))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.template_input
-                                    .update(cx, |i, cx| i.set_value(*t, window, cx));
-                                cx.notify();
-                            }))
-                    }))
-                    .child(div().pt_2().child(ime::field(
-                        &self.template_input,
-                        Input::new(&self.template_input).small(),
-                    )))
-                    .child(match &valid {
-                        Err(e) => div().text_xs().text_color(danger).child(e.to_string()),
-                        Ok(_) => div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(example.unwrap_or_default()),
+                    .child(div().flex().ml(px(-10.)).pb_2().children(tabs))
+                    .child(match tab {
+                        SettingsTab::General => self.render_general_settings(template, cx),
+                        SettingsTab::Ai => self.render_ai_settings(ai, cx),
                     })
-                    .child(
-                        buttons
-                            .child(
-                                button("template-new", tr!("settings.template_new"), Kind::Quiet)
-                                    .disabled(valid.is_err() || *template == current)
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| {
-                                            this.apply_template(false, cx)
-                                        }),
-                                    ),
-                            )
-                            .child(
-                                button("template-all", tr!("settings.template_all"), Kind::Primary)
-                                    .disabled(valid.is_err())
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.apply_template(true, cx)),
-                                    ),
-                            ),
-                    )
             }
         };
         div()
@@ -378,6 +375,60 @@ impl Workspace {
             .justify_center()
             .bg(overlay)
             .child(card)
+    }
+
+    fn render_general_settings(&self, template: &str, cx: &mut Context<Self>) -> Div {
+        let (muted, danger) = (cx.theme().muted_foreground, cx.theme().danger);
+        let buttons = div().flex().flex_wrap().justify_end().gap_2().pt_3();
+        let current = self.template_input.read(cx).value().to_string();
+        let valid = filename::resolve_template(&current);
+        // 選んでいる論文を例にする
+        let example = self.detail.as_ref().map(|d| &d.paper.biblio).and_then(|b| {
+            let stem = filename::stem(valid.as_ref().ok()?, b, FileRole::Main).ok()?;
+            let path = layout::pdf(&stem).ok()?;
+            Some(tr!("settings.template_example", name = path.file_name()))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(ui::field_title(tr!("settings.language")).pt_0())
+            .child(self.render_languages(cx))
+            .child(ui::field_title(tr!("settings.pdf_name")))
+            .children(filename::PRESETS.iter().map(|(_, t)| {
+                ui::choice_row(*t, (*t == current).then_some(theme::PICKED), cx)
+                    .px_2()
+                    .child(describe_template(t))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.template_input
+                            .update(cx, |i, cx| i.set_value(*t, window, cx));
+                        cx.notify();
+                    }))
+            }))
+            .child(div().pt_2().child(ime::field(
+                &self.template_input,
+                Input::new(&self.template_input).small(),
+            )))
+            .child(match &valid {
+                Err(e) => div().text_xs().text_color(danger).child(e.to_string()),
+                Ok(_) => div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(example.unwrap_or_default()),
+            })
+            .child(
+                buttons
+                    .child(
+                        button("template-new", tr!("settings.template_new"), Kind::Quiet)
+                            .disabled(valid.is_err() || template == current)
+                            .on_click(cx.listener(|this, _, _, cx| this.apply_template(false, cx))),
+                    )
+                    .child(
+                        button("template-all", tr!("settings.template_all"), Kind::Primary)
+                            .disabled(valid.is_err())
+                            .on_click(cx.listener(|this, _, _, cx| this.apply_template(true, cx))),
+                    ),
+            )
     }
 
     /// ダイアログを閉じるボタン。

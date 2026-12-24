@@ -205,7 +205,7 @@ Google DriveやOneDriveの同期フォルダ上でSQLite（特にWALモード）
 
   * **役割:** 現在開いている単一論文の内容に対する質問応答・要約に特化する（複数論文の横断調査は外部エージェントへ委譲し、アプリ内に複雑なRAG基盤は持たない）。
 
-  * **動作方式:** 開いている論文の抽出テキスト（`texts/<paper_id>.txt`）およびAbstractをそのままコンテキストとして、ローカルの **llama.cpp / llama-server**（Gemma 4 等のGGUFモデル）または OpenAI互換APIエンドポイントへ送信して回答を得る。
+  * **動作方式:** 開いている論文の抽出テキスト（`texts/<paper_id>.txt`）およびAbstractをそのままコンテキストとして、ローカルの **llama.cpp / llama-server**（Gemma 4 等のGGUFモデル）または OpenAI互換APIエンドポイントへ送信して回答を得る。PDFの右の欄を「注釈」「書誌情報」「AI」で切り替えて使う（`decisions/0015-ai-chat.md`）。
 
 ## 5. PDF閲覧・アノテーション・検索機能
 

@@ -40,4 +40,4 @@ uuid = { version = "1", features = ["js"] }
 [dev-dependencies]
 toml = "0.9"
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }

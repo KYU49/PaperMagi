@@ -1,4 +1,4 @@
-//! 論文を開いているときの画面。操作の帯、PDF、右側の注釈か書誌情報。
+//! 論文を開いているときの画面。操作の帯、PDF、右側の注釈か書誌情報かAI。
 
 use super::*;
 use crate::pdf_view::Tool;
@@ -18,6 +18,7 @@ pub(super) fn tools() -> [(&'static str, SharedString, Tool); 4] {
 impl Workspace {
     pub(super) fn show_side(&mut self, side: ReaderSide, cx: &mut Context<Self>) {
         self.reader_side = side;
+        self.load_chat(cx);
         cx.notify();
     }
 
@@ -26,8 +27,14 @@ impl Workspace {
         view: &Entity<PdfView>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let info = self.reader_side == ReaderSide::Info;
-        view.update(cx, |v, cx| v.set_show_notes(!info, cx));
+        // 注釈は、PDFの位置に合わせて並べるので、PDFの方で描く
+        let notes = self.reader_side == ReaderSide::Notes;
+        view.update(cx, |v, cx| v.set_show_notes(notes, cx));
+        let side = match self.reader_side {
+            ReaderSide::Notes => None,
+            ReaderSide::Info => Some(self.render_detail(cx).into_any_element()),
+            ReaderSide::Ai => Some(self.render_chat(cx).into_any_element()),
+        };
         div()
             .size_full()
             .flex()
@@ -40,17 +47,15 @@ impl Workspace {
                     .min_h_0()
                     .flex()
                     .child(div().flex_1().min_w_0().h_full().child(view.clone()))
-                    .when(info, |d| {
-                        d.child(
-                            div()
-                                .w(px(ui::DETAIL_WIDTH))
-                                .flex_none()
-                                .h_full()
-                                .border_l_1()
-                                .border_color(cx.theme().border)
-                                .child(self.render_detail(cx)),
-                        )
-                    }),
+                    .children(side.map(|side| {
+                        div()
+                            .w(px(ui::DETAIL_WIDTH))
+                            .flex_none()
+                            .h_full()
+                            .border_l_1()
+                            .border_color(cx.theme().border)
+                            .child(side)
+                    })),
             )
     }
 
@@ -154,6 +159,7 @@ impl Workspace {
             [
                 ("notes", tr!("reader.notes"), ReaderSide::Notes),
                 ("info", tr!("reader.info"), ReaderSide::Info),
+                ("ai", tr!("reader.ai"), ReaderSide::Ai),
             ]
             .map(|(id, label, side)| {
                 ui::switch(id, label, self.reader_side == side, cx)

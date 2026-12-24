@@ -1,10 +1,28 @@
 //! この端末だけの設定（同期しない）。
 
-use papermagi_core::paths;
+use papermagi_core::{chat, paths};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 const MAX_HISTORY: usize = 30;
+
+/// 論文についての質問に使うAI。APIキーはここに書かず、OSの保管庫に入れる。
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiConfig {
+    pub url: String,
+    /// 空なら、使えるものを自動で選ぶ。
+    pub model: String,
+}
+
+impl Default for AiConfig {
+    fn default() -> Self {
+        Self {
+            url: chat::DEFAULT_URL.into(),
+            model: String::new(),
+        }
+    }
+}
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -17,6 +35,7 @@ pub struct Config {
     pub citation_style: Option<String>,
     /// PDFを見開きで表示する。
     pub spread: bool,
+    pub ai: AiConfig,
     /// PDF内検索の履歴。新しい順。
     pub search_history: Vec<String>,
 }

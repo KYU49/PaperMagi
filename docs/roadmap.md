@@ -46,4 +46,7 @@
 - [ ] 取り込みの確認: Zotero、Mendeley、EndNoteから実際に書き出したファイル
 - [ ] 文献ファイルのキーワード、メモ、コレクション、PDFの取り込み
 - [x] MCPサーバー（`decisions/0014-mcp-server.md`）
-- [ ] 本文の翻訳、論文ごとのAIチャット
+- [x] 論文ごとのAIチャット（`decisions/0015-ai-chat.md`）
+- [ ] AIチャットの確認: 実際のモデル（llama-server、LM Studio、Ollama、OpenAI）との接続。模擬のサーバーでは確認済み
+- [ ] MCPサーバーの確認: Claude Codeなどでの実際の会話。登録と接続は確認済み
+- [ ] 本文の翻訳、モデルのダウンロード、llama-serverの起動

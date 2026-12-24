@@ -18,9 +18,12 @@ use std::{
     sync::Arc,
 };
 use tokio::{runtime::Handle, task::JoinHandle};
+use uuid::Uuid;
 
 pub struct Session {
     folder: PathBuf,
+    /// 同期フォルダのID。
+    pub id: Uuid,
     pub library: Library,
     /// pdfiumがなくても、一覧や書誌の整理はできるようにする。
     pub pdf: Option<PdfEngine>,
@@ -46,6 +49,7 @@ impl Session {
         }
         Ok(Self {
             folder: std::path::absolute(folder).unwrap_or_else(|_| folder.into()),
+            id: info.library_id,
             library,
             pdf,
             http: ReqwestClient::new(None).ok(),
