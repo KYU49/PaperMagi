@@ -32,6 +32,8 @@ pub enum PdfEvent {
     Notes(AnnotationSet),
     /// PDFに書き込めなかった理由。
     Failed(SharedString),
+    /// 注釈を削除しようとしている。確認してから [`PdfView::delete`] を呼ぶ。
+    Delete(String),
 }
 
 impl EventEmitter<PdfEvent> for PdfView {}
@@ -262,7 +264,23 @@ impl PdfView {
         }
     }
 
-    fn delete(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// 注釈の削除を確認する。まだ何も書いていないピンは、確認せずに消す。
+    fn ask_delete(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(a) = self.note(id) else { return };
+        let written = match self.ann.editor.as_ref().filter(|e| e.id == id) {
+            Some(e) => !e.input.read(cx).value().trim().is_empty(),
+            None => !a.note.trim().is_empty(),
+        };
+        if matches!(a.kind, AnnotationKind::Pin { .. }) && a.note.is_empty() && !written {
+            self.delete(id, cx);
+        } else {
+            self.ann.menu = None;
+            cx.emit(PdfEvent::Delete(id.to_owned()));
+            cx.notify();
+        }
+    }
+
+    pub fn delete(&mut self, id: &str, cx: &mut Context<Self>) {
         self.ann.menu = None;
         self.ann.editor.take_if(|e| e.id == id);
         self.change(id, |a| a.deleted_at = Some(now()), cx);
@@ -851,7 +869,7 @@ impl PdfView {
                                 tr!("note.delete"),
                                 cx,
                             )
-                            .on_click(cx.listener(move |this, _, _, cx| this.delete(&b, cx))),
+                            .on_click(cx.listener(move |this, _, _, cx| this.ask_delete(&b, cx))),
                         )
                 }
                 None => menu
@@ -918,7 +936,7 @@ impl PdfView {
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.delete(&id, cx);
+                            this.ask_delete(&id, cx);
                         }),
                     )
             };

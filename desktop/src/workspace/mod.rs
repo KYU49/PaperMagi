@@ -45,7 +45,10 @@ use std::{
 use tokio::runtime::Handle;
 use uuid::Uuid;
 
-actions!(papermagi, [FocusSearch, CloseTab, CopyReferences]);
+actions!(
+    papermagi,
+    [FocusSearch, CloseTab, CopyReferences, DeleteLabel]
+);
 
 struct Tab {
     paper_id: Uuid,
@@ -104,6 +107,9 @@ enum Modal {
         label: Uuid,
         name: SharedString,
     },
+    DeleteLabel(Uuid),
+    /// PDFの注釈の削除。
+    DeleteNote(Entity<PdfView>, String),
     Settings {
         template: String,
     },
@@ -145,6 +151,7 @@ pub struct Workspace {
     marks_closed: bool,
     labels_closed: bool,
     collapsed: HashSet<Uuid>,
+    new_label: Option<sidebar::NewLabel>,
     sort: (SortKey, bool),
     search_all: bool,
     selected: Vec<Uuid>,
@@ -270,6 +277,7 @@ impl Workspace {
             marks_closed: false,
             labels_closed: false,
             collapsed: HashSet::new(),
+            new_label: None,
             sort: DEFAULT_SORT,
             search_all: false,
             selected: vec![],
@@ -825,6 +833,10 @@ impl Workspace {
                             cx.notify();
                         }
                         PdfEvent::Failed(text) => this.fail(text, cx),
+                        PdfEvent::Delete(id) => {
+                            this.modal = Some(Modal::DeleteNote(view, id.clone()));
+                            cx.notify();
+                        }
                     })
                     .detach();
                     this.tabs.push(Tab {
@@ -1073,6 +1085,7 @@ impl Render for Workspace {
         let theme = cx.theme();
         div()
             .id("workspace")
+            .key_context("Workspace")
             .track_focus(&self.focus)
             .relative()
             .size_full()
@@ -1091,6 +1104,13 @@ impl Render for Workspace {
                 input.update(cx, |i, cx| i.focus(window, cx));
             }))
             .on_action(cx.listener(|this, _: &CopyReferences, _, cx| this.copy_references(cx)))
+            .on_action(cx.listener(|this, _: &DeleteLabel, _, cx| {
+                // 一覧でラベルを開いているときだけ。論文を読んでいる間は何もしない
+                if let (None, None, Scope::Label(id)) = (this.active, &this.modal, this.scope) {
+                    this.modal = Some(Modal::DeleteLabel(id));
+                    cx.notify();
+                }
+            }))
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
                 if let Some(i) = this.active {
                     this.close_tab(i, cx);

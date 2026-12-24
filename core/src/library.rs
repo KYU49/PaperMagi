@@ -1043,17 +1043,38 @@ impl Library {
         self.update_paper(id, |p| p.is_read_later = value).await
     }
 
-    /// `RNA/siRNA` のようなパスでラベルを付ける。ラベルがなければ作る。
-    pub async fn add_label(&self, id: Uuid, label_path: &str) -> Result<Uuid> {
+    /// `parent` の下にラベルを作る。同じ名前のラベルがあれば、それを返す。
+    pub async fn create_label(&self, parent: Option<Uuid>, label_path: &str) -> Result<Uuid> {
         let mut set = self.repo.labels().await?;
         let count = set.labels.len();
+        // 他の端末で親が削除されていたら、一番上に作る
+        let parent = parent.filter(|p| set.get(*p).is_some());
         let label = set
-            .ensure_path(label_path)
+            .ensure_path_in(parent, label_path)
             .ok_or_else(|| Error::Invalid(t!("error.empty_label").into_owned()))?;
         if set.labels.len() != count {
             let meta = self.repo.write_json(&layout::labels(), &set).await?;
             self.reflect(vec![meta], vec![]).await?;
         }
+        Ok(label)
+    }
+
+    /// ラベルを、その下のラベルも含めて削除する。論文は残る。
+    ///
+    /// 論文の `label_ids` は書き換えない。なくなったラベルのIDは、どの画面でも無視する。
+    pub async fn delete_label(&self, id: Uuid) -> Result<()> {
+        let mut set = self.repo.labels().await?;
+        if set.get(id).is_some() {
+            set.delete(id);
+            let meta = self.repo.write_json(&layout::labels(), &set).await?;
+            self.reflect(vec![meta], vec![]).await?;
+        }
+        Ok(())
+    }
+
+    /// `RNA/siRNA` のようなパスでラベルを付ける。ラベルがなければ作る。
+    pub async fn add_label(&self, id: Uuid, label_path: &str) -> Result<Uuid> {
+        let label = self.create_label(None, label_path).await?;
         self.update_paper(id, |p| {
             if !p.label_ids.contains(&label) {
                 p.label_ids.push(label);

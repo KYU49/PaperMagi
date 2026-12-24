@@ -20,6 +20,7 @@ pub const SELECTION: u32 = 0x2468cc;
 pub const LEADER: u32 = 0x858b90;
 const PAPER: u32 = 0xffffff;
 const DANGER: u32 = 0xb3261e;
+const DANGER_HOVER: u32 = 0x8f1e18;
 
 pub fn color(hex: u32) -> Hsla {
     rgb(hex).into()
@@ -73,6 +74,10 @@ pub fn init(cx: &mut App) {
     t.button_primary_foreground = paper;
     t.danger = color(DANGER);
     t.button_danger = t.danger;
+    // ボタンの背景は、こちらから決まる
+    t.tokens.button_danger = t.danger.into();
+    t.tokens.button_danger_hover = color(DANGER_HOVER).into();
+    t.tokens.button_danger_active = color(DANGER_HOVER).into();
     t.button_danger_foreground = paper;
     t.list_hover = hover;
     t.list_active = color(SELECTED);

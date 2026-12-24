@@ -17,7 +17,7 @@ use gpui_component::Root;
 use papermagi_pdf::PdfEngine;
 use pdf_view::{ClearSelection, CopySelection, Undo};
 use std::path::PathBuf;
-use workspace::{CloseTab, CopyReferences, FocusSearch, Workspace};
+use workspace::{CloseTab, CopyReferences, DeleteLabel, FocusSearch, Workspace};
 
 rust_i18n::i18n!("../locales", fallback = "en");
 
@@ -56,6 +56,12 @@ fn main() {
                     None,
                 ),
                 KeyBinding::new("escape", ClearSelection, Some("PdfView")),
+                // 範囲を `None` にすると、入力欄で文字を消す操作より優先されてしまう
+                KeyBinding::new(
+                    if mac { "backspace" } else { "delete" },
+                    DeleteLabel,
+                    Some("Workspace"),
+                ),
             ]);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {

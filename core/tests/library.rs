@@ -595,3 +595,33 @@ async fn label_counts_include_descendants() {
     assert_eq!((c.labels[&parent], c.labels[&child]), (2, 1));
     assert_eq!(c.unsorted, 0);
 }
+
+#[tokio::test]
+async fn creates_and_deletes_nested_labels() {
+    let s = memory();
+    let lib = device(&s).await;
+    let p = import(&lib, "paper.pdf").await;
+    let rna = lib.create_label(None, "RNA").await.unwrap();
+    let sirna = lib.create_label(Some(rna), "siRNA").await.unwrap();
+    // 同じ名前なら、増やさない
+    assert_eq!(lib.create_label(Some(rna), " siRNA ").await.unwrap(), sirna);
+    assert!(lib.create_label(Some(rna), " / ").await.is_err());
+    assert_eq!(lib.add_label(p.id, "RNA/siRNA/GalNAc").await.unwrap(), {
+        let set = lib.repository().labels().await.unwrap();
+        assert_eq!(set.descendants(rna).len(), 2);
+        set.descendants(sirna)[0]
+    });
+    let dna = lib.create_label(None, "DNA").await.unwrap();
+
+    lib.delete_label(rna).await.unwrap();
+    let set = lib.repository().labels().await.unwrap();
+    assert!(set.get(rna).is_none() && set.get(sirna).is_none());
+    assert!(set.get(dna).is_some());
+    // 論文は残り、ラベルなしに戻る
+    let c = lib.counts().unwrap();
+    assert_eq!((c.all, c.unsorted), (1, 1));
+    // 同じ名前で作り直しても、前の論文は付いてこない
+    let again = lib.create_label(None, "RNA").await.unwrap();
+    assert_ne!(again, rna);
+    assert!(search(&lib, Scope::Label(again), "").is_empty());
+}

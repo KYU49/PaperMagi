@@ -291,7 +291,14 @@ impl LabelSet {
 
     /// パスに対応するラベルを返す。途中も含めて、なければ作る。
     pub fn ensure_path(&mut self, path: &str) -> Option<Uuid> {
-        let mut parent = None;
+        self.ensure_path_in(None, path)
+    }
+
+    /// `parent` の下で、パスに対応するラベルを返す。途中も含めて、なければ作る。
+    pub fn ensure_path_in(&mut self, mut parent: Option<Uuid>, path: &str) -> Option<Uuid> {
+        if path.split('/').all(|s| s.trim().is_empty()) {
+            return None;
+        }
         for name in path.split('/').map(str::trim).filter(|s| !s.is_empty()) {
             let found = self
                 .labels
@@ -319,6 +326,33 @@ impl LabelSet {
             }));
         }
         parent
+    }
+
+    /// 子孫のラベル。別々の端末での編集が統合されて循環しても止まる。
+    pub fn descendants(&self, id: Uuid) -> Vec<Uuid> {
+        let mut found = vec![id];
+        let mut next = 0;
+        while let Some(parent) = found.get(next).copied() {
+            for l in &self.labels {
+                if l.deleted_at.is_none() && l.parent_id == Some(parent) && !found.contains(&l.id) {
+                    found.push(l.id);
+                }
+            }
+            next += 1;
+        }
+        found.split_off(1)
+    }
+
+    /// 子孫も含めて削除する。
+    pub fn delete(&mut self, id: Uuid) {
+        let mut ids = self.descendants(id);
+        ids.push(id);
+        for l in &mut self.labels {
+            if l.deleted_at.is_none() && ids.contains(&l.id) {
+                l.deleted_at = Some(now());
+                l.updated_at = touch(l.updated_at);
+            }
+        }
     }
 }
 

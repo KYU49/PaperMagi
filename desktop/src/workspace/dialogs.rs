@@ -69,6 +69,36 @@ impl Workspace {
         );
     }
 
+    /// 実行する前の確認。`ok` を押すと、閉じてから `run` を呼ぶ。
+    fn confirm(
+        &self,
+        title: SharedString,
+        body: Option<SharedString>,
+        ok: Button,
+        run: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(heading(title))
+            .children(body)
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .pt_3()
+                    .child(self.close_button(tr!("common.cancel"), cx))
+                    .child(ok.on_click(cx.listener(move |this, _, _, cx| {
+                        this.modal = None;
+                        run(this, cx);
+                        cx.notify();
+                    }))),
+            )
+    }
+
     pub(super) fn render_modal(
         &self,
         modal: &Modal,
@@ -76,15 +106,7 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let (muted, danger, overlay) = (theme.muted_foreground, theme.danger, theme.overlay);
-        let cancel = |cx: &Context<Self>| self.close_button(tr!("common.cancel"), cx);
         let buttons = div().flex().flex_wrap().justify_end().gap_2().pt_3();
-        let heading = |s: SharedString| {
-            div()
-                .pb_1()
-                .text_size(px(17.))
-                .font_weight(FontWeight::BOLD)
-                .child(s)
-        };
         // 入力や閲覧の画面は、右上のアイコンで閉じる
         let closable = |s: SharedString| {
             div()
@@ -213,39 +235,65 @@ impl Workspace {
                 ),
             Modal::ConfirmPurge(ids) => {
                 let ids = ids.clone();
-                card.child(heading(tr!("purge.title", n = ids.len())))
-                    .child(tr!("purge.body"))
-                    .child(buttons.child(cancel(cx)).child(
-                        button("purge-ok", tr!("list.purge"), Kind::Danger).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                this.modal = None;
-                                this.selected.clear();
-                                this.change_papers(
-                                    ids.clone(),
-                                    |s, id| async move { s.library.purge(id).await },
-                                    cx,
-                                );
-                            },
-                        )),
-                    ))
+                card.child(self.confirm(
+                    tr!("purge.title", n = ids.len()),
+                    Some(tr!("purge.body")),
+                    button("ok", tr!("list.purge"), Kind::Danger),
+                    move |this, cx| {
+                        this.selected.clear();
+                        this.change_papers(
+                            ids.clone(),
+                            |s, id| async move { s.library.purge(id).await },
+                            cx,
+                        );
+                    },
+                    cx,
+                ))
             }
             Modal::RemoveLabel { paper, label, name } => {
                 let (paper, label) = (*paper, *label);
-                card.child(heading(tr!("label.remove_title", name = name)))
-                    .child(buttons.child(cancel(cx)).child(
-                        button("remove-label", tr!("label.remove"), Kind::Primary).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.modal = None;
-                                this.change_papers(
-                                    vec![paper],
-                                    move |s, id| async move {
-                                        s.library.remove_label(id, label).await.map(drop)
-                                    },
-                                    cx,
-                                );
-                            }),
-                        ),
-                    ))
+                card.child(self.confirm(
+                    tr!("label.remove_title", name = name),
+                    None,
+                    button("ok", tr!("label.remove"), Kind::Primary),
+                    move |this, cx| {
+                        this.change_papers(
+                            vec![paper],
+                            move |s, id| async move {
+                                s.library.remove_label(id, label).await.map(drop)
+                            },
+                            cx,
+                        );
+                    },
+                    cx,
+                ))
+            }
+            Modal::DeleteLabel(id) => {
+                let id = *id;
+                let name = self.labels.path(id).unwrap_or_default();
+                let children = self.labels.descendants(id).len();
+                let body = if children > 0 {
+                    tr!("label.delete_children", n = children)
+                } else {
+                    tr!("label.delete_body")
+                };
+                card.child(self.confirm(
+                    tr!("label.delete_title", name = name.replace('/', " / ")),
+                    Some(body),
+                    button("ok", tr!("label.delete"), Kind::Danger),
+                    move |this, cx| this.delete_label(id, cx),
+                    cx,
+                ))
+            }
+            Modal::DeleteNote(view, id) => {
+                let (view, id) = (view.clone(), id.clone());
+                card.child(self.confirm(
+                    tr!("note.delete_title"),
+                    None,
+                    button("ok", tr!("note.delete"), Kind::Danger),
+                    move |_, cx| view.update(cx, |v, cx| v.delete(&id, cx)),
+                    cx,
+                ))
             }
             Modal::Cite(d) => card
                 .child(closable(tr!("cite.title")))
@@ -369,4 +417,12 @@ fn describe_template(t: &str) -> String {
         s = s.replace(&format!("{{{field}}}"), &t!(format!("field.{field}")));
     }
     s
+}
+
+fn heading(text: SharedString) -> Div {
+    div()
+        .pb_1()
+        .text_size(px(17.))
+        .font_weight(FontWeight::BOLD)
+        .child(text)
 }

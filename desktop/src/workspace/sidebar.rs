@@ -1,8 +1,125 @@
 //! 左の欄。分類、マーク、ラベルで一覧を絞り込む。
 
 use super::*;
+use gpui_component::{
+    Sizable,
+    input::{Escape, Input},
+};
+
+/// 名前を入力している、作りかけのラベル。
+pub(super) struct NewLabel {
+    parent: Option<Uuid>,
+    input: Entity<InputState>,
+    _subscription: Subscription,
+}
 
 impl Workspace {
+    /// ラベルの行の右端に置く、その下にラベルを追加するボタン。
+    fn add_label_button(&self, parent: Option<Uuid>, cx: &mut Context<Self>) -> Stateful<Div> {
+        icon_button("add-label", "plus", None, tr!("label.add"), cx)
+            .size(px(20.))
+            .min_w(px(20.))
+            .ml(px(4.))
+            .mr(px(-6.))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.start_label(parent, window, cx);
+            }))
+    }
+
+    fn start_label(&mut self, parent: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_label(cx);
+        self.labels_closed = false;
+        if let Some(id) = parent {
+            self.collapsed.remove(&id);
+        }
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr!("label.new_placeholder")));
+        let subscription = cx.subscribe_in(
+            &input,
+            window,
+            |this, _, e: &InputEvent, window, cx| match e {
+                InputEvent::PressEnter { .. } => {
+                    this.finish_label(cx);
+                    window.focus(&this.focus, cx);
+                }
+                InputEvent::Blur => this.finish_label(cx),
+                _ => {}
+            },
+        );
+        input.update(cx, |i, cx| i.focus(window, cx));
+        self.new_label = Some(NewLabel {
+            parent,
+            input,
+            _subscription: subscription,
+        });
+        cx.notify();
+    }
+
+    /// 入力された名前でラベルを作る。空なら何もしない。
+    fn finish_label(&mut self, cx: &mut Context<Self>) {
+        let Some(new) = self.new_label.take() else {
+            return;
+        };
+        cx.notify();
+        let name = new.input.read(cx).value().trim().to_owned();
+        let Some(s) = self.session.clone().filter(|_| !name.is_empty()) else {
+            return;
+        };
+        self.run(
+            async move { s.library.create_label(new.parent, &name).await },
+            |this, result, cx| match result {
+                Ok(_) => this.reload(cx),
+                Err(e) => this.fail(e, cx),
+            },
+            cx,
+        );
+    }
+
+    /// `parent` の下に作っている途中のラベルの入力欄。
+    fn new_label_row(
+        &self,
+        parent: Option<Uuid>,
+        depth: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let new = self.new_label.as_ref().filter(|n| n.parent == parent)?;
+        Some(
+            div()
+                .id("new-label")
+                .flex_none()
+                .pl(px(14. * depth as f32 + 20.))
+                .py(px(2.))
+                .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                    this.new_label = None;
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }))
+                .child(ime::field(&new.input, Input::new(&new.input).small())),
+        )
+    }
+
+    pub(super) fn delete_label(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        let parent = self.labels.get(id).and_then(|l| l.parent_id);
+        self.run(
+            async move { s.library.delete_label(id).await },
+            move |this, result, cx| match result {
+                Ok(()) => {
+                    // 開いているラベルがなくなるので、1つ上に移る
+                    if this.scope == Scope::Label(id) {
+                        this.select_scope(parent.map_or(Scope::All, Scope::Label), cx);
+                    }
+                    this.reload(cx);
+                }
+                Err(e) => this.fail(e, cx),
+            },
+            cx,
+        );
+    }
+
     fn scope_item(
         &self,
         name: SharedString,
@@ -58,6 +175,7 @@ impl Workspace {
         if depth > 20 {
             return;
         }
+        out.extend(self.new_label_row(parent, depth, cx));
         let children_of = |parent| {
             let labels = self.labels.labels.iter();
             labels.filter(move |l| l.deleted_at.is_none() && l.parent_id == parent)
@@ -72,6 +190,10 @@ impl Workspace {
             let id = l.id;
             let has_children = children_of(Some(id)).next().is_some();
             let open = !self.collapsed.contains(&id);
+            let naming = self
+                .new_label
+                .as_ref()
+                .is_some_and(|n| n.parent == Some(id));
             let path = self.labels.path(id).unwrap_or_default();
             let drop = cx.theme().drop_target;
             let toggle = has_children.then(|| {
@@ -98,6 +220,7 @@ impl Workspace {
                     self.is_browsing(Scope::Label(id)),
                     cx,
                 )
+                .child(self.add_label_button(Some(id), cx))
                 .drag_over::<DraggedPapers>(move |s, _, _, _| s.bg(drop))
                 .on_drop(cx.listener(move |this, papers: &DraggedPapers, _, cx| {
                     this.add_label(papers.0.clone(), path.clone(), cx);
@@ -106,7 +229,7 @@ impl Workspace {
                     cx.listener(move |this, _, _, cx| this.select_scope(Scope::Label(id), cx)),
                 ),
             );
-            if has_children && open {
+            if (has_children && open) || naming {
                 self.label_items(Some(id), depth + 1, out, cx);
             }
         }
@@ -166,6 +289,9 @@ impl Workspace {
             |this| this.labels_closed ^= true,
             cx,
         ));
+        if let Some(row) = items.pop() {
+            items.push(row.child(self.add_label_button(None, cx)));
+        }
         if !self.labels_closed {
             self.label_items(None, 0, &mut items, cx);
         }
