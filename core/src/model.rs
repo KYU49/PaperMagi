@@ -93,6 +93,9 @@ pub struct Biblio {
     pub authors: Vec<Author>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub container_title: Option<String>,
+    /// 略誌名（`Chem. Commun.` など）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container_title_short: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issued: Option<IssuedDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -130,6 +133,10 @@ impl Biblio {
         }
         fill(&mut self.csl_type, &other.csl_type);
         fill(&mut self.container_title, &other.container_title);
+        fill(
+            &mut self.container_title_short,
+            &other.container_title_short,
+        );
         fill(&mut self.issued, &other.issued);
         fill(&mut self.volume, &other.volume);
         fill(&mut self.issue, &other.issue);

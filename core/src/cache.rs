@@ -11,7 +11,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 /// テーブル定義を変えたら上げる。古いキャッシュは捨てて作り直す。
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 3;
 
 /// 外部のAIエージェントも読むので、変更したら `agents_md` の説明も直す。
 pub const SCHEMA: &str = "
@@ -265,6 +265,13 @@ impl Cache {
             )?;
         }
         let row = self.rowid(p.id)?;
+        // 略誌名でも検索できるようにする
+        let journal = [&b.container_title, &b.container_title_short]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
         self.db
             .execute("DELETE FROM meta_fts WHERE rowid = ?1", [row])?;
         self.db
@@ -275,7 +282,7 @@ impl Cache {
                 row,
                 text_index::index_text(&b.title),
                 text_index::index_text(&authors),
-                text_index::index_text(b.container_title.as_deref().unwrap_or_default()),
+                text_index::index_text(&journal),
                 text_index::index_text(b.abstract_text.as_deref().unwrap_or_default()),
             ])?;
         Ok(())

@@ -66,6 +66,7 @@ async fn registers_and_shows_paper_from_saved_response() {
     println!("題名      : {}", b.title);
     println!("著者      : {}", authors.join(", "));
     println!("掲載誌    : {}", show(&b.container_title));
+    println!("略誌名    : {}", show(&b.container_title_short));
     println!("出版日    : {:?}", b.issued);
     println!(
         "巻/号/頁  : {} / {} / {}",
@@ -99,6 +100,13 @@ async fn registers_and_shows_paper_from_saved_response() {
         })
         .unwrap();
     assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), [paper.id]);
+    if let Some(short) = &b.container_title_short {
+        let q = ListQuery {
+            search: short.clone(),
+            ..Default::default()
+        };
+        assert_eq!(lib.list(&q).unwrap().len(), 1, "略誌名で検索できる");
+    }
     // 同じDOIは二重に登録しない
     assert!(lib.add_by_identifier(&http, &id).await.unwrap().is_err());
 }

@@ -43,6 +43,7 @@ pub fn parse(body: &str) -> Result<Biblio> {
         title,
         authors,
         container_title: first("container-title"),
+        container_title_short: first("short-container-title"),
         issued,
         volume: text("volume"),
         issue: text("issue"),

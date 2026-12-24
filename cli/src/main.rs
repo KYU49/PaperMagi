@@ -212,7 +212,7 @@ async fn run(cli: Cli) -> Result<()> {
             };
             println!("現在の書式: {}\n\nプリセット:", s.pdf_filename_template);
             for (name, t) in filename::PRESETS {
-                println!("  {name:<26} {t}");
+                println!("  {name:<32} {t}");
             }
         }
         Command::RenamePdfs { apply } => {

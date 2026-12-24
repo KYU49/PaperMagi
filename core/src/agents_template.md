@@ -31,7 +31,7 @@
 
 `papers/<paper_id>.json`
 
-- `biblio`: `type`, `title`, `authors[]`（`family` / `given`、または `literal`）, `container_title`, `issued`（`year` / `month` / `day`）, `volume`, `issue`, `page`, `publisher`, `doi`, `pmid`, `abstract`。分からない項目は省略される
+- `biblio`: `type`, `title`, `authors[]`（`family` / `given`、または `literal`）, `container_title`, `container_title_short`（略誌名）, `issued`（`year` / `month` / `day`）, `volume`, `issue`, `page`, `publisher`, `doi`, `pmid`, `abstract`。分からない項目は省略される
 - `label_ids[]`, `is_favorite`, `is_read_later`（フラグは `true` のときだけある）
 - `files[]`: `id`, `role`（`main` / `supporting`）, `path`, `original_name`, `page_count`
 - `deleted_at` がある論文はゴミ箱の中にあるので、特に求められない限り除く。`files[]` と `annotations[]` の各項目も同じ

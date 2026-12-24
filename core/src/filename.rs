@@ -20,6 +20,14 @@ pub const PRESETS: &[(&str, &str)] = &[
         "author-year-journal-title",
         "[{author}_][{year}_][{journal}_]{title}",
     ),
+    (
+        "year-journal_short-title",
+        "[{year}_][{journal_short}_]{title}",
+    ),
+    (
+        "author-year-journal_short-title",
+        "[{author}_][{year}_][{journal_short}_]{title}",
+    ),
 ];
 
 pub const DEFAULT_TEMPLATE: &str = PRESETS[0].1;
@@ -30,7 +38,17 @@ const MAX_CHARS: usize = 120;
 const MAX_BYTES: usize = 200;
 
 const FIELDS: &[&str] = &[
-    "title", "year", "journal", "author", "authors", "volume", "issue", "page", "doi", "pmid",
+    "title",
+    "year",
+    "journal",
+    "journal_short",
+    "author",
+    "authors",
+    "volume",
+    "issue",
+    "page",
+    "doi",
+    "pmid",
 ];
 
 /// プリセット名なら書式に置き換え、書式として正しいか確かめる。
@@ -94,6 +112,11 @@ fn field(name: &str, b: &Biblio, title_chars: usize) -> String {
         "title" => b.title.clone(),
         "year" => b.issued.map(|d| d.year.to_string()).unwrap_or_default(),
         "journal" => opt(&b.container_title),
+        // 略誌名が分からなければ、正式な誌名を使う
+        "journal_short" => opt(&b
+            .container_title_short
+            .clone()
+            .or_else(|| b.container_title.clone())),
         "author" => b.authors.first().map(family).unwrap_or_default(),
         "authors" => match b.authors.as_slice() {
             [] => String::new(),
@@ -263,6 +286,25 @@ mod tests {
         assert_eq!(
             stem("{title}", &b, FileRole::Supporting).unwrap(),
             "siRNA- what's next-_SI"
+        );
+    }
+
+    #[test]
+    fn uses_short_journal_name_or_falls_back() {
+        let b = Biblio {
+            container_title: Some("Chemical Communications".into()),
+            ..biblio()
+        };
+        let p = "[{year}_][{journal_short}]";
+        assert_eq!(name(p, &b), "2024_Chemical Communications");
+        let b = Biblio {
+            container_title_short: Some("Chem. Commun.".into()),
+            ..b
+        };
+        assert_eq!(name(p, &b), "2024_Chem. Commun");
+        assert_eq!(
+            name("year-journal_short-title", &b),
+            "2024_Chem. Commun._siRNA- what's next-"
         );
     }
 

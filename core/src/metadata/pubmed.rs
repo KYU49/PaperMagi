@@ -94,15 +94,20 @@ pub fn parse(xml: &str, pmid: &str) -> Result<Biblio> {
         .and_then(text)
         .map(|d| d.to_lowercase());
 
+    let journal = |name| {
+        find(article, "Journal")
+            .and_then(|j| find(j, name))
+            .and_then(text)
+    };
+
     Ok(Biblio {
         csl_type: Some("article-journal".into()),
         title: get("ArticleTitle")
             .map(|t| t.trim_end_matches('.').to_owned())
             .ok_or_else(|| Error::MetadataParse("題名がない".into()))?,
         authors,
-        container_title: find(article, "Journal")
-            .and_then(|j| find(j, "Title"))
-            .and_then(text),
+        container_title: journal("Title"),
+        container_title_short: journal("ISOAbbreviation"),
         issued,
         volume: get("Volume"),
         issue: get("Issue"),
