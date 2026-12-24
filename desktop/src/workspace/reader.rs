@@ -150,7 +150,8 @@ impl Workspace {
                     cx,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_spread(cx))),
-            );
+            )
+            .child(self.render_translate_button(view, cx));
         bar.child(div().w(px(190.)).mx_3().child(ime::field(
             &self.pdf_search,
             Input::new(&self.pdf_search).small().cleanable(true),

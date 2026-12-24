@@ -21,6 +21,8 @@ pub const SELECTION: u32 = 0x2468cc;
 /// 注釈の引き出し線。
 pub const LEADER: u32 = 0x858b90;
 const PAPER: u32 = 0xffffff;
+/// 日本語の書体。
+pub const JAPANESE: &str = "Zen Kaku Gothic New";
 const DANGER: u32 = 0xb3261e;
 const DANGER_HOVER: u32 = 0x8f1e18;
 
@@ -121,7 +123,7 @@ pub fn set_language(locale: &str, cx: &mut App) {
             pick("Microsoft JhengHei UI", "PingFang TC", "Noto Sans CJK TC")
         }
         Some("zh") => pick("Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC"),
-        _ => "Zen Kaku Gothic New",
+        _ => JAPANESE,
     };
     Theme::global_mut(cx).font_family = family.into();
     cx.refresh_windows();

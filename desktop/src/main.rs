@@ -4,6 +4,7 @@ mod ai;
 mod assets;
 mod config;
 mod ime;
+mod llama;
 #[macro_use]
 mod locale;
 mod pdf_view;

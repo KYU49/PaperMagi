@@ -2,7 +2,7 @@
 
 自分のクラウド同期フォルダ（Google Drive / OneDrive / Dropboxなど）にデータを置く、論文管理ソフトです。開発者のサーバーにはデータを保存しません。
 
-画面での整理、PDFの表示と検索、ハイライトとメモができます。論文の内容について、手元のAI（llama-server、LM Studio、Ollamaなど）に質問できます。引用のコピーと、BibTeX・RIS・CSL-JSONの取り込みと書き出しもできます。ハイライトとメモはPDF自体に書き込むので、他のアプリでも見られます。進み具合は [docs/roadmap.md](docs/roadmap.md)、仕様は [docs/spec.md](docs/spec.md) にあります。
+画面での整理、PDFの表示と検索、ハイライトとメモができます。論文の内容について、手元のAI（llama-server、LM Studio、Ollamaなど）に質問できます。本文を日本語に翻訳して、PDF上で原文と切り替えられます。引用のコピーと、BibTeX・RIS・CSL-JSONの取り込みと書き出しもできます。ハイライトとメモはPDF自体に書き込むので、他のアプリでも見られます。進み具合は [docs/roadmap.md](docs/roadmap.md)、仕様は [docs/spec.md](docs/spec.md) にあります。
 
 ## デスクトップ版を動かす
 
@@ -14,6 +14,10 @@ cargo run --release -p papermagi-desktop
 ```
 
 Linuxでは、`libxkbcommon-dev` `libxkbcommon-x11-dev` `libwayland-dev` `libfontconfig-dev` とVulkanのドライバーも必要です。
+
+### 本文の翻訳
+
+[llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b13368)（b13368で確認）をダウンロードして展開し、設定の「翻訳」で `llama-server` の場所を選びます。翻訳モデル（PLaMo 3 Translate）は同じ画面からダウンロードできます。自分で用意したGGUFファイルを使うときは、入っているフォルダを「モデルの保存先」に指定します。
 
 ## コマンドで試す
 

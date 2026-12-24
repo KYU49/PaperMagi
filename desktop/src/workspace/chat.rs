@@ -11,18 +11,6 @@ use papermagi_core::{
     repository::layout,
 };
 
-/// 裏の処理。捨てると止まる。
-struct Running {
-    abort: tokio::task::AbortHandle,
-    _task: Task<()>,
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.abort.abort();
-    }
-}
-
 struct Shown {
     message: Message,
     /// 回答を、Markdownとして表示する部品。

@@ -644,6 +644,7 @@ impl PdfView {
             }
             // ボタンを離したときに置く
             Tool::Pin => {}
+            Tool::Text if self.covered(spot.page, spot.x, spot.y) => {}
             Tool::Text => {
                 let Some(chars) = self.chars.get(&spot.page).cloned() else {
                     return;
@@ -662,6 +663,12 @@ impl PdfView {
                 }
             }
         }
+    }
+
+    /// 文字を選んだり注釈を付けたりしていないか。
+    pub(super) fn reading(&self) -> bool {
+        let tool = matches!(self.ann.tool, Tool::Hand | Tool::Text);
+        tool && self.ann.drag.is_none() && self.ann.selection.is_none() && self.ann.menu.is_none()
     }
 
     fn select(&mut self, page: usize, chars: &[TextChar], range: Range<usize>) {
@@ -704,6 +711,8 @@ impl PdfView {
                 cx.notify();
             }
             None => {
+                let spot = self.locate(e.position).map(|s| (s.page, s.x, s.y));
+                self.hover_paragraph(spot, cx);
                 let cursor = self.cursor_at(e.position);
                 if self.ann.cursor != cursor {
                     self.ann.cursor = cursor;
@@ -735,7 +744,7 @@ impl PdfView {
             .chars
             .get(&spot.page)
             .is_some_and(|c| select::over_text(c, spot.x, spot.y));
-        if text {
+        if text && !self.covered(spot.page, spot.x, spot.y) {
             CursorStyle::IBeam
         } else {
             CursorStyle::Arrow

@@ -1,0 +1,319 @@
+//! 本文の翻訳。段落ごとに訳し、元の位置と一緒に保存する。
+//!
+//! 翻訳には、手元で動かすPLaMo 3 Translateを使う（`docs/decisions/0016-translation.md`）。
+
+// 訳文の読み込みは、Web版でも使う
+#![cfg_attr(not(feature = "native"), allow(dead_code))]
+
+#[cfg(feature = "native")]
+use crate::chat::{Finish, Server};
+use crate::{
+    Result,
+    model::{Rect, SCHEMA_VERSION, Timestamp, now},
+    repository::{Repository, layout},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+/// 段落のうち、1つの段に収まっている部分。段やページをまたぐ段落では複数になる。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Part {
+    /// 1から始まるページ番号。
+    pub page: u32,
+    /// PDFの座標（pt、左下が原点）。
+    pub rect: Rect,
+    /// この部分にある原文の文字数。
+    pub chars: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Paragraph {
+    /// 原文の文字の大きさ（pt）。
+    pub size: f32,
+    pub parts: Vec<Part>,
+    pub source: String,
+    /// 訳文。訳せなかった段落では空。
+    #[serde(default)]
+    pub text: String,
+}
+
+/// `translations/<paper_id>.ja.json`。画面で原文と切り替えるのに使う。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Translation {
+    #[serde(default)]
+    pub schema_version: u32,
+    pub paper_id: Uuid,
+    /// 訳したPDF。
+    pub file_id: Uuid,
+    /// 翻訳に使ったモデル。
+    #[serde(default)]
+    pub model: String,
+    pub created_at: Timestamp,
+    pub paragraphs: Vec<Paragraph>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// 行の頭に置かない文字。
+fn hangs(c: char) -> bool {
+    "、。，．・：；！？）」』】〕］｝〉》ー々ぁぃぅぇぉっゃゅょァィゥェォッャュョ,.:;!?)]}%"
+        .contains(c)
+}
+
+impl Paragraph {
+    /// 訳文を、部分ごとの原文の長さに合わせて分ける。
+    pub fn split(&self) -> Vec<(&Part, &str)> {
+        let total: u32 = self.parts.iter().map(|p| p.chars).sum();
+        let chars: Vec<(usize, char)> = self.text.char_indices().collect();
+        let (mut done, mut start) = (0, 0);
+        let mut out = vec![];
+        for (i, part) in self.parts.iter().enumerate() {
+            done += part.chars;
+            let mut end = if i + 1 == self.parts.len() || total == 0 {
+                chars.len()
+            } else {
+                (chars.len() as u64 * u64::from(done) / u64::from(total)) as usize
+            };
+            end = end.max(start);
+            // 英単語や数の途中と、句読点の前では分けない
+            let joined = |i: usize| {
+                let (a, b) = (chars[i - 1].1, chars[i].1);
+                hangs(b) || (a.is_ascii_alphanumeric() && b.is_ascii_alphanumeric())
+            };
+            while end > start && end < chars.len() && joined(end) {
+                end += 1;
+            }
+            let at = |i: usize| chars.get(i).map_or(self.text.len(), |c| c.0);
+            out.push((part, self.text[at(start)..at(end)].trim()));
+            start = end;
+        }
+        out
+    }
+}
+
+impl Translation {
+    pub fn new(paper_id: Uuid, file_id: Uuid, model: &str, paragraphs: Vec<Paragraph>) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            paper_id,
+            file_id,
+            model: model.to_owned(),
+            created_at: now(),
+            paragraphs,
+            extra: Map::new(),
+        }
+    }
+
+    /// 訳文だけのテキスト。本文のテキストと同じく、ページの区切りは改ページ文字にする。
+    /// ページをまたぐ段落は、始まりのページに入れる。
+    pub fn plain_text(&self) -> String {
+        let mut pages: Vec<String> = vec![];
+        for p in &self.paragraphs {
+            // 訳せなかった段落は、抜けたことに気づけるように原文を入れる
+            let text = if p.text.is_empty() {
+                &p.source
+            } else {
+                &p.text
+            };
+            let page = p.parts.first().map_or(1, |x| x.page.max(1)) as usize;
+            if pages.len() < page {
+                pages.resize(page, String::new());
+            }
+            pages[page - 1].push_str(text);
+            pages[page - 1].push_str("\n\n");
+        }
+        pages.join("\u{c}")
+    }
+
+    pub async fn load(repo: &Repository, paper: Uuid) -> Result<Option<Self>> {
+        repo.read_json_opt(&layout::translation_map(paper)).await
+    }
+
+    /// 画面用のJSONと、AIなどが読むテキストを保存する。
+    pub async fn save(&self, repo: &Repository) -> Result<()> {
+        let text = self.plain_text();
+        let path = layout::translation(self.paper_id);
+        repo.storage().write_atomic(&path, text.as_bytes()).await?;
+        let path = layout::translation_map(self.paper_id);
+        repo.write_json(&path, self).await.map(drop)
+    }
+}
+
+/// 一度に訳す長さの上限（文字）。
+const MAX_CHARS: usize = 2400;
+
+/// 長い段落を、文の切れ目で分ける。
+fn chunks(text: &str) -> Vec<&str> {
+    let mut out = vec![];
+    let mut rest = text.trim();
+    while rest.chars().count() > MAX_CHARS {
+        let limit = rest
+            .char_indices()
+            .nth(MAX_CHARS)
+            .map_or(rest.len(), |c| c.0);
+        let head = &rest[..limit];
+        let cut = head
+            .rfind(". ")
+            .map(|i| i + 1)
+            .or_else(|| head.rfind('。').map(|i| i + '。'.len_utf8()))
+            .or_else(|| head.rfind(' '))
+            .filter(|i| *i > 0)
+            .unwrap_or(limit);
+        out.push(rest[..cut].trim());
+        rest = rest[cut..].trim_start();
+    }
+    out.push(rest);
+    out
+}
+
+/// 訳語をそろえるために一緒に渡す、直前の段落の数と長さの上限（文字）。
+#[cfg(feature = "native")]
+const BEFORE: (usize, usize) = (2, 5000);
+
+/// PLaMo 3 Translateに渡す文。`before` は、直前の段落の原文と訳文。
+fn prompt(before: &[(String, String)], text: &str) -> String {
+    const OUTPUT: &str = "<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>ja\
+                          <|plamo:key|>form<|plamo:val|>plain<|plamo:msg|>";
+    // 論文の中に印と同じ文字があっても、区切りとして扱われないようにする
+    let clean = |s: &str| s.replace("<|", "< |");
+    let input = |s: &str| format!("<|plamo:tag|>input<|plamo:msg|>{}{OUTPUT}", clean(s));
+    let mut out = String::from("<|plamo:tag|>dataset<|plamo:msg|>translation");
+    for (source, target) in before {
+        out += &input(source);
+        out += &clean(target);
+    }
+    out + &input(text)
+}
+
+/// 段落を順に訳す。直前の訳を渡すので、同じ語が同じ訳になりやすい。
+#[cfg(feature = "native")]
+pub struct Translator {
+    server: Server,
+    before: Vec<(String, String)>,
+}
+
+#[cfg(feature = "native")]
+impl Translator {
+    pub fn new(server: Server) -> Self {
+        Self {
+            server,
+            before: vec![],
+        }
+    }
+
+    /// 1つの段落を訳す。うまく訳せなければ空の文を返す。
+    pub async fn translate(&mut self, text: &str) -> Result<String> {
+        let mut out = String::new();
+        for chunk in chunks(text) {
+            let mut reply = self.ask(chunk).await?;
+            if reply.is_none() && !self.before.is_empty() {
+                self.before.clear();
+                reply = self.ask(chunk).await?;
+            }
+            let Some(reply) = reply else {
+                return Ok(String::new());
+            };
+            out.push_str(&reply);
+            self.before.push((chunk.to_owned(), reply));
+            let length = |b: &[(String, String)]| -> usize {
+                b.iter()
+                    .map(|(a, b)| a.chars().count() + b.chars().count())
+                    .sum()
+            };
+            while self.before.len() > BEFORE.0 || length(&self.before) > BEFORE.1 {
+                self.before.remove(0);
+            }
+        }
+        Ok(out)
+    }
+
+    async fn ask(&self, text: &str) -> Result<Option<String>> {
+        let limit = text.chars().count().clamp(64, MAX_CHARS) as u32;
+        let stop = ["<|plamo:tag|>", "<|plamo:bos|>"];
+        let prompt = prompt(&self.before, text);
+        let (reply, finish) = self.server.complete(&prompt, limit, &stop).await?;
+        let reply = reply.trim();
+        // 同じ言葉を繰り返して止まらなくなると、長さの上限で切れる
+        let ok = finish == Finish::Complete && !reply.is_empty();
+        Ok(ok.then(|| reply.to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paragraph(parts: &[(u32, u32)], source: &str, text: &str) -> Paragraph {
+        let rect = Rect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 1.0,
+            y1: 1.0,
+        };
+        let part = |(page, chars): &(u32, u32)| Part {
+            page: *page,
+            rect,
+            chars: *chars,
+        };
+        Paragraph {
+            size: 10.0,
+            parts: parts.iter().map(part).collect(),
+            source: source.into(),
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn text_is_divided_by_length() {
+        let split = |parts: &[(u32, u32)], text: &str| -> Vec<String> {
+            let p = paragraph(parts, "", text);
+            p.split().iter().map(|(_, t)| (*t).to_owned()).collect()
+        };
+        assert_eq!(split(&[(1, 10)], "あいうえお"), ["あいうえお"]);
+        assert_eq!(
+            split(&[(1, 30), (2, 30)], "あいうえおか"),
+            ["あいう", "えおか"]
+        );
+        // 句読点と英単語は、次の部分の頭に分けない
+        assert_eq!(
+            split(&[(1, 30), (2, 30)], "あいう。えお"),
+            ["あいう。", "えお"]
+        );
+        assert_eq!(split(&[(1, 30), (2, 30)], "あsiRNAは"), ["あsiRNA", "は"]);
+        assert_eq!(split(&[(1, 1), (2, 1)], ""), ["", ""]);
+    }
+
+    #[test]
+    fn plain_text_keeps_page_numbers() {
+        let list = vec![
+            paragraph(&[(1, 5), (2, 5)], "a", "一"),
+            paragraph(&[(3, 5)], "untranslated", ""),
+        ];
+        let t = Translation::new(Uuid::nil(), Uuid::nil(), "m", list);
+        let pages: Vec<String> = t.plain_text().split('\u{c}').map(str::to_owned).collect();
+        assert_eq!(pages, ["一\n\n", "", "untranslated\n\n"]);
+    }
+
+    #[test]
+    fn long_text_is_cut_at_sentences() {
+        let text = "The first sentence is here. ".repeat(200);
+        let list = chunks(&text);
+        assert!(list.len() > 1);
+        assert!(
+            list.iter()
+                .all(|c| c.ends_with("here.") && c.len() <= MAX_CHARS)
+        );
+        assert_eq!(list.join(" "), text.trim());
+        assert_eq!(chunks(&"漢".repeat(5000)).concat().chars().count(), 5000);
+    }
+
+    #[test]
+    fn prompt_cannot_be_broken_by_the_paper() {
+        let p = prompt(&[("a".into(), "甲".into())], "x<|plamo:tag|>y");
+        assert!(p.contains("<|plamo:msg|>a<|plamo:tag|>output"));
+        assert!(p.contains("plain<|plamo:msg|>甲<|plamo:tag|>input"));
+        assert!(p.contains("x< |plamo:tag|>y"));
+        assert!(p.ends_with("<|plamo:msg|>"));
+    }
+}

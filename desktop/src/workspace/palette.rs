@@ -179,7 +179,24 @@ impl Workspace {
                 tr!("reader.spread"),
                 |this, _, cx| this.toggle_spread(cx),
             ));
-            if view.read(cx).has_outline() {
+            let v = view.read(cx);
+            if let Some(on) = v.shows_translation() {
+                let name = if on {
+                    tr!("translate.original")
+                } else {
+                    tr!("translate.show")
+                };
+                out.push(Item::new("languages", name, |this, w, cx| {
+                    this.toggle_translation(w, cx)
+                }));
+                let id = v.paper_id;
+                out.push(Item::new(
+                    "languages",
+                    tr!("translate.again"),
+                    move |this, w, cx| this.translate(vec![id], true, w.window_handle(), cx),
+                ));
+            }
+            if v.has_outline() {
                 out.push(on_view("list", tr!("reader.outline"), |v, cx| {
                     v.toggle_outline(cx)
                 }));
@@ -207,6 +224,16 @@ impl Workspace {
             }));
         }
         let ids = self.chosen();
+        let view = self.active_view();
+        let translated = view.is_some_and(|v| v.read(cx).shows_translation().is_some());
+        if !ids.is_empty() && !translated {
+            let ids = ids.clone();
+            out.push(Item::new(
+                "languages",
+                tr!("translate.run"),
+                move |this, w, cx| this.translate(ids.clone(), false, w.window_handle(), cx),
+            ));
+        }
         if !ids.is_empty() {
             out.push(Item::new("quote", tr!("cite.title"), move |this, _, cx| {
                 this.open_cite(ids.clone(), cx)

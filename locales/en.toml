@@ -4,6 +4,10 @@
 name = "English"
 
 [error]
+llama = "Could not start the translation model: %{detail}"
+llama_old = "This version of llama.cpp is too old for this model. Download a newer version"
+download_stopped = "The download was interrupted. Try again to resume it"
+download_broken = "The downloaded file is damaged. Download it again"
 ai = "The AI returned an error: %{detail}"
 ai_connect = "Can't connect to the AI (%{url})"
 ai_disconnected = "The connection was lost before the answer was complete"
@@ -235,6 +239,38 @@ saved = "Settings saved"
 mcp = "Connect other AI apps (MCP)"
 mcp_claude = "Copy command for Claude Code"
 mcp_json = "Copy settings (JSON)"
+
+[translate]
+run = "Translate"
+again = "Translate again"
+show = "Show translation"
+original = "Show original"
+stop = "Stop translating"
+running = "Translating %{percent}%"
+waiting = "Translating %{percent}% (%{n} left)"
+done = "Translation finished"
+failed = "Could not translate"
+no_text = "There is no text to translate"
+model = "Translation model"
+folder = "Model folder"
+change = "Change"
+choose = "Choose"
+page = "Open download page"
+none = "Not set"
+auto = "Translate added papers automatically"
+download = "Download"
+cancel = "Cancel download"
+downloaded = "Downloaded %{name}"
+wrong_program = "Choose llama-server"
+license_title = "PLaMo 3 Translate license"
+license_body = """
+The PLaMo Community License applies, and commercial use is restricted.
+• Non-commercial use, including personal and academic use: free
+• Commercial use (annual revenue up to 1 billion yen): free after registration
+• Commercial use (annual revenue over 1 billion yen): requires an agreement with Preferred Networks"""
+license_full = "Open full license"
+agree = "Agree and translate"
+agree_download = "Agree and download"
 
 [cite]
 title = "Cite"

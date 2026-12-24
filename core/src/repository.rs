@@ -62,6 +62,10 @@ pub mod layout {
     pub fn translation(id: Uuid) -> RelPath {
         path(format!("{TRANSLATIONS}/{id}.ja.txt"))
     }
+    /// 訳文と、PDFでの位置。
+    pub fn translation_map(id: Uuid) -> RelPath {
+        path(format!("{TRANSLATIONS}/{id}.ja.json"))
+    }
     pub fn pdf(stem: &str) -> crate::Result<RelPath> {
         RelPath::new(format!("{PDFS}/{stem}.pdf"))
     }

@@ -4,6 +4,7 @@
 //! メッセージで依頼する。UIのスレッドを止めない。
 
 mod engine;
+pub mod paragraphs;
 pub mod search;
 pub mod select;
 

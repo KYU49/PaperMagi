@@ -30,10 +30,9 @@ impl Workspace {
                         tab,
                         template: template.clone(),
                         ai,
+                        translate: None,
                     });
-                    if tab == SettingsTab::Ai {
-                        this.check_ai(cx);
-                    }
+                    this.check_settings(tab, cx);
                     cx.defer(move |cx| {
                         let _ = handle.update(cx, |_, window, cx| {
                             input.update(cx, |i, cx| i.set_value(template, window, cx));
@@ -44,6 +43,15 @@ impl Workspace {
             },
             cx,
         );
+    }
+
+    /// 開いた設定に必要なものを調べる。
+    fn check_settings(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        match tab {
+            SettingsTab::General => {}
+            SettingsTab::Ai => self.check_ai(cx),
+            SettingsTab::Translate => self.check_translate(cx),
+        }
     }
 
     fn apply_template(&mut self, rename: bool, cx: &mut Context<Self>) {
@@ -336,7 +344,15 @@ impl Workspace {
                     cx,
                 ))
             }
-            Modal::Settings { tab, template, ai } => {
+            Modal::License(next) => card
+                .child(heading(tr!("translate.license_title")))
+                .child(self.render_license(next, cx)),
+            Modal::Settings {
+                tab,
+                template,
+                ai,
+                translate,
+            } => {
                 let tabs = [
                     (
                         "settings-general",
@@ -344,6 +360,11 @@ impl Workspace {
                         SettingsTab::General,
                     ),
                     ("settings-ai", tr!("reader.ai"), SettingsTab::Ai),
+                    (
+                        "settings-translate",
+                        tr!("translate.run"),
+                        SettingsTab::Translate,
+                    ),
                 ];
                 let tabs = tabs.map(|(id, label, to)| {
                     ui::switch(id, label, to == *tab, cx).on_click(cx.listener(
@@ -351,9 +372,7 @@ impl Workspace {
                             if let Some(Modal::Settings { tab, .. }) = &mut this.modal {
                                 *tab = to;
                             }
-                            if to == SettingsTab::Ai {
-                                this.check_ai(cx);
-                            }
+                            this.check_settings(to, cx);
                             cx.notify();
                         },
                     ))
@@ -363,6 +382,9 @@ impl Workspace {
                     .child(match tab {
                         SettingsTab::General => self.render_general_settings(template, cx),
                         SettingsTab::Ai => self.render_ai_settings(ai, cx),
+                        SettingsTab::Translate => {
+                            self.render_translate_settings(translate.as_ref(), cx)
+                        }
                     })
             }
         };

@@ -24,6 +24,22 @@ impl Default for AiConfig {
     }
 }
 
+/// 本文の翻訳。
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TranslateConfig {
+    /// モデルの保存先。
+    pub models_dir: Option<PathBuf>,
+    /// 使うモデル。`None` は、保存先にあるものを使う。
+    pub model: Option<PathBuf>,
+    /// `llama-server` の場所。`None` は、OSに登録された場所から探す。
+    pub program: Option<PathBuf>,
+    /// 追加した論文を自動で翻訳する。
+    pub auto: bool,
+    /// PLaMoの利用条件に同意した。
+    pub license: bool,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -36,6 +52,7 @@ pub struct Config {
     /// PDFを見開きで表示する。
     pub spread: bool,
     pub ai: AiConfig,
+    pub translate: TranslateConfig,
     /// PDF内検索の履歴。新しい順。
     pub search_history: Vec<String>,
 }

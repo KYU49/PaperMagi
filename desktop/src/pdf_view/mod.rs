@@ -1,6 +1,7 @@
 //! 1つの論文のPDF表示。連続スクロールで、見えているページの前後だけを描画する。
 
 mod annotate;
+mod translated;
 
 pub use annotate::{PdfEvent, Tool};
 
@@ -23,6 +24,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use translated::Translated;
 use uuid::Uuid;
 
 actions!(pdf, [CopySelection, Undo, ClearSelection]);
@@ -126,6 +128,7 @@ pub struct PdfView {
     checked: Option<String>,
     checking: bool,
     pub search: Search,
+    translated: Option<Translated>,
     /// 開き直すたびに増やし、古い読み込みの結果を捨てるのに使う。
     generation: usize,
 }
@@ -171,11 +174,13 @@ impl PdfView {
             checked: None,
             checking: false,
             search: Search::default(),
+            translated: None,
             generation: 0,
         };
         // ウィンドウを閉じたときも、書き込んでから終わる
         cx.on_release(|this, _| this.flush(true)).detach();
         this.load(cx);
+        this.load_translation(false, cx);
         this
     }
 
@@ -710,22 +715,26 @@ impl PdfView {
 
     // ---- 描画 ----
 
+    /// 見えているページと、その少し先のページ。
+    fn near_pages(&self) -> Range<usize> {
+        let height = f32::from(self.scroll.bounds().size.height).max(600.0);
+        let top = -f32::from(self.scroll.offset().y);
+        let near = self
+            .rows()
+            .filter(|r| r.top + r.height > top - height * 0.5 && r.top < top + height * 1.5);
+        near.map(|r| r.pages)
+            .reduce(|a, b| a.start..b.end)
+            .unwrap_or(0..0)
+    }
+
     /// 見えているページの画像を用意し、離れたページの画像を捨てる。
     fn update_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        let height = f32::from(self.scroll.bounds().size.height).max(600.0);
-        let top = -f32::from(self.scroll.offset().y);
-        let (mut first, mut last) = (usize::MAX, 0);
-        for r in self.rows() {
-            // 少し先のページまで用意しておく
-            if r.top + r.height > top - height * 0.5 && r.top < top + height * 1.5 {
-                first = first.min(r.pages.start);
-                last = r.pages.end - 1;
-            }
-        }
-        if first == usize::MAX {
+        let near = self.near_pages();
+        if near.is_empty() {
             return;
         }
+        let (first, last) = (near.start, near.end - 1);
         let far: Vec<usize> = self
             .images
             .keys()
@@ -785,7 +794,8 @@ impl PdfView {
         }
     }
 
-    fn render_page(&self, page: usize, cx: &App) -> Div {
+    /// `near` は、表示している範囲の近くにあるか。
+    fn render_page(&self, page: usize, near: bool, cx: &App) -> Div {
         let Some(doc) = &self.doc else { return div() };
         let s = self.scale();
         let size = doc.info.pages[page];
@@ -809,6 +819,9 @@ impl PdfView {
                     .text_color(cx.theme().muted_foreground)
                     .child(format!("{}", page + 1)),
             );
+        }
+        if near {
+            el = el.children(self.render_translation(page, cx));
         }
         el = el.children(self.render_marks(page));
         for (i, (_, rects)) in self
@@ -1009,7 +1022,9 @@ impl Render for PdfView {
                 } else {
                     vec![]
                 };
-                let pages = (0..doc.info.pages.len()).map(|i| self.render_page(i, cx));
+                let near = self.near_pages();
+                let pages = 0..doc.info.pages.len();
+                let pages = pages.map(|i| self.render_page(i, near.contains(&i), cx));
                 div()
                     .id("pages")
                     .size_full()
@@ -1046,6 +1061,7 @@ impl Render for PdfView {
                                     .h(px(self.content_height()))
                                     .children(pages)
                                     .children(notes)
+                                    .children(self.render_paragraph_menu(cx))
                                     .children(self.render_menu(cx)),
                             ),
                     )

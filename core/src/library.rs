@@ -1234,6 +1234,7 @@ impl Library {
             layout::annotations(id),
             layout::text(id),
             layout::translation(id),
+            layout::translation_map(id),
         ];
         for f in &paper.files {
             paths.push(layout::supporting_text(id, f.id));

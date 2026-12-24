@@ -17,7 +17,8 @@
 | `texts/<paper_id>.txt` | 本文のテキスト。ページの区切りは改ページ文字（U+000C） |
 | `texts/<paper_id>.<file_id>.txt` | Supporting Informationなどのテキスト |
 | `annotations/<paper_id>.json` | ハイライトとメモ |
-| `translations/<paper_id>.ja.txt` | 日本語訳（翻訳した論文だけ） |
+| `translations/<paper_id>.ja.txt` | 日本語訳（翻訳した論文だけ）。ページの区切りは `texts` と同じ |
+| `translations/<paper_id>.ja.json` | 日本語訳と原文を、段落ごとに並べたもの。`paragraphs[]` の `source` が原文、`text` が訳文 |
 | `marks.json` | 論文に付けるマーク（星など）の種類。`papers` の `mark_ids` から参照する。種類を変えるまでファイルはない |
 | `labels.json` | ラベルの階層。`papers` の `label_ids` から参照する |
 | `pdfs/*.pdf` | PDF本体。名前は書誌情報から作るので変わる。`papers` の `files[].path` から参照する |

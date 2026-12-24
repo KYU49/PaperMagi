@@ -44,6 +44,16 @@ pub struct PageSize {
 }
 
 impl PageSize {
+    /// 回転も切り取りもないページ。
+    #[cfg(test)]
+    pub(crate) fn upright(width: f32, height: f32) -> Self {
+        Self {
+            width,
+            height,
+            to_view: [1.0, 0.0, 0.0, 0.0, -1.0, height],
+        }
+    }
+
     /// PDFの座標の点を、表示用の座標（左上が原点）にする。
     pub fn point_to_view(&self, x: f32, y: f32) -> (f32, f32) {
         let [a, b, c, d, e, f] = self.to_view;

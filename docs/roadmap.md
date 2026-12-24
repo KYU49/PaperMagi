@@ -49,4 +49,6 @@
 - [x] 論文ごとのAIチャット（`decisions/0015-ai-chat.md`）
 - [ ] AIチャットの確認: 実際のモデル（llama-server、LM Studio、Ollama、OpenAI）との接続。模擬のサーバーでは確認済み
 - [ ] MCPサーバーの確認: Claude Codeなどでの実際の会話。登録と接続は確認済み
-- [ ] 本文の翻訳、モデルのダウンロード、llama-serverの起動
+- [x] 本文の翻訳、翻訳モデルのダウンロード、llama-serverの起動（`decisions/0016-translation.md`）
+- [ ] 翻訳の確認: いろいろな雑誌の論文での段落の切り出し、macOSとLinux、2Bと8Bのモデル
+- [ ] AIチャットに使うモデルのダウンロードと起動

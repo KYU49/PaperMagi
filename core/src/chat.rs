@@ -297,11 +297,18 @@ mod client {
             path: &str,
             timeout: Duration,
         ) -> Result<reqwest::RequestBuilder> {
-            let client = reqwest::Client::builder()
+            let mut client = reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(10))
-                .read_timeout(timeout)
-                .build()
-                .map_err(|e| Error::Http(e.to_string()))?;
+                .read_timeout(timeout);
+            // 手元のAIには、環境変数で指定したプロキシを通さない
+            let host = self.url.split("://").nth(1).unwrap_or_default();
+            if ["localhost", "127.", "[::1]"]
+                .iter()
+                .any(|l| host.starts_with(l))
+            {
+                client = client.no_proxy();
+            }
+            let client = client.build().map_err(|e| Error::Http(e.to_string()))?;
             let request = client.request(method, format!("{}{path}", self.url));
             Ok(match &self.key {
                 Some(key) => request.bearer_auth(key),
@@ -334,6 +341,42 @@ mod client {
             let request = self.request(reqwest::Method::GET, "/models", timeout)?;
             let body = self.send(request).await?.text().await;
             model_names(&body.map_err(|e| self.failure(e))?)
+        }
+
+        /// `prompt` の続きを書かせる。`stop` のどれかを書いたところで終わる。
+        pub async fn complete(
+            &self,
+            prompt: &str,
+            max_tokens: u32,
+            stop: &[&str],
+        ) -> Result<(String, Finish)> {
+            let body = json!({
+                "model": self.model,
+                "prompt": prompt,
+                "temperature": 0,
+                "max_tokens": max_tokens,
+                "stop": stop,
+            });
+            let request = self
+                .request(
+                    reqwest::Method::POST,
+                    "/completions",
+                    Duration::from_secs(600),
+                )?
+                .header("content-type", "application/json")
+                .body(body.to_string());
+            let body = self.send(request).await?.text().await;
+            let body = body.map_err(|e| self.failure(e))?;
+            let v: Value = serde_json::from_str(&body).unwrap_or_default();
+            let choice = &v["choices"][0];
+            let Some(text) = choice["text"].as_str() else {
+                return Err(server_error(None, &body));
+            };
+            let finish = match choice["finish_reason"].as_str() {
+                Some("length") => Finish::Truncated,
+                _ => Finish::Complete,
+            };
+            Ok((text.to_owned(), finish))
         }
 
         /// 質問を送り、届いた分から `on` に渡す。

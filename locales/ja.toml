@@ -5,6 +5,10 @@
 name = "日本語"
 
 [error]
+llama = "翻訳モデルを起動できませんでした: %{detail}"
+llama_old = "llama.cppのバージョンが古いため、このモデルを使用できません。新しいバージョンをダウンロードしてください"
+download_stopped = "ダウンロードが途中で切れました。もう一度実行すると、続きから再開します"
+download_broken = "ダウンロードしたファイルが破損しています。もう一度ダウンロードしてください"
 ai = "AIがエラーを返しました: %{detail}"
 ai_connect = "AIに接続できません（%{url}）"
 ai_disconnected = "回答の途中で接続が切れました"
@@ -236,6 +240,38 @@ saved = "設定を保存しました"
 mcp = "ほかのAIアプリとの連携（MCP）"
 mcp_claude = "Claude Code用のコマンドをコピー"
 mcp_json = "設定（JSON）をコピー"
+
+[translate]
+run = "翻訳"
+again = "翻訳し直す"
+show = "訳文を表示"
+original = "原文を表示"
+stop = "翻訳を中止"
+running = "翻訳中 %{percent}%"
+waiting = "翻訳中 %{percent}%（残り%{n}件）"
+done = "翻訳が完了しました"
+failed = "翻訳できませんでした"
+no_text = "翻訳できる文章がありません"
+model = "翻訳モデル"
+folder = "モデルの保存先"
+change = "変更"
+choose = "選択"
+page = "ダウンロードページを開く"
+none = "未設定"
+auto = "追加した論文を自動で翻訳"
+download = "ダウンロード"
+cancel = "ダウンロードを中止"
+downloaded = "%{name} をダウンロードしました"
+wrong_program = "llama-serverを選択してください"
+license_title = "PLaMo 3 Translateのライセンス"
+license_body = """
+PLaMo Community Licenseが適用され、商用利用には制限があります。
+・個人利用、学術利用などの非商用利用: 無償
+・商用利用（年間売上10億円以下）: 事前登録により無償
+・商用利用（年間売上10億円超）: Preferred Networksとの契約が必要"""
+license_full = "ライセンス全文を開く"
+agree = "同意して翻訳"
+agree_download = "同意してダウンロード"
 
 [cite]
 title = "引用"

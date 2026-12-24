@@ -62,7 +62,8 @@ Google DriveやOneDriveの同期フォルダ上でSQLite（特にWALモード）
 
   * `texts/<paper_id>.txt`: 取り込み時にPDFから抽出したプレーンテキスト（外部AIエージェントの横断検索用）。
 
-  * `translations/<paper_id>.ja.txt`: 自動翻訳済みの段落テキスト（翻訳有効時）。
+  * `translations/<paper_id>.ja.txt`: 訳文のテキスト（翻訳した論文だけ）。
+  * `translations/<paper_id>.ja.json`: 段落ごとのPDF上の位置、原文、訳文（`decisions/0016-translation.md`）。
 
   * `labels.json`: ラベルの階層と並び順。
 
@@ -261,7 +262,7 @@ Google DriveやOneDriveの同期フォルダ上でSQLite（特にWALモード）
 
 ### 6.1 モデル管理（設定画面）
 
-* 設定画面から、GGUF形式のローカルLLMモデル（実行基盤は **llama.cpp / llama-server** 連携、または組み込み `llama-cpp-2` クレート）をダウンロード・選択可能とする。
+* 設定画面から、GGUF形式の翻訳モデルをダウンロード・選択可能とする。実行には **llama.cpp / llama-server** を使い、利用者が入手したものの場所を指定する（`decisions/0016-translation.md`）。
 
 * 翻訳用デフォルト推奨モデルとして **PLaMo 3 Translate の最軽量モデル（0.8B系）** をリストに含める。
 
@@ -269,7 +270,7 @@ Google DriveやOneDriveの同期フォルダ上でSQLite（特にWALモード）
 
 ### 6.2 全文自動翻訳と表示切り替え
 
-* 設定で「取り込み時自動翻訳」が有効な場合、論文登録時にバックグラウンドでPDFから抽出した段落テキストを全文翻訳し、`translations/<paper_id>.ja.txt` へ保存する。
+* 設定で「取り込み時自動翻訳」が有効な場合、論文登録時にバックグラウンドでPDFから抽出した段落テキストを全文翻訳し、`translations/` へ保存する。
 
 * PDF閲覧画面において、シンプルなUI操作（トグルボタン、または段落横のアイコンクリック等）で **段落ごとに「原文」と「翻訳文」を切り替え表示** できるようにする。
 

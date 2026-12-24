@@ -462,6 +462,7 @@ impl Workspace {
                     .py(px(12.))
                     .children(items),
             )
+            .children(self.render_jobs(cx))
             .child(
                 div()
                     .flex()

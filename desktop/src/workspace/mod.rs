@@ -14,10 +14,14 @@ mod marks;
 mod palette;
 mod reader;
 mod sidebar;
+mod translate;
+mod translate_settings;
 
 use crate::{
     config::Config,
-    ime, locale,
+    ime,
+    llama::Found,
+    locale,
     pdf_view::{PdfEvent, PdfView},
     session::Session,
     theme,
@@ -46,6 +50,7 @@ use std::{
     time::Duration,
 };
 use tokio::runtime::Handle;
+use translate_settings::{AfterLicense, Download};
 use uuid::Uuid;
 
 actions!(
@@ -84,6 +89,19 @@ enum ReaderSide {
 enum SettingsTab {
     General,
     Ai,
+    Translate,
+}
+
+/// 裏の処理。捨てると止まる。
+struct Running {
+    abort: tokio::task::AbortHandle,
+    _task: Task<()>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.abort.abort();
+    }
 }
 
 struct Status {
@@ -95,6 +113,7 @@ struct Status {
 #[derive(Default)]
 struct Imported {
     added: usize,
+    papers: Vec<Uuid>,
     known: usize,
     problems: Vec<String>,
     duplicates: Vec<ImportCandidate>,
@@ -136,7 +155,11 @@ enum Modal {
         tab: SettingsTab,
         template: String,
         ai: Box<ai_settings::AiSettings>,
+        /// `None` は確認中。
+        translate: Option<Found>,
     },
+    /// 翻訳モデルの利用条件。
+    License(AfterLicense),
     Marks(marks::MarkEditor),
     Cite(cite::CiteDialog),
     Edit(Box<edit::BiblioEditor>),
@@ -198,6 +221,9 @@ pub struct Workspace {
     /// 読み込んだ、AIとの会話。
     chats: HashMap<Uuid, chat::Chat>,
     chat_input: Entity<TextareaState>,
+    jobs: translate::Jobs,
+    /// ダウンロード中の翻訳モデル。
+    downloads: HashMap<usize, Download>,
     /// マークを選ぶメニューの対象と、出す位置。
     mark_menu: Option<(Vec<Uuid>, Point<Pixels>)>,
     /// 追加の方法を選ぶメニューを出す位置。
@@ -254,6 +280,7 @@ impl Workspace {
                 for t in &this.tabs {
                     t.view.update(cx, |v, _| v.flush(true));
                 }
+                this.stop_jobs(cx);
                 async {}
             }),
             // 他のアプリから戻ってきたら、そこでの変更をすぐに取り込む
@@ -348,6 +375,8 @@ impl Workspace {
             reader_side: ReaderSide::Notes,
             chats: HashMap::new(),
             chat_input,
+            jobs: translate::Jobs::default(),
+            downloads: HashMap::new(),
             mark_menu: None,
             import_menu: None,
             file_menu: None,
@@ -469,6 +498,7 @@ impl Workspace {
             async move { Session::open(&path, pdf, runtime).await },
             move |this, result, cx| match result {
                 Ok(session) => {
+                    this.stop_jobs(cx);
                     this.close_all_tabs(cx);
                     this.session = Some(Arc::new(session));
                     this.config.library = Some(folder);
@@ -718,10 +748,9 @@ impl Workspace {
                             );
                         }
                         if c.duplicates.is_empty() {
-                            s.library
-                                .commit_import(c, ImportAction::CreateNew)
-                                .await
-                                .map_err(|e| e.to_string())?;
+                            let paper = s.library.commit_import(c, ImportAction::CreateNew);
+                            let paper = paper.await.map_err(|e| e.to_string())?;
+                            out.papers.push(paper.id);
                             out.added += 1;
                         } else {
                             out.duplicates.push(c);
@@ -736,6 +765,7 @@ impl Workspace {
             },
             |this, r, cx| {
                 this.report_added(r.added, r.known, r.problems, cx);
+                this.translate_added(r.papers, cx);
                 if !r.duplicates.is_empty() {
                     // 書き足すかどうかは、同じファイルを入れ直せばもう一度選べる
                     this.modal = Some(Modal::Duplicates(r.duplicates));
@@ -796,13 +826,14 @@ impl Workspace {
                         None => 0,
                     };
                     let paper = s.library.commit_import(c, action).await?;
-                    Ok::<_, papermagi_core::Error>(paper.files.len() > before)
+                    let added = paper.files.len() > before;
+                    Ok::<_, papermagi_core::Error>(added.then_some(paper.id))
                 },
                 |this, result, cx| {
                     match result {
-                        Ok(true) => {}
+                        Ok(Some(id)) => this.translate_added(vec![id], cx),
                         // 中身が同じPDFは、二重に保存しない
-                        Ok(false) => this.say(tr!("duplicate.same_pdf"), cx),
+                        Ok(None) => this.say(tr!("duplicate.same_pdf"), cx),
                         Err(e) => this.fail(e, cx),
                     }
                     this.reload(cx);
