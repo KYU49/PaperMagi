@@ -3,7 +3,7 @@
 use super::*;
 use crate::llama::{self, Found};
 use gpui_component::{Sizable, checkbox::Checkbox};
-use papermagi_core::download::{LICENSE_URL, MODELS};
+use papermagi_core::download::{Family, LICENSE_URL, MODELS};
 
 /// 利用条件に同意した後にすること。
 #[derive(Clone)]
@@ -194,13 +194,21 @@ impl Workspace {
         let none = Found::default();
         let checked = found.is_some();
         let found = found.unwrap_or(&none);
-        let row = |id: SharedString, name: SharedString, size, path: Option<PathBuf>, cx: &App| {
+        let row = |id: SharedString,
+                   name: SharedString,
+                   notes: Vec<SharedString>,
+                   path: Option<PathBuf>,
+                   cx: &App| {
             let on = path.is_some() && found.model == path;
             ui::choice_row(id, on.then_some(theme::PICKED), cx)
                 .px_2()
                 .gap_2()
                 .child(div().min_w_0().truncate().child(name))
-                .child(div().flex_none().text_color(muted).child(size))
+                .children(
+                    notes
+                        .into_iter()
+                        .map(|n| div().flex_none().text_color(muted).child(n)),
+                )
                 .child(div().flex_1())
         };
         let choose = |path: PathBuf| {
@@ -212,13 +220,10 @@ impl Workspace {
         let mut rows = vec![];
         for (i, m) in MODELS.iter().enumerate() {
             let path = found.models.iter().find(|p| m.is(p)).cloned();
-            let base = row(
-                m.name.into(),
-                m.name.into(),
-                size_text(m.size),
-                path.clone(),
-                cx,
-            );
+            let free = !m.family.needs_agreement();
+            let mut notes = vec![size_text(m.size).into()];
+            notes.extend(free.then(|| tr!("translate.commercial")));
+            let base = row(m.name.into(), m.name.into(), notes, path.clone(), cx);
             rows.push(if let Some(d) = self.downloads.get(&i) {
                 base.child(format!("{}%", d.done * 100 / m.size)).child(
                     icon_button(("cancel", i), "x", None, tr!("translate.cancel"), cx).on_click(
@@ -232,7 +237,7 @@ impl Workspace {
                 base.on_click(choose(path))
             } else if checked {
                 let get = move |this: &mut Self, cx: &mut Context<Self>| {
-                    if this.config.translate.license {
+                    if free || this.config.translate.license {
                         this.download_model(i, cx);
                     } else {
                         this.modal = Some(Modal::License(AfterLicense::Download(i)));
@@ -258,7 +263,7 @@ impl Workspace {
                     .to_string_lossy()
                     .into_owned()
                     .into();
-                let base = row(name.clone(), name, String::new(), Some(path.clone()), cx);
+                let base = row(name.clone(), name, vec![], Some(path.clone()), cx);
                 rows.push(base.on_click(choose(path.clone())));
             }
         }
@@ -333,12 +338,13 @@ impl Workspace {
                         })),
                 ),
             )
-            .child(
+            // PLaMoの利用条件で、使っていることを示す必要がある
+            .children((found.family == Some(Family::Plamo)).then(|| {
                 div()
                     .pt_3()
                     .text_xs()
                     .text_color(muted)
-                    .child("Built with PLaMo"),
-            )
+                    .child("Built with PLaMo")
+            }))
     }
 }

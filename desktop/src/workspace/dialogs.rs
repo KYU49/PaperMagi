@@ -453,6 +453,29 @@ impl Workspace {
             )
     }
 
+    /// Escを押したとき、開いているメニューかダイアログを閉じる。
+    pub(super) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            return;
+        }
+        let menu = [
+            self.mark_menu.take().is_some(),
+            self.import_menu.take().is_some(),
+            self.file_menu.take().is_some(),
+            self.label_menu.take().is_some(),
+        ];
+        if !menu.contains(&true) {
+            match &self.modal {
+                // 選ばないと先に進めないもの
+                None | Some(Modal::Duplicates(_) | Modal::KnownReferences(_)) => return,
+                Some(_) => self.modal = None,
+            }
+            window.focus(&self.focus, cx);
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     /// ダイアログを閉じるボタン。
     pub(super) fn close_button(&self, label: SharedString, cx: &Context<Self>) -> Button {
         button("cancel", label, Kind::Quiet).on_click(cx.listener(|this, _, _, cx| {

@@ -17,7 +17,7 @@ Linuxでは、`libxkbcommon-dev` `libxkbcommon-x11-dev` `libwayland-dev` `libfon
 
 ### 本文の翻訳
 
-[llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b13368)（b13368で確認）をダウンロードして展開し、設定の「翻訳」で `llama-server` の場所を選びます。翻訳モデル（PLaMo 3 Translate）は同じ画面からダウンロードできます。自分で用意したGGUFファイルを使うときは、入っているフォルダを「モデルの保存先」に指定します。
+[llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b13368)（b13368で確認）をダウンロードして展開し、設定の「翻訳」で `llama-server` の場所を選びます。翻訳モデル（PLaMo 3 Translate、または商用利用に制限のないHy-MT3）は同じ画面からダウンロードできます。自分で用意したGGUFファイルを使うときは、入っているフォルダを「モデルの保存先」に指定します。
 
 ## Web版を動かす
 

@@ -357,19 +357,40 @@ mod client {
                 "max_tokens": max_tokens,
                 "stop": stop,
             });
+            self.whole("/completions", body, "/choices/0/text").await
+        }
+
+        /// 会話の続きの1つの答えを、終わりまで待って受け取る。
+        pub async fn reply(
+            &self,
+            messages: &[Message],
+            max_tokens: u32,
+        ) -> Result<(String, Finish)> {
+            let list: Vec<Value> = messages
+                .iter()
+                .map(|m| json!({ "role": m.role, "content": m.text }))
+                .collect();
+            let body = json!({
+                "model": self.model,
+                "messages": list,
+                "temperature": 0,
+                "max_tokens": max_tokens,
+            });
+            let answer = "/choices/0/message/content";
+            self.whole("/chat/completions", body, answer).await
+        }
+
+        /// 終わりまで書かせてから、`answer` の場所にある文を受け取る。
+        async fn whole(&self, path: &str, body: Value, answer: &str) -> Result<(String, Finish)> {
             let request = self
-                .request(
-                    reqwest::Method::POST,
-                    "/completions",
-                    Duration::from_secs(600),
-                )?
+                .request(reqwest::Method::POST, path, Duration::from_secs(600))?
                 .header("content-type", "application/json")
                 .body(body.to_string());
             let body = self.send(request).await?.text().await;
             let body = body.map_err(|e| self.failure(e))?;
             let v: Value = serde_json::from_str(&body).unwrap_or_default();
             let choice = &v["choices"][0];
-            let Some(text) = choice["text"].as_str() else {
+            let Some(text) = v.pointer(answer).and_then(Value::as_str) else {
                 return Err(server_error(None, &body));
             };
             let finish = match choice["finish_reason"].as_str() {

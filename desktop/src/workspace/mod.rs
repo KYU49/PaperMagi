@@ -22,7 +22,7 @@ use crate::{
     ime,
     llama::Found,
     locale,
-    pdf_view::{PdfEvent, PdfView},
+    pdf_view::{ClearSelection, PdfEvent, PdfView},
     session::Session,
     theme,
     ui::{self, Kind, button, icon_button},
@@ -30,7 +30,7 @@ use crate::{
 use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme,
-    input::{InputEvent, InputState, TextareaState},
+    input::{Escape, InputEvent, InputState, TextareaState},
     resizable::{h_resizable, resizable_panel},
 };
 use papermagi_core::{
@@ -58,6 +58,7 @@ actions!(
     [
         FocusSearch,
         CloseTab,
+        CloseDialog,
         CopyReferences,
         DeleteLabel,
         RenameLabel,
@@ -1297,6 +1298,10 @@ impl Render for Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &CopyReferences, _, cx| this.copy_references(cx)))
+            // 入力欄やPDFにもEscの操作があるので、先に受け取る
+            .capture_action(cx.listener(|this, _: &CloseDialog, w, cx| this.escape(w, cx)))
+            .capture_action(cx.listener(|this, _: &Escape, w, cx| this.escape(w, cx)))
+            .capture_action(cx.listener(|this, _: &ClearSelection, w, cx| this.escape(w, cx)))
             .on_action(cx.listener(|this, _: &DeleteLabel, _, cx| {
                 // 一覧でラベルを開いているときだけ。論文を読んでいる間は何もしない
                 if let (None, None, Scope::Label(id)) = (this.active, &this.modal, this.scope) {

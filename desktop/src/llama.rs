@@ -1,7 +1,10 @@
 //! 翻訳に使う `llama-server` を探し、使う間だけ動かす。
 
 use crate::config::{TranslateConfig, data_dir};
-use papermagi_core::{chat::Server, download};
+use papermagi_core::{
+    chat::Server,
+    download::{self, Family},
+};
 use rust_i18n::t;
 use std::{
     fs::File,
@@ -13,7 +16,7 @@ use std::{
 use tokio::process::{Child, Command};
 use uuid::Uuid;
 
-/// llama.cppの配布ページ。PLaMo 3 Translateで動くことを確かめた版。
+/// llama.cppの配布ページ。`MODELS` のモデルが動くことを確かめた版。
 pub const PAGE: &str = "https://github.com/ggml-org/llama.cpp/releases/tag/b13368";
 /// モデルを読み込むのを待つ時間。
 const START_LIMIT: Duration = Duration::from_secs(300);
@@ -24,6 +27,7 @@ pub struct Found {
     pub models: Vec<PathBuf>,
     /// 使うモデル。
     pub model: Option<PathBuf>,
+    pub family: Option<Family>,
     pub program: Option<PathBuf>,
 }
 
@@ -44,8 +48,10 @@ pub fn find(config: &TranslateConfig) -> Found {
     let name = format!("llama-server{}", std::env::consts::EXE_SUFFIX);
     let path = std::env::var_os("PATH").unwrap_or_default();
     let program = config.program.clone().filter(|p| is_program(p));
+    let model = chosen.or_else(|| models.first().cloned());
     Found {
-        model: chosen.or_else(|| models.first().cloned()),
+        family: model.as_deref().and_then(Family::of),
+        model,
         models,
         program: program.or_else(|| {
             let mut dirs = std::env::split_paths(&path);
@@ -78,7 +84,7 @@ impl Llama {
             .arg("-m")
             .arg(model)
             .args(["--host", "127.0.0.1", "--port", &port.to_string()])
-            .args(["-c", "8192", "-np", "1"])
+            .args(["-c", "8192", "-np", "1", "--jinja"])
             .env("LLAMA_API_KEY", &key)
             .stdin(Stdio::null())
             .stdout(out.try_clone().map_err(failed)?)

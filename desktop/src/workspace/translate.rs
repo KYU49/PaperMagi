@@ -3,6 +3,7 @@
 use super::*;
 use crate::llama::{self, Llama};
 use papermagi_core::{
+    download::Family,
     model::FileRole,
     translate::{Paragraph, Translation, Translator},
 };
@@ -100,7 +101,7 @@ async fn prepare(s: &Session, job: Job) -> Result<Option<(Uuid, Vec<Paragraph>)>
 /// 待っている論文がなくなるまで訳す。モデルが使えないときだけ失敗を返す。
 async fn work(
     s: Arc<Session>,
-    (program, model): (PathBuf, PathBuf),
+    (program, model, family): (PathBuf, PathBuf, Family),
     queue: Queue,
     tx: UnboundedSender<Event>,
 ) -> Result<(), String> {
@@ -119,7 +120,7 @@ async fn work(
             Some(l) => l,
             None => Llama::start(&program, &model).await?,
         };
-        let mut translator = Translator::new(running.server.clone());
+        let mut translator = Translator::new(running.server.clone(), family);
         for (i, p) in list.iter_mut().enumerate() {
             let text = translator.translate(&p.source).await;
             p.text = text.map_err(|e| e.to_string())?;
@@ -155,17 +156,12 @@ impl Workspace {
         window: AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
-        if !self.config.translate.license {
-            self.modal = Some(Modal::License(AfterLicense::Translate(papers, again)));
-            cx.notify();
-            return;
-        }
         self.enqueue(papers, again, false, Some(window), cx);
     }
 
     /// 追加した論文を、設定していれば翻訳する。
     pub(super) fn translate_added(&mut self, papers: Vec<Uuid>, cx: &mut Context<Self>) {
-        if self.config.translate.auto && self.config.translate.license {
+        if self.config.translate.auto {
             self.enqueue(papers, false, true, None, cx);
         }
     }
@@ -203,8 +199,21 @@ impl Workspace {
                 if !this.jobs.active || !same {
                     return;
                 }
-                match (found.program, found.model) {
-                    (Some(program), Some(model)) => this.run_jobs(s, (program, model), cx),
+                match (found.program, found.model, found.family) {
+                    (_, _, Some(f)) if f.needs_agreement() && !this.config.translate.license => {
+                        let jobs: Vec<Job> = this.jobs.lock().drain(..).collect();
+                        this.stop_jobs(cx);
+                        let asked: Vec<Job> = jobs.into_iter().filter(|j| !j.auto).collect();
+                        if !asked.is_empty() {
+                            let again = asked.iter().any(|j| j.again);
+                            let papers = asked.iter().map(|j| j.paper).collect();
+                            let next = AfterLicense::Translate(papers, again);
+                            this.modal = Some(Modal::License(next));
+                        }
+                    }
+                    (Some(program), Some(model), Some(family)) => {
+                        this.run_jobs(s, (program, model, family), cx)
+                    }
                     _ => {
                         this.stop_jobs(cx);
                         if let Some(window) = window {
@@ -224,7 +233,12 @@ impl Workspace {
         );
     }
 
-    fn run_jobs(&mut self, s: Arc<Session>, files: (PathBuf, PathBuf), cx: &mut Context<Self>) {
+    fn run_jobs(
+        &mut self,
+        s: Arc<Session>,
+        files: (PathBuf, PathBuf, Family),
+        cx: &mut Context<Self>,
+    ) {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let work = self
             .runtime

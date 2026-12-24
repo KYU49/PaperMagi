@@ -20,7 +20,8 @@ use papermagi_pdf::PdfEngine;
 use pdf_view::{ClearSelection, CopySelection, Undo};
 use std::path::PathBuf;
 use workspace::{
-    CloseTab, CopyReferences, DeleteLabel, FocusSearch, OpenPalette, RenameLabel, Workspace,
+    CloseDialog, CloseTab, CopyReferences, DeleteLabel, FocusSearch, OpenPalette, RenameLabel,
+    Workspace,
 };
 
 rust_i18n::i18n!("../locales", fallback = "en");
@@ -61,6 +62,7 @@ fn main() {
                 ),
                 KeyBinding::new(if mac { "cmd-k" } else { "ctrl-k" }, OpenPalette, None),
                 KeyBinding::new("f2", RenameLabel, Some("Workspace")),
+                KeyBinding::new("escape", CloseDialog, Some("Workspace")),
                 KeyBinding::new("escape", ClearSelection, Some("PdfView")),
                 // 範囲を `None` にすると、入力欄で文字を消す操作より優先されてしまう
                 KeyBinding::new(

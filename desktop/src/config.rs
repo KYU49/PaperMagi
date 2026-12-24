@@ -36,7 +36,7 @@ pub struct TranslateConfig {
     pub program: Option<PathBuf>,
     /// 追加した論文を自動で翻訳する。
     pub auto: bool,
-    /// PLaMoの利用条件に同意した。
+    /// PLaMoの利用条件に同意した。ほかのモデルでは要らない。
     pub license: bool,
 }
 

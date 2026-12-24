@@ -2,7 +2,7 @@
 
 use papermagi_core::{
     chat::Server,
-    download::{Model, find_models},
+    download::{Family, Model, find_models},
     model::Rect,
     repository::{Repository, layout},
     storage::local_fs::LocalFsBackend,
@@ -73,10 +73,11 @@ async fn translates_with_earlier_paragraphs() {
         response("200 OK", body.as_bytes())
     })
     .await;
-    let mut t = Translator::new(Server {
+    let server = Server {
         url: format!("{url}/v1"),
         ..Default::default()
-    });
+    };
+    let mut t = Translator::new(server, Family::Plamo);
     assert_eq!(t.translate("first").await.unwrap(), "一番目");
     assert_eq!(t.translate("second").await.unwrap(), "二番目");
     assert_eq!(t.translate("loop").await.unwrap(), "");
@@ -86,6 +87,38 @@ async fn translates_with_earlier_paragraphs() {
     // 前の段落なしで、もう一度だけ試す
     assert_eq!(r.len(), 4);
     assert!(r[2].contains("二番目") && !r[3].contains("二番目"));
+}
+
+#[tokio::test]
+async fn chat_models_get_earlier_paragraphs_as_a_conversation() {
+    let (url, requests) = serve(|r| {
+        let text = if r.contains("second") { "二" } else { "一" };
+        let body = format!(
+            "{{\"choices\":[{{\"message\":{{\"content\":\"{text}\"}},\"finish_reason\":\"stop\"}}]}}"
+        );
+        response("200 OK", body.as_bytes())
+    })
+    .await;
+    let server = Server {
+        url: format!("{url}/v1"),
+        ..Default::default()
+    };
+    let mut t = Translator::new(server, Family::HyMt);
+    assert_eq!(t.translate("first").await.unwrap(), "一");
+    assert_eq!(t.translate("second").await.unwrap(), "二");
+    let r = requests.lock().unwrap();
+    assert!(r[1].starts_with("POST /v1/chat/completions "));
+    let body = r[1].split_once("\r\n\r\n").unwrap().1;
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    let list = body["messages"].as_array().unwrap();
+    let has = |i: usize, role: &str, text: &str| {
+        assert_eq!(list[i]["role"], role);
+        assert!(list[i]["content"].as_str().unwrap().ends_with(text));
+    };
+    assert_eq!(list.len(), 3);
+    has(0, "user", "first");
+    has(1, "assistant", "一");
+    has(2, "user", "second");
 }
 
 #[tokio::test]
@@ -101,6 +134,7 @@ async fn download_resumes_and_is_checked() {
     let leak = |s: String| -> &'static str { s.leak() };
     let mut model = Model {
         name: "test",
+        family: Family::HyMt,
         url: leak(format!("{url}/a/model.gguf")),
         size: data.len() as u64,
         sha256: leak(format!("{:x}", Sha256::digest(&data))),
@@ -130,7 +164,11 @@ fn finds_models_one_folder_down() {
     std::fs::write(sub.join("a.gguf"), b"GGUF..plamo3..plamo-3-translate").unwrap();
     std::fs::write(dir.path().join("b.gguf"), b"GGUF..gemma").unwrap();
     std::fs::write(sub.join("a.gguf.part"), b"GGUF..plamo3..translate").unwrap();
-    assert_eq!(find_models(dir.path()), [sub.join("a.gguf")]);
+    let hy = dir.path().join("c.gguf");
+    std::fs::write(&hy, b"GGUF..hunyuan-dense..Hy MT3 1.8B 1118..Hy-MT3..").unwrap();
+    assert_eq!(find_models(dir.path()), [sub.join("a.gguf"), hy.clone()]);
+    assert_eq!(Family::of(&sub.join("a.gguf")), Some(Family::Plamo));
+    assert_eq!(Family::of(&hy), Some(Family::HyMt));
     assert!(find_models(&dir.path().join("none")).is_empty());
 }
 

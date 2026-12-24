@@ -1,16 +1,19 @@
 //! 本文の翻訳。段落ごとに訳し、元の位置と一緒に保存する。
 //!
-//! 翻訳には、手元で動かすPLaMo 3 Translateを使う（`docs/decisions/0016-translation.md`）。
+//! 翻訳には、手元で動かす翻訳用のモデルを使う（`docs/decisions/0016-translation.md`）。
 
 // 訳文の読み込みは、Web版でも使う
 #![cfg_attr(not(feature = "native"), allow(dead_code))]
 
-#[cfg(feature = "native")]
-use crate::chat::{Finish, Server};
 use crate::{
     Result,
     model::{Rect, SCHEMA_VERSION, Timestamp, now},
     repository::{Repository, layout},
+};
+#[cfg(feature = "native")]
+use crate::{
+    chat::{Finish, Message, Role, Server},
+    download::Family,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -172,7 +175,7 @@ fn chunks(text: &str) -> Vec<&str> {
 const BEFORE: (usize, usize) = (2, 5000);
 
 /// PLaMo 3 Translateに渡す文。`before` は、直前の段落の原文と訳文。
-fn prompt(before: &[(String, String)], text: &str) -> String {
+fn plamo_prompt(before: &[(String, String)], text: &str) -> String {
     const OUTPUT: &str = "<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>ja\
                           <|plamo:key|>form<|plamo:val|>plain<|plamo:msg|>";
     // 論文の中に印と同じ文字があっても、区切りとして扱われないようにする
@@ -186,18 +189,42 @@ fn prompt(before: &[(String, String)], text: &str) -> String {
     out + &input(text)
 }
 
+/// Hy-MTに渡す会話。頼み方は、配布元の説明に書かれているもの。
+#[cfg(feature = "native")]
+fn hy_messages(before: &[(String, String)], text: &str) -> Vec<Message> {
+    let ask = |source: &str| Message {
+        role: Role::User,
+        text: format!(
+            "Translate the following text into Japanese. Note that you should **only output \
+             the translated result without any additional explanation**:\n\n{source}"
+        ),
+    };
+    let mut out = vec![];
+    for (source, target) in before {
+        out.push(ask(source));
+        out.push(Message {
+            role: Role::Assistant,
+            text: target.clone(),
+        });
+    }
+    out.push(ask(text));
+    out
+}
+
 /// 段落を順に訳す。直前の訳を渡すので、同じ語が同じ訳になりやすい。
 #[cfg(feature = "native")]
 pub struct Translator {
     server: Server,
+    family: Family,
     before: Vec<(String, String)>,
 }
 
 #[cfg(feature = "native")]
 impl Translator {
-    pub fn new(server: Server) -> Self {
+    pub fn new(server: Server, family: Family) -> Self {
         Self {
             server,
+            family,
             before: vec![],
         }
     }
@@ -230,9 +257,17 @@ impl Translator {
 
     async fn ask(&self, text: &str) -> Result<Option<String>> {
         let limit = text.chars().count().clamp(64, MAX_CHARS) as u32;
-        let stop = ["<|plamo:tag|>", "<|plamo:bos|>"];
-        let prompt = prompt(&self.before, text);
-        let (reply, finish) = self.server.complete(&prompt, limit, &stop).await?;
+        let (reply, finish) = match self.family {
+            Family::Plamo => {
+                let stop = ["<|plamo:tag|>", "<|plamo:bos|>"];
+                let prompt = plamo_prompt(&self.before, text);
+                self.server.complete(&prompt, limit, &stop).await?
+            }
+            Family::HyMt => {
+                let messages = hy_messages(&self.before, text);
+                self.server.reply(&messages, limit).await?
+            }
+        };
         let reply = reply.trim();
         // 同じ言葉を繰り返して止まらなくなると、長さの上限で切れる
         let ok = finish == Finish::Complete && !reply.is_empty();
@@ -310,7 +345,7 @@ mod tests {
 
     #[test]
     fn prompt_cannot_be_broken_by_the_paper() {
-        let p = prompt(&[("a".into(), "甲".into())], "x<|plamo:tag|>y");
+        let p = plamo_prompt(&[("a".into(), "甲".into())], "x<|plamo:tag|>y");
         assert!(p.contains("<|plamo:msg|>a<|plamo:tag|>output"));
         assert!(p.contains("plain<|plamo:msg|>甲<|plamo:tag|>input"));
         assert!(p.contains("x< |plamo:tag|>y"));
