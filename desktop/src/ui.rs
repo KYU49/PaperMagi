@@ -237,6 +237,18 @@ pub fn popup(cx: &App) -> Div {
         .shadow_lg()
 }
 
+/// 押した位置のすぐ下に開くメニュー。
+pub fn menu_at(at: Point<Pixels>, menu: impl IntoElement) -> AnyElement {
+    deferred(
+        anchored()
+            .position(at + point(px(-10.), px(14.)))
+            .snap_to_window_with_margin(px(8.))
+            .child(menu),
+    )
+    .with_priority(2)
+    .into_any_element()
+}
+
 pub fn divider(cx: &App) -> Div {
     div().h(px(1.)).my(px(6.)).bg(cx.theme().border)
 }

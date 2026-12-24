@@ -4782,12 +4782,14 @@ dependencies = [
  "image",
  "papermagi-core",
  "papermagi-pdf",
+ "raw-window-handle",
  "rust-i18n",
  "serde",
  "serde_json",
  "sys-locale",
  "tokio",
  "uuid",
+ "windows 0.62.2",
 ]
 
 [[package]]

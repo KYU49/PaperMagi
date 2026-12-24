@@ -206,6 +206,38 @@ pub fn plain(runs: &[Run]) -> String {
     runs.iter().map(|r| r.text.as_str()).collect()
 }
 
+/// 文字の範囲（バイト）を、書式を保って切り出す。
+fn slice(runs: &[Run], range: std::ops::Range<usize>) -> Vec<Run> {
+    let mut at = 0;
+    let mut out = vec![];
+    for r in runs {
+        let (start, end) = (range.start.max(at), range.end.min(at + r.text.len()));
+        if start < end {
+            out.push(Run {
+                text: r.text[start - at..end - at].to_owned(),
+                ..r.clone()
+            });
+        }
+        at += r.text.len();
+    }
+    out
+}
+
+/// 行の並びから、画面で選んだ文字に当たる部分を、書式を保って取り出す。
+pub fn select(rows: &[Vec<Run>], text: &str) -> Option<Vec<Vec<Run>>> {
+    let mut rows = rows.iter();
+    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let found: Option<Vec<_>> = lines
+        .map(|line| {
+            rows.find_map(|row| {
+                let start = plain(row).find(line)?;
+                Some(slice(row, start..start + line.len()))
+            })
+        })
+        .collect();
+    found.filter(|f| !f.is_empty())
+}
+
 fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")

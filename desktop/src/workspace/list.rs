@@ -184,11 +184,10 @@ impl Workspace {
             .gap_1()
             .h(px(54.))
             .px_4()
-            .child(
-                div()
-                    .w(px(300.))
-                    .child(Input::new(&self.list_search).small().cleanable(true)),
-            )
+            .child(div().w(px(300.)).child(ime::field(
+                &self.list_search,
+                Input::new(&self.list_search).small().cleanable(true),
+            )))
             .child(
                 div()
                     .ml_2()
@@ -263,21 +262,44 @@ impl Workspace {
                 )),
             );
         }
+        let arrow = ui::icon("chevron-down", muted).size(px(14.));
         bar.child(
-            button("add-id", tr!("import.identifier"), Kind::Quiet).on_click(cx.listener(
-                |this, _, window, cx| {
-                    this.modal = Some(Modal::AddIdentifiers);
-                    this.identifiers_input
-                        .update(cx, |i, cx| i.focus(window, cx));
-                    cx.notify();
-                },
-            )),
-        )
-        .child(
-            button("import", tr!("import.files"), Kind::Primary)
+            icon_button("import", "file-plus", None, tr!("import.files"), cx)
                 .ml_1()
                 .on_click(cx.listener(|this, _, _, cx| this.choose_files(cx))),
         )
+        .child(
+            ui::symbol_button("import-menu", "", cx)
+                .min_w(px(18.))
+                .child(arrow)
+                .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+                    this.import_menu = Some(e.position());
+                    cx.notify();
+                })),
+        )
+    }
+
+    /// 追加のボタンの右の、下向きの矢印で開くメニュー。
+    pub(super) fn render_import_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let at = self.import_menu?;
+        let menu = ui::popup(cx)
+            .child(
+                ui::choice_row("add-id", None, cx)
+                    .px_2()
+                    .child(tr!("import.identifier"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.import_menu = None;
+                        this.modal = Some(Modal::AddIdentifiers);
+                        this.identifiers_input
+                            .update(cx, |i, cx| i.focus(window, cx));
+                        cx.notify();
+                    })),
+            )
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.import_menu = None;
+                cx.notify();
+            }));
+        Some(ui::menu_at(at, menu))
     }
 
     pub(super) fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -332,6 +354,7 @@ impl Workspace {
             .child(resizable_panel().child(table))
             .child(
                 resizable_panel()
+                    .visible(self.detail.is_some())
                     .size(px(ui::DETAIL_WIDTH))
                     .size_range(px(240.)..px(560.))
                     .child(self.render_detail(cx)),

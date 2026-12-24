@@ -18,9 +18,7 @@ pub(super) fn visible_notes(set: &AnnotationSet) -> Vec<&Annotation> {
 impl Workspace {
     pub(super) fn render_detail(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let content = match &self.detail {
-            None => div()
-                .text_color(cx.theme().muted_foreground)
-                .child(tr!("paper.select")),
+            None => div(),
             Some(d) => self.render_info(d, cx),
         };
         div()
@@ -124,12 +122,13 @@ impl Workspace {
             let (l, Some(path)) = (*l, self.labels.path(*l)) else {
                 continue;
             };
+            let name = SharedString::from(path.replace('/', " / "));
             out = out.child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().min_w_0().truncate().child(path.replace('/', " / ")))
+                    .child(div().min_w_0().truncate().child(name.clone()))
                     .child(
                         icon_button(
                             SharedString::from(format!("remove-{l}")),
@@ -141,18 +140,20 @@ impl Workspace {
                         .size(px(20.))
                         .min_w(px(20.))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.change_papers(
-                                vec![id],
-                                move |s, id| async move {
-                                    s.library.remove_label(id, l).await.map(drop)
-                                },
-                                cx,
-                            );
+                            this.modal = Some(Modal::RemoveLabel {
+                                paper: id,
+                                label: l,
+                                name: name.clone(),
+                            });
+                            cx.notify();
                         })),
                     ),
             );
         }
-        out = out.child(div().pt_1().child(Input::new(&self.label_input).small()));
+        out = out.child(div().pt_1().child(ime::field(
+            &self.label_input,
+            Input::new(&self.label_input).small(),
+        )));
 
         // PDFを開いている間は、メモはページの横に出ている
         let notes = visible_notes(&d.notes);

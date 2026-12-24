@@ -2,6 +2,7 @@
 
 mod assets;
 mod config;
+mod ime;
 #[macro_use]
 mod locale;
 mod pdf_view;

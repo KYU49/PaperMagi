@@ -85,9 +85,26 @@ impl Workspace {
                 .font_weight(FontWeight::BOLD)
                 .child(s)
         };
+        // 入力や閲覧の画面は、右上のアイコンで閉じる
+        let closable = |s: SharedString| {
+            div()
+                .flex()
+                .items_start()
+                .justify_between()
+                .child(heading(s))
+                .child(
+                    icon_button("close-modal", "x", None, tr!("reader.close"), cx).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.modal = None;
+                            cx.notify();
+                        }),
+                    ),
+                )
+        };
         let width = match modal {
             Modal::Cite(_) => 900.,
             Modal::Edit(_) => 720.,
+            Modal::Duplicates(_) => 680.,
             _ => 560.,
         };
         let mut card = div()
@@ -155,7 +172,7 @@ impl Workspace {
                     tr!("references.add_item", title = k.title, fields = fields)
                 });
                 card.child(heading(tr!("references.add_title")))
-                    .child(tr!("references.add_body", n = list.len()))
+                    .child(tr!("references.add_body"))
                     .child(
                         div()
                             .flex()
@@ -179,17 +196,21 @@ impl Workspace {
                     )
             }
             Modal::AddIdentifiers => card
-                .child(heading(tr!("import.identifier")))
+                .child(closable(tr!("import.identifier")))
                 .child(
-                    div()
-                        .h(px(140.))
-                        .child(Textarea::new(&self.identifiers_input).size_full()),
-                )
-                .child(buttons.child(cancel(cx)).child(
-                    button("add", tr!("import.identifier"), Kind::Primary).on_click(
-                        cx.listener(|this, _, window, cx| this.add_identifiers(window, cx)),
+                    div().h(px(140.)).child(
+                        ime::field(
+                            &self.identifiers_input,
+                            Textarea::new(&self.identifiers_input).size_full(),
+                        )
+                        .h_full(),
                     ),
-                )),
+                )
+                .child(
+                    buttons.child(button("add", tr!("common.add"), Kind::Primary).on_click(
+                        cx.listener(|this, _, window, cx| this.add_identifiers(window, cx)),
+                    )),
+                ),
             Modal::ConfirmPurge(ids) => {
                 let ids = ids.clone();
                 card.child(heading(tr!("purge.title", n = ids.len())))
@@ -208,17 +229,35 @@ impl Workspace {
                         )),
                     ))
             }
+            Modal::RemoveLabel { paper, label, name } => {
+                let (paper, label) = (*paper, *label);
+                card.child(heading(tr!("label.remove_title", name = name)))
+                    .child(buttons.child(cancel(cx)).child(
+                        button("remove-label", tr!("label.remove"), Kind::Primary).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.modal = None;
+                                this.change_papers(
+                                    vec![paper],
+                                    move |s, id| async move {
+                                        s.library.remove_label(id, label).await.map(drop)
+                                    },
+                                    cx,
+                                );
+                            }),
+                        ),
+                    ))
+            }
             Modal::Cite(d) => card
-                .child(heading(tr!("cite.title")))
+                .child(closable(tr!("cite.title")))
                 .child(self.render_cite(d, cx)),
             Modal::Edit(e) => card
-                .child(heading(tr!("edit.title")))
+                .child(closable(tr!("edit.title")))
                 .child(self.render_editor(e, cx)),
             Modal::Marks(editor) => card
-                .child(heading(tr!("mark.edit")))
+                .child(closable(tr!("mark.edit")))
                 .child(self.render_mark_editor(editor, cx))
                 .child(
-                    buttons.child(cancel(cx)).child(
+                    buttons.child(
                         button("save-marks", tr!("common.save"), Kind::Primary)
                             .on_click(cx.listener(|this, _, _, cx| this.save_marks(cx))),
                     ),
@@ -232,7 +271,7 @@ impl Workspace {
                     let path = layout::pdf(&stem).ok()?;
                     Some(tr!("settings.template_example", name = path.file_name()))
                 });
-                card.child(heading(tr!("settings.title")))
+                card.child(closable(tr!("settings.title")))
                     .child(ui::field_title(tr!("settings.language")).pt_0())
                     .child(self.render_languages(cx))
                     .child(ui::field_title(tr!("settings.pdf_name")))
@@ -246,14 +285,10 @@ impl Workspace {
                                 cx.notify();
                             }))
                     }))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .pt_2()
-                            .child(tr!("settings.template_hint")),
-                    )
-                    .child(Input::new(&self.template_input).small())
+                    .child(div().pt_2().child(ime::field(
+                        &self.template_input,
+                        Input::new(&self.template_input).small(),
+                    )))
                     .child(match &valid {
                         Err(e) => div().text_xs().text_color(danger).child(e.to_string()),
                         Ok(_) => div()
@@ -263,7 +298,6 @@ impl Workspace {
                     })
                     .child(
                         buttons
-                            .child(cancel(cx))
                             .child(
                                 button("template-new", tr!("settings.template_new"), Kind::Quiet)
                                     .disabled(valid.is_err() || *template == current)

@@ -12,6 +12,9 @@ use papermagi_core::{
 
 /// 1行の入力欄。
 const LINES: usize = 9;
+/// `lines` の中での位置。
+const DOI: usize = 7;
+const PMID: usize = 8;
 
 #[derive(Clone)]
 pub(super) struct BiblioEditor {
@@ -127,15 +130,19 @@ impl Workspace {
         );
     }
 
-    /// DOIかPMIDから取り直して、入力欄に入れる。保存は押すまでしない。
-    fn refetch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// DOIかPMIDの欄から書誌情報を取得して、入力欄に入れる。保存は押すまでしない。
+    fn autofill(&mut self, source: usize, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(Modal::Edit(e)), Some(s)) = (&mut self.modal, self.session.clone()) else {
             return;
         };
         let form = e.read(cx);
-        let found = identifiers::parse(&form.doi).or_else(|| identifiers::parse(&form.pmid));
-        let Some(identifier) = found else {
-            e.error = Some(tr!("edit.no_identifier"));
+        let (text, invalid) = if source == DOI {
+            (&form.doi, tr!("error.form_doi"))
+        } else {
+            (&form.pmid, tr!("error.form_pmid"))
+        };
+        let Some(identifier) = identifiers::parse(text) else {
+            e.error = Some(invalid);
             cx.notify();
             return;
         };
@@ -184,14 +191,36 @@ impl Workspace {
         let muted = cx.theme().muted_foreground;
         let label = move |text: SharedString| div().text_xs().text_color(muted).child(text);
         let area = |text, input: &Entity<TextareaState>| {
-            div().child(label(text)).child(Textarea::new(input))
+            div()
+                .child(label(text))
+                .child(ime::field(input, Textarea::new(input)))
         };
         let field = |i: usize, text: SharedString| {
+            let input = Input::new(&e.lines[i]).small();
             div()
                 .flex_1()
                 .min_w_0()
                 .child(label(text))
-                .child(Input::new(&e.lines[i]).small())
+                .child(ime::field(&e.lines[i], input))
+        };
+        // 番号が入っているときだけ、自動入力のアイコンを出す
+        let identifier = |i: usize, name: &'static str| {
+            let filled = !e.lines[i].read(cx).value().trim().is_empty();
+            let input = Input::new(&e.lines[i]).small().when(filled, |input| {
+                input.suffix(
+                    icon_button(name, "search", None, tr!("edit.autofill", name = name), cx)
+                        .size(px(20.))
+                        .min_w(px(20.))
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| this.autofill(i, window, cx)),
+                        ),
+                )
+            });
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(label(name.into()))
+                .child(ime::field(&e.lines[i], input))
         };
         let row = || div().flex().gap_3();
         let types = TYPES.iter().map(|t| {
@@ -240,8 +269,8 @@ impl Workspace {
                     )
                     .child(
                         row()
-                            .child(field(7, "DOI".into()))
-                            .child(field(8, "PMID".into()))
+                            .child(identifier(DOI, "DOI"))
+                            .child(identifier(PMID, "PMID"))
                             .child(field(6, tr!("edit.publisher"))),
                     )
                     .child(area(tr!("paper.abstract"), &e.abstract_text)),
@@ -253,12 +282,7 @@ impl Workspace {
                     .items_center()
                     .gap_2()
                     .pt_4()
-                    .child(
-                        button("refetch", tr!("edit.refetch"), Kind::Quiet)
-                            .on_click(cx.listener(|this, _, window, cx| this.refetch(window, cx))),
-                    )
                     .child(div().flex_1())
-                    .child(self.close_button(tr!("common.cancel"), cx))
                     .child(
                         button("save-paper", tr!("common.save"), Kind::Primary)
                             .on_click(cx.listener(|this, _, _, cx| this.save_editor(cx))),

@@ -224,3 +224,28 @@ async fn custom_styles() {
     );
     assert!(layout::style("../x").is_err());
 }
+
+/// 画面で選んだ一部だけをコピーしても、斜体や太字が残る。
+#[test]
+fn selected_text_keeps_its_look() {
+    let run = |text: &str, italic, bold| citation::Run {
+        text: text.into(),
+        italic,
+        bold,
+        ..Default::default()
+    };
+    let rows = [
+        vec![
+            run("(1) Müller, A. ", false, false),
+            run("J. Ex.", true, false),
+        ],
+        vec![run("(2) Ono, Y. ", false, false), run("2020", false, true)],
+    ];
+    let one = citation::select(&rows, "A. J. Ex").unwrap();
+    assert_eq!(html(&one[0]), "A. <i>J. Ex</i>");
+    let two = citation::select(&rows, "Ex.\n\n(2) Ono, Y. 2020\n").unwrap();
+    assert_eq!(two.len(), 2);
+    assert_eq!(html(&two[1]), "(2) Ono, Y. <b>2020</b>");
+    assert!(citation::select(&rows, "ない文字").is_none());
+    assert!(citation::select(&rows, " \n").is_none());
+}

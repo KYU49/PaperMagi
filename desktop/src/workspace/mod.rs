@@ -14,7 +14,7 @@ mod sidebar;
 
 use crate::{
     config::Config,
-    locale,
+    ime, locale,
     pdf_view::{PdfEvent, PdfView},
     session::Session,
     theme,
@@ -99,6 +99,11 @@ enum Modal {
     KnownReferences(Vec<KnownReference>),
     AddIdentifiers,
     ConfirmPurge(Vec<Uuid>),
+    RemoveLabel {
+        paper: Uuid,
+        label: Uuid,
+        name: SharedString,
+    },
     Settings {
         template: String,
     },
@@ -154,6 +159,8 @@ pub struct Workspace {
     reader_side: ReaderSide,
     /// マークを選ぶメニューの対象と、出す位置。
     mark_menu: Option<(Vec<Uuid>, Point<Pixels>)>,
+    /// 追加の方法を選ぶメニューを出す位置。
+    import_menu: Option<Point<Pixels>>,
     modal: Option<Modal>,
     /// 書式付きのコピーに使う。Linuxでは、これを捨てるとコピーした内容も消える。
     clipboard: Option<arboard::Clipboard>,
@@ -273,6 +280,7 @@ impl Workspace {
             detail: None,
             reader_side: ReaderSide::Notes,
             mark_menu: None,
+            import_menu: None,
             modal: None,
             clipboard: None,
             status: None,
@@ -693,10 +701,25 @@ impl Workspace {
         }
         if let (Some(action), Some(s)) = (action, self.session.clone()) {
             self.run(
-                async move { s.library.commit_import(c, action).await },
+                async move {
+                    let target = match action {
+                        ImportAction::CreateNew => None,
+                        ImportAction::AttachTo { paper_id, .. }
+                        | ImportAction::MergeInto { paper_id } => Some(paper_id),
+                    };
+                    let before = match target {
+                        Some(id) => s.library.repository().paper(id).await?.files.len(),
+                        None => 0,
+                    };
+                    let paper = s.library.commit_import(c, action).await?;
+                    Ok::<_, papermagi_core::Error>(paper.files.len() > before)
+                },
                 |this, result, cx| {
-                    if let Err(e) = result {
-                        this.fail(e, cx);
+                    match result {
+                        Ok(true) => {}
+                        // 中身が同じPDFは、二重に保存しない
+                        Ok(false) => this.say(tr!("duplicate.same_pdf"), cx),
+                        Err(e) => this.fail(e, cx),
                     }
                     this.reload(cx);
                 },
@@ -749,12 +772,19 @@ impl Workspace {
         problems: Vec<String>,
         cx: &mut Context<Self>,
     ) {
-        let mut parts = vec![tr!("import.added", n = added)];
+        let mut parts = vec![];
+        if added > 0 || (known == 0 && problems.is_empty()) {
+            parts.push(tr!("import.added", n = added));
+        }
         if known > 0 {
             parts.push(tr!("import.known", n = known));
         }
         if let Some(p) = problems.first() {
-            parts.push(tr!("import.failed", n = problems.len(), detail = p));
+            parts.push(if problems.len() == 1 {
+                p.clone().into()
+            } else {
+                tr!("import.failed", n = problems.len(), detail = p)
+            });
         }
         let text = parts.join(" / ");
         if problems.is_empty() {
@@ -955,30 +985,37 @@ impl Workspace {
             None if self.busy > 0 && self.session.is_none() => (tr!("common.working"), false),
             None => return None,
         };
-        let color = if error {
-            cx.theme().danger
-        } else {
-            cx.theme().foreground
-        };
+        let danger = cx.theme().danger;
+        let message = ui::popup(cx)
+            .max_w(px(720.))
+            .pl_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .when(error, |d| {
+                d.border_color(danger)
+                    .text_color(danger)
+                    .child(ui::icon("circle-alert", danger))
+            })
+            .child(div().min_w_0().child(text))
+            .child(
+                icon_button("close-status", "x", None, tr!("reader.close"), cx).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.status = None;
+                        cx.notify();
+                    }),
+                ),
+            );
+        // 右下では気づきにくいので、中央に出す
         Some(
-            ui::popup(cx)
+            div()
                 .absolute()
                 .bottom_4()
-                .right_4()
-                .max_w(px(560.))
-                .pl_3()
+                .left_0()
+                .right_0()
                 .flex()
-                .items_center()
-                .gap_2()
-                .child(div().min_w_0().text_color(color).child(text))
-                .child(
-                    icon_button("close-status", "x", None, tr!("reader.close"), cx).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.status = None;
-                            cx.notify();
-                        }),
-                    ),
-                ),
+                .justify_center()
+                .child(message),
         )
     }
 
@@ -1061,6 +1098,7 @@ impl Render for Workspace {
             }))
             .child(body)
             .children(self.render_mark_menu(cx))
+            .children(self.render_import_menu(cx))
             .children(
                 self.modal
                     .as_ref()

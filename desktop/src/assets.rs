@@ -35,7 +35,10 @@ impl AssetSource for Assets {
             path, "star", "flag", "circle", "diamond", "square", "triangle", "heart", "cross",
             "none"
         );
-        match mark {
+        // 部品集にない、論文の入ったフォルダの絵
+        let own = (path == "icons/library-folder.svg")
+            .then_some(include_bytes!("../assets/icons/library-folder.svg") as &'static [u8]);
+        match mark.or(own) {
             Some(data) => Ok(Some(Cow::Borrowed(data))),
             None => gpui_kit_assets::AllAssets.load(path),
         }

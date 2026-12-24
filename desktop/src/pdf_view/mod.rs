@@ -655,18 +655,6 @@ impl PdfView {
             .collect();
         notes.sort_by(|a, b| a.0.total_cmp(&b.0));
         let left = 2.0 * GAP + self.widest() * s + LEADER_WIDTH - GAP;
-        if notes.is_empty() {
-            return vec![
-                div()
-                    .absolute()
-                    .left(px(left))
-                    .top(px(GAP))
-                    .w(px(NOTES_WIDTH - LEADER_WIDTH - 4.0))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(tr!("note.empty"))
-                    .into_any_element(),
-            ];
-        }
         let (mut leaders, mut out) = (vec![], vec![]);
         let mut floor = 0.0_f32;
         for (y, right, a) in notes {

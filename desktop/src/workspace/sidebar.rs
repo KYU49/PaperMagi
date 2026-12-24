@@ -166,13 +166,9 @@ impl Workspace {
             |this| this.labels_closed ^= true,
             cx,
         ));
-        let mut empty = false;
         if !self.labels_closed {
-            let before = items.len();
             self.label_items(None, 0, &mut items, cx);
-            empty = items.len() == before;
         }
-        let muted = cx.theme().muted_foreground;
         div()
             .size_full()
             .flex()
@@ -187,16 +183,7 @@ impl Workspace {
                     .flex_col()
                     .px(px(8.))
                     .py(px(12.))
-                    .children(items)
-                    .when(empty, |d| {
-                        d.child(
-                            div()
-                                .px(px(20.))
-                                .text_xs()
-                                .text_color(muted)
-                                .child(tr!("label.empty")),
-                        )
-                    }),
+                    .children(items),
             )
             .child(
                 div()
@@ -205,7 +192,7 @@ impl Workspace {
                     .gap_1()
                     .p_2()
                     .child(
-                        icon_button("folder", "folder-open", None, tr!("folder.other"), cx)
+                        icon_button("folder", "library-folder", None, tr!("folder.other"), cx)
                             .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
                     )
                     .child(

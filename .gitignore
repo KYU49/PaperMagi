@@ -7,6 +7,8 @@
 # 実際の論文のデータ。手元のテストにだけ使い、Gitに入れない
 /core/tests/fixtures/crossref/
 /test-library/
+# お試し版と、試験に使う論文のPDF
+/out/
 
 # tools/fetch_pdfium.py で取得する
 /vendor/

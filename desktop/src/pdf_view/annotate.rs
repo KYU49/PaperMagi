@@ -4,7 +4,10 @@
 //! ページの画像に重ねて描いて、書き込んだ後と同じように見せる。
 
 use super::*;
-use crate::assets::{COLORS, HIGHLIGHTS};
+use crate::{
+    assets::{COLORS, HIGHLIGHTS},
+    ime,
+};
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use papermagi_core::{
     Error,
@@ -924,7 +927,7 @@ impl PdfView {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(Textarea::new(&e.input))
+                .child(ime::field(&e.input, Textarea::new(&e.input)))
                 .child(
                     div()
                         .flex()

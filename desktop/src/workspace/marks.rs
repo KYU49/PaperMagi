@@ -147,16 +147,7 @@ impl Workspace {
                 this.mark_menu = None;
                 cx.notify();
             }));
-        Some(
-            deferred(
-                anchored()
-                    .position(at + point(px(-10.), px(14.)))
-                    .snap_to_window_with_margin(px(8.))
-                    .child(menu),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        )
+        Some(ui::menu_at(at, menu))
     }
 
     // ---- 種類の編集 ----
@@ -253,11 +244,7 @@ impl Workspace {
 
     pub(super) fn render_mark_editor(&self, editor: &MarkEditor, cx: &mut Context<Self>) -> Div {
         let muted = cx.theme().muted_foreground;
-        let mut out = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(div().pb_2().text_color(muted).child(tr!("mark.edit_hint")));
+        let mut out = div().flex().flex_col().gap_1();
         for (i, r) in editor.rows.iter().enumerate().filter(|(_, r)| !r.deleted) {
             let used =
                 r.id.and_then(|id| self.counts.marks.get(&id))
@@ -278,7 +265,11 @@ impl Workspace {
                                 );
                             })),
                     )
-                    .child(div().flex_1().child(Input::new(&r.name).small()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(ime::field(&r.name, Input::new(&r.name).small())),
+                    )
                     .child(
                         div()
                             .w(px(72.))

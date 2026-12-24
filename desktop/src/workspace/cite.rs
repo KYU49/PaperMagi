@@ -1,43 +1,32 @@
 //! 引用のコピーと、文献ファイルへの書き出し。
 
 use super::*;
+use gpui_component::{
+    input::Copy,
+    text::{TextView, TextViewState},
+};
 use papermagi_core::citation::{self, DEFAULT_STYLE, ExportFormat, Formatted, Run, StyleInfo};
+
+/// 整形した結果と、それを選べる形で表示する部品。
+struct Preview {
+    text: Formatted,
+    citation: Entity<TextViewState>,
+    entries: Entity<TextViewState>,
+}
 
 pub(super) struct CiteDialog {
     papers: Vec<Paper>,
     styles: Vec<StyleInfo>,
     /// 整形した結果。`None` は処理中。
-    result: Option<Result<Formatted, String>>,
+    result: Option<Result<Preview, String>>,
     markdown: bool,
 }
 
-/// 整形した文字を、画面に出せる形にする。
-fn styled(runs: &[Run]) -> StyledText {
-    let mut text = String::new();
-    let mut looks = vec![];
-    for r in runs {
-        let start = text.len();
-        if r.sup {
-            // 上付きの表示ができないので、上付きの数字で代用する
-            text.extend(r.text.chars().map(|c| match c {
-                '0' => '⁰',
-                '1' => '¹',
-                '2' => '²',
-                '3' => '³',
-                '4'..='9' => char::from_u32(0x2070 + c as u32 - 0x30).unwrap_or(c),
-                c => c,
-            }));
-        } else {
-            text.push_str(&r.text);
-        }
-        let look = HighlightStyle {
-            font_style: r.italic.then_some(FontStyle::Italic),
-            font_weight: r.bold.then_some(FontWeight::BOLD),
-            ..Default::default()
-        };
-        looks.push((start..text.len(), look));
-    }
-    StyledText::new(text).with_highlights(looks)
+/// 引用が番号で書かれているか。著者名と年で書く書式もある。
+fn is_numeric(f: &Formatted) -> bool {
+    !citation::plain(&f.citation)
+        .chars()
+        .any(char::is_alphabetic)
 }
 
 impl Workspace {
@@ -94,12 +83,18 @@ impl Workspace {
         let asked = style.clone();
         self.run(
             async move { s.library.cite(&papers, &style).await },
-            move |this, result, _| {
+            move |this, result, cx| {
                 // 待つ間に別の書式を選んだときは、古い結果を捨てる
                 if this.style_id() == asked
                     && let Some(Modal::Cite(d)) = &mut this.modal
                 {
-                    d.result = Some(result.map_err(|e| e.to_string()));
+                    let preview = result.map(|text| Preview {
+                        citation: cx
+                            .new(|cx| TextViewState::html(&citation::html(&text.citation), cx)),
+                        entries: cx.new(|cx| TextViewState::html(&text.entries_html(), cx)),
+                        text,
+                    });
+                    d.result = Some(preview.map_err(|e| e.to_string()));
                 }
             },
             cx,
@@ -192,25 +187,48 @@ impl Workspace {
         self.say(tr!("cite.copied"), cx);
     }
 
-    fn copy_formatted(&mut self, citation: bool, cx: &mut Context<Self>) {
-        let Some(Modal::Cite(CiteDialog {
-            result: Some(Ok(f)),
-            markdown,
-            ..
-        })) = &self.modal
-        else {
+    fn copy_rows(&mut self, rows: Vec<Vec<Run>>, cx: &mut Context<Self>) {
+        let Some(Modal::Cite(d)) = &self.modal else {
             return;
         };
-        let (text, html) = match (citation, *markdown) {
-            (true, true) => (citation::markdown(&f.citation), None),
-            (true, false) => (
-                citation::plain(&f.citation),
-                Some(citation::html(&f.citation)),
-            ),
-            (false, true) => (f.entries_markdown(), None),
-            (false, false) => (f.entries_plain(), Some(f.entries_html())),
+        let markdown = d.markdown;
+        let (text, html) = match rows.as_slice() {
+            // 1つだけのときは、文の途中に貼れるように、段落にしない
+            [row] if markdown => (citation::markdown(row), None),
+            [row] => (citation::plain(row), Some(citation::html(row))),
+            _ => {
+                let f = Formatted {
+                    entries: rows,
+                    ..Default::default()
+                };
+                if markdown {
+                    (f.entries_markdown(), None)
+                } else {
+                    (f.entries_plain(), Some(f.entries_html()))
+                }
+            }
         };
         self.copy_rich(text, html, cx);
+    }
+
+    /// 選べる文字。選んだ部分をコピーしても、斜体などが残る。
+    fn selectable(
+        &self,
+        view: &Entity<TextViewState>,
+        rows: &[Vec<Run>],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (state, rows) = (view.clone(), rows.to_vec());
+        div()
+            .font_family(theme::preview_font())
+            .child(TextView::new(view).selectable(true))
+            .capture_action(cx.listener(move |this, _: &Copy, _, cx| {
+                let selected = state.read(cx).selected_text();
+                if let Some(rows) = citation::select(&rows, &selected) {
+                    cx.stop_propagation();
+                    this.copy_rows(rows, cx);
+                }
+            }))
     }
 
     fn export(&mut self, format: ExportFormat, cx: &mut Context<Self>) {
@@ -268,30 +286,33 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, _, cx| this.add_style(cx))),
                 ),
             );
-        let font = theme::preview_font();
+        let ready = match &d.result {
+            Some(Ok(p)) => Some(&p.text),
+            _ => None,
+        };
+        let numeric = ready.is_none_or(is_numeric);
         let preview = match &d.result {
             None => div().text_color(muted).child(tr!("common.working")),
             Some(Err(e)) => div().text_color(danger).child(e.clone()),
-            Some(Ok(f)) => div()
-                .flex()
-                .flex_col()
-                .child(ui::field_title(tr!("cite.in_text")).pt_0())
-                // 上付きの数字は小さくて読みにくいので、大きめに出す
-                .child(
-                    div()
-                        .font_family(font)
-                        .text_size(px(18.))
-                        .child(styled(&f.citation)),
-                )
-                .child(ui::field_title(tr!("cite.references")))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .font_family(font)
-                        .children(f.entries.iter().map(|e| div().child(styled(e)))),
-                ),
+            Some(Ok(p)) => {
+                let title = if numeric {
+                    tr!("cite.number")
+                } else {
+                    tr!("cite.author_year")
+                };
+                let citation = std::slice::from_ref(&p.text.citation);
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(ui::field_title(title).pt_0())
+                    // 上付きの数字は小さくて読みにくいので、大きめに出す
+                    .child(
+                        self.selectable(&p.citation, citation, cx)
+                            .text_size(px(18.)),
+                    )
+                    .child(ui::field_title(tr!("cite.references")))
+                    .child(self.selectable(&p.entries, &p.text.entries, cx))
+            }
         };
         let formats = [(tr!("cite.rich"), false), (tr!("cite.markdown"), true)];
         div()
@@ -313,6 +334,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .pt_4()
+                    .gap_1()
                     .child(div().text_color(muted).mr_1().child(tr!("cite.export")))
                     .children(ExportFormat::ALL.map(|f| {
                         button(f.name(), f.name(), Kind::Quiet)
@@ -328,27 +350,24 @@ impl Workspace {
                                 cx.notify();
                             }),
                         )
-                    })),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .pt_3()
-                    .child(self.close_button(tr!("reader.close"), cx))
-                    .child(
-                        button("copy-citation", tr!("cite.copy_in_text"), Kind::Quiet)
-                            .on_click(cx.listener(|this, _, _, cx| this.copy_formatted(true, cx))),
-                    )
-                    .child(
-                        button(
-                            "copy-references",
-                            tr!("cite.copy_references"),
-                            Kind::Primary,
+                    }))
+                    .children(ready.map(|f| {
+                        let rows = vec![f.citation.clone()];
+                        let label = if numeric {
+                            tr!("cite.copy_number")
+                        } else {
+                            tr!("cite.copy_author_year")
+                        };
+                        button("copy-citation", label, Kind::Quiet).on_click(
+                            cx.listener(move |this, _, _, cx| this.copy_rows(rows.clone(), cx)),
                         )
-                        .on_click(cx.listener(|this, _, _, cx| this.copy_formatted(false, cx))),
-                    ),
+                    }))
+                    .children(ready.map(|f| {
+                        let rows = f.entries.clone();
+                        button("copy-references", tr!("note.copy"), Kind::Primary).on_click(
+                            cx.listener(move |this, _, _, cx| this.copy_rows(rows.clone(), cx)),
+                        )
+                    })),
             )
     }
 }
