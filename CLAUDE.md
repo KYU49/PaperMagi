@@ -5,6 +5,10 @@
 - 仕様: `docs/spec.md` / 決定の理由: `docs/decisions/` / 進み具合と残作業: `docs/roadmap.md`
 - 確認: `cargo test` と `cargo clippy --all-targets -- -D warnings`
 
+- Web版向けの確認: `cargo check -p papermagi-core --no-default-features --target wasm32-unknown-unknown`
+- **GitHub Actionsを使わない。** 使用量を節約するため、テストは手元で実行する。`.github/workflows` を追加しない。
+- 書誌取得の確認には、DOI `10.1038/nature12373` を使う。
+
 ## 守ること
 
 1. **`StorageBackend` と `SyncCoordinator` を削除・統合しない。** 実装が1つでも、Web版とAndroid版のために意図的に分けている。同期フォルダに `std::fs` を使ってよいのは `core/src/storage/local_fs.rs` だけ。Traitを同期関数に変えない。
