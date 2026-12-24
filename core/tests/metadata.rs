@@ -53,6 +53,22 @@ fn parses_crossref() {
 }
 
 #[test]
+fn crossref_date_is_completed_from_same_year() {
+    let day = |print: &str| {
+        let body = format!(
+            r#"{{"message":{{"title":["T"],"issued":{{"date-parts":[[2020]]}},
+             "created":{{"date-parts":[[2020,1,9]]}},
+             "journal-issue":{{"published-print":{{"date-parts":[{print}]}}}}}}}}"#
+        );
+        let d = crossref::parse(&body).unwrap().issued.unwrap();
+        (d.year, d.month, d.day)
+    };
+    assert_eq!(day("[2020,2,27]"), (2020, Some(2), Some(27)));
+    // 年が違う日付は混ぜない。登録日（created）も出版日としては使わない
+    assert_eq!(day("[2021,1,5]"), (2020, None, None));
+}
+
+#[test]
 fn parses_pubmed() {
     let b = pubmed::parse(PUBMED, "123").unwrap();
     assert_eq!(b.title, "Role of TP53 in cells");

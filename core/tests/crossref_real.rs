@@ -2,6 +2,7 @@
 //!
 //! 応答は https://api.crossref.org/works/10.1038/nature12373 の内容を、
 //! `core/tests/fixtures/crossref/10.1038_nature12373.json` に保存して使う。
+//! 論文のデータなので `.gitignore` の対象にしている。cloneした直後はないので、各自で保存する。
 //!
 //! 取り込んだ結果を表示する:
 //! `cargo test -p papermagi-core --test crossref_real -- --ignored --nocapture`
@@ -38,7 +39,7 @@ impl HttpClient for SavedResponse {
 }
 
 #[tokio::test]
-#[ignore = "Crossrefの応答を保存したら外す"]
+#[ignore = "応答のJSONはGitに含めないので、手元に置いてから実行する"]
 async fn registers_and_shows_paper_from_saved_response() {
     let path = format!("{}/{FILE}", env!("CARGO_MANIFEST_DIR"));
     let body = std::fs::read_to_string(&path)

@@ -109,7 +109,7 @@ fn field(name: &str, b: &Biblio, title_chars: usize) -> String {
     };
     let s = sanitize(&raw);
     if name == "title" {
-        cut(&s, title_chars)
+        cut_title(&s, title_chars)
     } else {
         cut(&s, 60)
     }
@@ -134,6 +134,24 @@ fn cut(s: &str, max: usize) -> String {
         .collect::<String>()
         .trim_end()
         .to_owned()
+}
+
+/// 題名を縮める。英単語の途中では切らない。日本語は空白で区切られないので、文字数だけで切る。
+fn cut_title(s: &str, max: usize) -> String {
+    let short = cut(s, max);
+    let next = s.chars().nth(max);
+    let in_word = next.is_some_and(|c| c.is_ascii_alphanumeric())
+        && short.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '-');
+    let short = match short.rfind(' ') {
+        // 空白がほとんどない題名では、短くなりすぎるので単語の途中でも切る
+        Some(i) if in_word && i > short.len() / 2 => &short[..i],
+        _ => &short,
+    };
+    if next.is_some() {
+        short.trim_end_matches([' ', '-', ',']).to_owned()
+    } else {
+        short.to_owned()
+    }
 }
 
 fn render(parts: &[Part], b: &Biblio, title_chars: usize) -> (String, bool) {
@@ -267,6 +285,26 @@ mod tests {
             assert!(n.ends_with("_2024_Nature"), "{n}");
             assert!(n.chars().count() <= MAX_CHARS && n.len() <= MAX_BYTES);
         }
+    }
+
+    #[test]
+    fn does_not_cut_words() {
+        let title = "alpha beta gamma-delta ".repeat(10);
+        let n = name(
+            "{title}",
+            &Biblio {
+                title,
+                ..Default::default()
+            },
+        );
+        assert!(
+            ["alpha", "beta", "gamma-delta"]
+                .iter()
+                .any(|w| n.ends_with(&format!(" {w}"))),
+            "{n}"
+        );
+        assert_eq!(cut_title("abc-def", 7), "abc-def");
+        assert_eq!(cut_title("とても長い題名", 4), "とても長");
     }
 
     #[test]

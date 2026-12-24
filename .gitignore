@@ -3,3 +3,7 @@
 *.sqlite-*
 .env
 .DS_Store
+
+# 実際の論文のデータ。手元のテストにだけ使い、Gitに入れない
+/core/tests/fixtures/crossref/
+/test-library/

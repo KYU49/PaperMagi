@@ -36,9 +36,7 @@ pub fn parse(body: &str) -> Result<Biblio> {
             literal: a["name"].as_str().and_then(non_empty),
         })
         .collect();
-    let issued = ["issued", "published", "created"]
-        .iter()
-        .find_map(|k| date(&m[k]["date-parts"][0]));
+    let issued = issued(m);
 
     Ok(Biblio {
         csl_type: text("type").map(|t| csl_type(&t).to_owned()),
@@ -55,6 +53,29 @@ pub fn parse(body: &str) -> Result<Biblio> {
         abstract_text: m["abstract"].as_str().map(plain_text).and_then(non_empty),
         extra: Default::default(),
     })
+}
+
+/// 出版日。年は `issued`（最も早い出版日）に従う。
+///
+/// `issued` が年だけで、月日は冊子の出版日などにしか入っていないことがあるので、年が同じなら補う。
+fn issued(m: &Value) -> Option<IssuedDate> {
+    let get = |v: &Value| date(&v["date-parts"][0]);
+    let base = get(&m["issued"])
+        .or_else(|| get(&m["published"]))
+        .or_else(|| get(&m["created"]))?;
+    if base.month.is_some() {
+        return Some(base);
+    }
+    [
+        &m["published-online"],
+        &m["published-print"],
+        &m["journal-issue"]["published-online"],
+        &m["journal-issue"]["published-print"],
+    ]
+    .into_iter()
+    .filter_map(get)
+    .find(|d| d.year == base.year && d.month.is_some())
+    .or(Some(base))
 }
 
 fn date(parts: &Value) -> Option<IssuedDate> {
