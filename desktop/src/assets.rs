@@ -13,6 +13,9 @@ pub const COLORS: [&str; 8] = [
     "#C28500", "#CF3F2E", "#2468CC", "#1D7F55", "#7A4FC0", "#C2417C", "#0F8294", "#5C6166",
 ];
 
+/// 選べるハイライトの色。掛け合わせて塗るので、薄い色にする。
+pub const HIGHLIGHTS: [&str; 5] = ["#FFE45C", "#BFE3FF", "#C9EFC0", "#FFCBDA", "#FFD6A0"];
+
 pub struct Assets;
 
 macro_rules! marks {

@@ -5,6 +5,7 @@
 
 mod engine;
 pub mod search;
+pub mod select;
 
 pub use engine::{Bitmap, DocumentInfo, OpenDocument, OutlineItem, PageSize, PdfEngine};
 

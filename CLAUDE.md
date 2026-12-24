@@ -16,10 +16,11 @@
 1. **`StorageBackend` と `SyncCoordinator` を削除・統合しない。** 実装が1つでも、Web版とAndroid版のために意図的に分けている。同期フォルダに `std::fs` を使ってよいのは `core/src/storage/local_fs.rs` だけ。Traitを同期関数に変えない。
 2. **同期フォルダにSQLiteを置かない。** `cache.sqlite` は端末ローカルに置き、消しても同期フォルダから作り直せる状態を保つ。
 3. **PDFの識別には `PaperFile::id` を使う。** ハッシュは注釈の書き込みで、ファイル名は書誌情報や書式の変更で変わる。PDFを開くときは `Library::locate_pdf` か `read_pdf` を通し、`path` を直接開かない。`original_sha256` と `content_fingerprint` は取り込み後に更新しない。
-4. **同期フォルダのJSONは互換性を保つ。** 項目の追加は `#[serde(default)]` で行い、知らない項目（`extra`）は消さない。互換性のない変更では `SCHEMA_VERSION` を上げる。
-5. **読めないJSONを空とみなして上書きしない。** 同期の途中かもしれない。
-6. `cache::SCHEMA` か索引の方式を変えたら、版（`CACHE_VERSION` / `INDEX_VERSION`）を上げ、`agents_template.md` も直す。
-7. `AGENTS.md` の内容を端末ごとに変えない。起動のたびに書き換え合いになる。
+4. **注釈の書き込みは追記だけにする。** PDF全体を書き直さない。書いた後の確認（`annotations::write`）を省かない。変えたら `tools/check_annotations.py` で他のソフトでも確かめる。
+5. **同期フォルダのJSONは互換性を保つ。** 項目の追加は `#[serde(default)]` で行い、知らない項目（`extra`）は消さない。互換性のない変更では `SCHEMA_VERSION` を上げる。
+6. **読めないJSONを空とみなして上書きしない。** 同期の途中かもしれない。
+7. `cache::SCHEMA` か索引の方式を変えたら、版（`CACHE_VERSION` / `INDEX_VERSION`）を上げ、`agents_template.md` も直す。
+8. `AGENTS.md` の内容を端末ごとに変えない。起動のたびに書き換え合いになる。
 
 ## 書き方
 

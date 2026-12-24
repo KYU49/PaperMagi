@@ -1,6 +1,7 @@
 //! 論文を開いているときの画面。操作の帯、PDF、右側の注釈か書誌情報。
 
 use super::*;
+use crate::pdf_view::Tool;
 use gpui_component::{Sizable, input::Input};
 use papermagi_core::model::FileRole;
 
@@ -104,6 +105,16 @@ impl Workspace {
                 ));
             }
         }
+        for (id, icon, tip, tool) in [
+            ("area", "square-dashed", tr!("note.area"), Tool::Area),
+            ("pin", "map-pin", tr!("note.pin"), Tool::Pin),
+        ] {
+            let entity = view.clone();
+            bar = bar.child(
+                ui::toggle_button(id, icon, v.tool() == tool, tip, cx)
+                    .on_click(move |_, _, cx| entity.update(cx, |v, cx| v.set_tool(tool, cx))),
+            );
+        }
         let zoom = |id: &'static str, name, tip, f: fn(&mut PdfView, &mut Context<PdfView>)| {
             let entity = view.clone();
             icon_button(id, name, None, tip, cx).on_click(move |_, _, cx| entity.update(cx, f))
@@ -205,10 +216,6 @@ impl Workspace {
                     cx.notify();
                 }))
         });
-        let option = |id: &'static str, icon, tip, on: bool, cx: &App| {
-            icon_button(id, icon, on.then_some(cx.theme().foreground), tip, cx)
-                .when(on, |d| d.bg(theme::color(theme::PEN)))
-        };
         Some(
             div()
                 .relative()
@@ -232,11 +239,11 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, _, cx| this.step_pdf_search(true, cx))),
                 )
                 .child(
-                    option(
+                    ui::toggle_button(
                         "case",
                         "case-sensitive",
-                        tr!("reader.case"),
                         self.search_options.case_sensitive,
+                        tr!("reader.case"),
                         cx,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -245,11 +252,11 @@ impl Workspace {
                     })),
                 )
                 .child(
-                    option(
+                    ui::toggle_button(
                         "regex",
                         "regex",
-                        tr!("reader.regex"),
                         self.search_options.regex,
+                        tr!("reader.regex"),
                         cx,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {

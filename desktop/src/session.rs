@@ -53,4 +53,8 @@ impl Session {
     ) -> JoinHandle<T> {
         self.runtime.spawn(f)
     }
+    /// 終わるまで待つ。画面が止まるので、アプリの終了時だけに使う。
+    pub fn block_on(&self, f: impl Future<Output = ()>) {
+        self.runtime.block_on(f);
+    }
 }

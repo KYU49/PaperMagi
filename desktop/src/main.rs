@@ -14,6 +14,7 @@ use config::Config;
 use gpui::*;
 use gpui_component::Root;
 use papermagi_pdf::PdfEngine;
+use pdf_view::{ClearSelection, CopySelection, Undo};
 use std::path::PathBuf;
 use workspace::{CloseTab, FocusSearch, Workspace};
 
@@ -42,6 +43,13 @@ fn main() {
             cx.bind_keys([
                 KeyBinding::new(if mac { "cmd-f" } else { "ctrl-f" }, FocusSearch, None),
                 KeyBinding::new(if mac { "cmd-w" } else { "ctrl-w" }, CloseTab, None),
+                KeyBinding::new(
+                    if mac { "cmd-c" } else { "ctrl-c" },
+                    CopySelection,
+                    Some("PdfView"),
+                ),
+                KeyBinding::new(if mac { "cmd-z" } else { "ctrl-z" }, Undo, Some("PdfView")),
+                KeyBinding::new("escape", ClearSelection, Some("PdfView")),
             ]);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {

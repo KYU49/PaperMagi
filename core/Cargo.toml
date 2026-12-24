@@ -11,6 +11,7 @@ default = ["native"]
 native = ["dep:rusqlite", "dep:reqwest", "dep:dirs"]
 
 [dependencies]
+async-lock = "3"
 async-trait = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
 lopdf = "0.42" # pdf-extractが使う版にそろえる

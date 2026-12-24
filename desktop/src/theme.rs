@@ -14,6 +14,8 @@ pub const HOVER: u32 = 0xf2f3f3;
 pub const LINE: u32 = 0xe6e8e8;
 /// PDFの紙の外側。
 pub const DESK: u32 = 0xf6f7f7;
+/// PDFで選んでいる文字。
+pub const SELECTION: u32 = 0x2468cc;
 /// 注釈の引き出し線。
 pub const LEADER: u32 = 0x858b90;
 const PAPER: u32 = 0xffffff;
@@ -23,13 +25,16 @@ pub fn color(hex: u32) -> Hsla {
     rgb(hex).into()
 }
 
-/// `#RRGGBB` を色にする。読めなければ灰色。
-pub fn parse(hex: &str) -> Hsla {
-    let value = hex
-        .strip_prefix('#')
+/// `#RRGGBB` を数値にする。読めなければ灰色。
+pub fn hex(s: &str) -> u32 {
+    s.strip_prefix('#')
         .filter(|h| h.len() == 6)
-        .and_then(|h| u32::from_str_radix(h, 16).ok());
-    color(value.unwrap_or(LEADER))
+        .and_then(|h| u32::from_str_radix(h, 16).ok())
+        .unwrap_or(LEADER)
+}
+
+pub fn parse(s: &str) -> Hsla {
+    color(hex(s))
 }
 
 pub fn init(cx: &mut App) {
@@ -74,7 +79,7 @@ pub fn init(cx: &mut App) {
     t.accent = hover;
     t.accent_foreground = ink;
     t.drop_target = color(PEN).opacity(0.35);
-    t.ring = ink;
+    t.ring = color(LEADER);
     t.caret = ink;
     t.selection = color(PEN);
     t.popover = paper;

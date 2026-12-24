@@ -77,6 +77,36 @@ pub fn symbol_button(
         })
 }
 
+/// 選んでいる間、蛍光ペンの色が付くアイコンのボタン。
+pub fn toggle_button(
+    id: impl Into<ElementId>,
+    name: &str,
+    on: bool,
+    tooltip: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
+    icon_button(id, name, on.then_some(cx.theme().foreground), tooltip, cx)
+        .when(on, |d| d.bg(theme::color(theme::PEN)))
+}
+
+/// 色の見本。選んでいるものは枠で示す。
+pub fn swatch(
+    color: &'static str,
+    tooltip: impl Into<SharedString>,
+    selected: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let frame = if selected {
+        cx.theme().foreground
+    } else {
+        transparent_black()
+    };
+    symbol_button(color, tooltip, cx)
+        .border_1()
+        .border_color(frame)
+        .child(div().size(px(16.)).rounded(px(3.)).bg(theme::parse(color)))
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Quiet,

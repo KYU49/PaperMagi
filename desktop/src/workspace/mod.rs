@@ -13,7 +13,7 @@ mod sidebar;
 use crate::{
     config::Config,
     locale,
-    pdf_view::PdfView,
+    pdf_view::{PdfEvent, PdfView},
     session::Session,
     theme,
     ui::{self, Kind, button, icon_button},
@@ -151,6 +151,13 @@ impl Workspace {
             (input(), input(), input(), input());
         let identifiers_input = cx.new(|cx| TextareaState::new(window, cx));
         let subscriptions = vec![
+            // 終了する前に、書き込み待ちの注釈をPDFに書き込む
+            cx.on_app_quit(|this, cx| {
+                for t in &this.tabs {
+                    t.view.update(cx, |v, _| v.flush(true));
+                }
+                async {}
+            }),
             cx.subscribe_in(&list_search, window, |this, _, e: &InputEvent, _, cx| {
                 if matches!(e, InputEvent::Change) {
                     this.refresh(cx);
@@ -710,6 +717,17 @@ impl Workspace {
                 Ok(p) => {
                     let view = cx.new(|cx| PdfView::new(session, &p, cx));
                     cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                    cx.subscribe(&view, |this, view, e: &PdfEvent, cx| match e {
+                        PdfEvent::Notes(set) => {
+                            let id = view.read(cx).paper_id;
+                            if let Some(d) = this.detail.as_mut().filter(|d| d.paper.id == id) {
+                                d.notes = set.clone();
+                            }
+                            cx.notify();
+                        }
+                        PdfEvent::Failed(text) => this.fail(text, cx),
+                    })
+                    .detach();
                     this.tabs.push(Tab {
                         paper_id: p.id,
                         title: p.biblio.title.clone().into(),

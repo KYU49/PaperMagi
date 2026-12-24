@@ -13,28 +13,19 @@ macro_rules! tr {
     };
 }
 
-/// 設定に合う言語。設定がなければOSの言語、それも未対応なら英語。
+/// 設定に合う言語。設定がなければ、OSが日本語のときだけ日本語、それ以外は英語。
 pub fn resolve(setting: Option<&str>) -> String {
-    let available = locales();
-    let wanted = setting
-        .map(str::to_owned)
-        .or_else(sys_locale::get_locale)
-        .unwrap_or_default();
-    choose(&wanted, &available)
+    match setting.filter(|s| locales().iter().any(|l| l == s)) {
+        Some(s) => s.to_owned(),
+        None => default_for(&sys_locale::get_locale().unwrap_or_default()).to_owned(),
+    }
 }
 
-fn choose(wanted: &str, available: &[String]) -> String {
-    let primary = |s: &str| {
-        s.split(['-', '_'])
-            .next()
-            .unwrap_or_default()
-            .to_lowercase()
-    };
-    available
-        .iter()
-        .find(|l| l.eq_ignore_ascii_case(wanted))
-        .or_else(|| available.iter().find(|l| primary(l) == primary(wanted)))
-        .map_or_else(|| "en".to_owned(), Clone::clone)
+fn default_for(os: &str) -> &'static str {
+    match os.split(['-', '_']).next() {
+        Some(l) if l.eq_ignore_ascii_case("ja") => "ja",
+        _ => "en",
+    }
 }
 
 /// 言語の、その言語での名前。
@@ -70,19 +61,19 @@ pub fn short_date_from(s: &str) -> SharedString {
 
 #[cfg(test)]
 mod tests {
-    use super::choose;
+    use super::default_for;
 
     #[test]
-    fn chooses_the_closest_language() {
-        let l: Vec<String> = ["en", "ja", "zh-CN"].map(String::from).to_vec();
-        for (wanted, expected) in [
+    fn only_japanese_systems_start_in_japanese() {
+        for (os, expected) in [
             ("ja-JP", "ja"),
-            ("en_US", "en"),
-            ("zh-Hans-CN", "zh-CN"),
-            ("fr-FR", "en"),
+            ("ja_JP.UTF-8", "ja"),
+            ("en-US", "en"),
+            ("ko-KR", "en"),
+            ("zh-Hans-CN", "en"),
             ("", "en"),
         ] {
-            assert_eq!(choose(wanted, &l), expected, "{wanted}");
+            assert_eq!(default_for(os), expected, "{os}");
         }
     }
 }

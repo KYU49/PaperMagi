@@ -85,6 +85,10 @@ impl SearchText {
         out
     }
 
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
     /// 該当箇所ごとの矩形。行をまたぐ箇所は、行ごとに分かれる。
     pub fn find(&self, pattern: &Regex) -> Vec<Vec<ViewRect>> {
         pattern
@@ -100,21 +104,53 @@ impl SearchText {
     }
 }
 
-fn merge_lines(rects: impl Iterator<Item = ViewRect>) -> Vec<ViewRect> {
+/// 文字が縦に並んでいるか（縦書きや、横倒しの表）。
+pub(crate) fn is_vertical(rects: &[ViewRect]) -> bool {
+    let (mut across, mut down) = (0, 0);
+    for w in rects.windows(2) {
+        let (dx, dy) = (
+            (w[0].x + w[0].width / 2.0 - w[1].x - w[1].width / 2.0).abs(),
+            (w[0].y + w[0].height / 2.0 - w[1].y - w[1].height / 2.0).abs(),
+        );
+        if dx > dy {
+            across += 1;
+        } else {
+            down += 1;
+        }
+    }
+    down > across
+}
+
+fn transpose(r: ViewRect) -> ViewRect {
+    ViewRect {
+        x: r.y,
+        y: r.x,
+        width: r.height,
+        height: r.width,
+    }
+}
+
+/// 文字の矩形を、行ごとにまとめる。
+pub(crate) fn merge_lines(rects: impl Iterator<Item = ViewRect>) -> Vec<ViewRect> {
+    let rects: Vec<ViewRect> = rects.collect();
+    let vertical = is_vertical(&rects);
+    let turn = |r: ViewRect| if vertical { transpose(r) } else { r };
     let mut out: Vec<ViewRect> = vec![];
-    for r in rects {
+    for r in rects.into_iter().map(turn) {
+        let same_line = |l: &ViewRect| {
+            let height = l.height.max(r.height);
+            // 前の文字との隙間。横倒しの文字は、逆向きに並ぶこともある
+            let gap = (r.x - l.x - l.width).max(l.x - r.x - r.width);
+            (l.y + l.height / 2.0 - r.y - r.height / 2.0).abs() < height / 2.0
+                // 段組みの隣の段とはつなげない
+                && gap < height * 3.0
+        };
         match out.last_mut() {
-            Some(l)
-                if (l.y + l.height / 2.0 - r.y - r.height / 2.0).abs()
-                    < l.height.max(r.height) / 2.0
-                    && r.x + r.width >= l.x =>
-            {
-                *l = l.union(r)
-            }
+            Some(l) if same_line(l) => *l = l.union(r),
             _ => out.push(r),
         }
     }
-    out
+    out.into_iter().map(turn).collect()
 }
 
 #[cfg(test)]

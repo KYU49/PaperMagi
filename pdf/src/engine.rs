@@ -1,5 +1,6 @@
 use crate::{PdfError, TextChar, ViewRect};
 use futures_channel::oneshot;
+use papermagi_core::model::Rect;
 use pdfium_render::prelude::*;
 use std::{
     collections::HashMap,
@@ -10,6 +11,9 @@ use std::{
     },
     thread,
 };
+
+/// 座標の計算に使う倍率。pdfiumは整数の画素で返すので、細かい目盛りで計算してから戻す。
+const SCALE: f32 = 20.0;
 
 type Reply<T> = oneshot::Sender<Result<T, PdfError>>;
 
@@ -30,11 +34,56 @@ enum Request {
     Close(u64),
 }
 
-/// ページの大きさ（pt）。
+/// ページの大きさ（pt）と、表示用の座標への変換。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageSize {
     pub width: f32,
     pub height: f32,
+    /// PDFの座標 (x, y) を、表示用の (a x + b y + c, d x + e y + f) にする。回転と切り取りを含む。
+    to_view: [f32; 6],
+}
+
+impl PageSize {
+    /// PDFの座標の点を、表示用の座標（左上が原点）にする。
+    pub fn point_to_view(&self, x: f32, y: f32) -> (f32, f32) {
+        let [a, b, c, d, e, f] = self.to_view;
+        (a * x + b * y + c, d * x + e * y + f)
+    }
+
+    /// 表示用の座標の点を、PDFの座標にする。
+    pub fn point_to_pdf(&self, x: f32, y: f32) -> (f32, f32) {
+        let [a, b, c, d, e, f] = self.to_view;
+        let det = a * e - b * d;
+        let (x, y) = (x - c, y - f);
+        ((e * x - b * y) / det, (a * y - d * x) / det)
+    }
+
+    pub fn rect_to_view(&self, r: &Rect) -> ViewRect {
+        let (a, b) = (
+            self.point_to_view(r.x0, r.y0),
+            self.point_to_view(r.x1, r.y1),
+        );
+        ViewRect {
+            x: a.0.min(b.0),
+            y: a.1.min(b.1),
+            width: (a.0 - b.0).abs(),
+            height: (a.1 - b.1).abs(),
+        }
+    }
+
+    pub fn rect_to_pdf(&self, r: &ViewRect) -> Rect {
+        let (a, b) = (
+            self.point_to_pdf(r.x, r.y),
+            self.point_to_pdf(r.x + r.width, r.y + r.height),
+        );
+        let round = |v: f32| (v * 100.0).round() / 100.0;
+        Rect {
+            x0: round(a.0.min(b.0)),
+            y0: round(a.1.min(b.1)),
+            x1: round(a.0.max(b.0)),
+            y1: round(a.1.max(b.1)),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -245,14 +294,7 @@ fn with_page<T>(
 }
 
 fn info(d: &PdfDocument) -> Result<DocumentInfo, PdfError> {
-    let pages = d
-        .pages()
-        .iter()
-        .map(|p| PageSize {
-            width: p.width().value,
-            height: p.height().value,
-        })
-        .collect::<Vec<_>>();
+    let pages = d.pages().iter().map(|p| page_size(&p)).collect::<Vec<_>>();
     if pages.is_empty() {
         return Err(PdfError::Pdfium("no pages".into()));
     }
@@ -283,6 +325,30 @@ fn info(d: &PdfDocument) -> Result<DocumentInfo, PdfError> {
     Ok(DocumentInfo { pages, outline })
 }
 
+/// 座標の変換は、離れた3点の移り先から求める。回転や切り取りの計算をpdfiumに任せるため。
+fn page_size(p: &PdfPage) -> PageSize {
+    const FAR: f32 = 1000.0;
+    let (width, height) = (p.width().value, p.height().value);
+    let config = PdfRenderConfig::new().set_target_width((width * SCALE) as Pixels);
+    let at = |x, y| {
+        p.points_to_pixels(PdfPoints::new(x), PdfPoints::new(y), &config)
+            .map(|(x, y)| (x as f32 / SCALE, y as f32 / SCALE))
+    };
+    let to_view = match (at(0.0, 0.0), at(FAR, 0.0), at(0.0, FAR)) {
+        (Ok(o), Ok(x), Ok(y)) => {
+            // 90度単位の回転しかないので、係数は-1、0、1のどれか
+            let k = |v: f32, o: f32| ((v - o) / FAR).round();
+            [k(x.0, o.0), k(y.0, o.0), o.0, k(x.1, o.1), k(y.1, o.1), o.1]
+        }
+        _ => [1.0, 0.0, 0.0, 0.0, -1.0, height],
+    };
+    PageSize {
+        width,
+        height,
+        to_view,
+    }
+}
+
 fn render(p: &PdfPage, width: u32) -> Result<Bitmap, PdfError> {
     let config = PdfRenderConfig::new()
         .set_target_width(width as Pixels)
@@ -304,8 +370,6 @@ fn render(p: &PdfPage, width: u32) -> Result<Bitmap, PdfError> {
 }
 
 fn text(p: &PdfPage) -> Result<Vec<TextChar>, PdfError> {
-    // 回転や余白の切り取りの計算はpdfiumに任せる。画素は整数なので、細かい目盛りで変換してから戻す
-    const SCALE: f32 = 20.0;
     let config = PdfRenderConfig::new().set_target_width((p.width().value * SCALE) as Pixels);
     let t = p.text().map_err(error)?;
     let point = |x, y| {

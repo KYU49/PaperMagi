@@ -4,7 +4,7 @@
 //! 次の [`Library::sync`] でキャッシュが追いつく。
 
 use crate::{
-    Error, Result, agents_md,
+    Error, Result, agents_md, annotations,
     cache::{Cache, Counts, DuplicateReason, ListQuery, PaperRow},
     filename,
     identifiers::{self, Identifier},
@@ -29,6 +29,8 @@ pub struct Library {
     cache: Mutex<Cache>,
     device_id: Uuid,
     extractor: Option<Arc<dyn TextExtractor>>,
+    /// 注釈の読み込みから保存までを、1つずつ行うための鍵。
+    annotating: async_lock::Mutex<()>,
 }
 
 #[derive(Debug, Default)]
@@ -109,6 +111,7 @@ impl Library {
             cache: Mutex::new(cache),
             device_id,
             extractor: None,
+            annotating: async_lock::Mutex::new(()),
         };
         lib.write_agents_md().await?;
         let report = lib.sync().await?;
@@ -914,6 +917,93 @@ impl Library {
                 .collect(),
         )
         .await
+    }
+
+    // ---- 注釈 ----
+    //
+    // 編集はまずJSONに保存し（速い）、少し後でPDFに書き込む。PDFは大きいので、1文字ごとに
+    // 書き込むと同期の負担が大きい。PDFに書く前に終了しても、次に開いたときに書き込める。
+
+    /// 開いたPDFの注釈をJSONと突き合わせる。PDFには書き込まない。
+    pub async fn open_annotations(
+        &self,
+        paper_id: Uuid,
+        file: Uuid,
+        data: &[u8],
+    ) -> Result<(AnnotationSet, annotations::Reconciled)> {
+        let _guard = self.annotating.lock().await;
+        self.reconcile(paper_id, file, data).await
+    }
+
+    async fn reconcile(
+        &self,
+        paper_id: Uuid,
+        file: Uuid,
+        data: &[u8],
+    ) -> Result<(AnnotationSet, annotations::Reconciled)> {
+        let mut set = self.repo.annotations(paper_id).await?;
+        let pdf = annotations::read(data)?;
+        let result = annotations::reconcile(&mut set, file, &pdf);
+        if result.json_changed {
+            self.save_annotations(&set).await?;
+        }
+        Ok((set, result))
+    }
+
+    async fn save_annotations(&self, set: &AnnotationSet) -> Result<()> {
+        let path = layout::annotations(set.paper_id);
+        let meta = self.repo.write_json(&path, set).await?;
+        self.reflect(vec![meta], vec![]).await
+    }
+
+    /// 注釈を変更してJSONに保存する。PDFには [`Self::write_annotations`] で書き込む。
+    pub async fn edit_annotations(
+        &self,
+        paper_id: Uuid,
+        f: impl FnOnce(&mut AnnotationSet),
+    ) -> Result<AnnotationSet> {
+        let _guard = self.annotating.lock().await;
+        let mut set = self.repo.annotations(paper_id).await?;
+        let before = set.clone();
+        f(&mut set);
+        if set != before {
+            self.save_annotations(&set).await?;
+        }
+        Ok(set)
+    }
+
+    /// 書き込み待ちの注釈をPDFに書き込む。書き込んだら、新しいPDFの内容を返す。
+    ///
+    /// 書き込めない形式のPDFは [`Error::Pdf`]。その場合も、注釈はJSONに残っている。
+    pub async fn write_annotations(
+        &self,
+        paper_id: Uuid,
+        file: Uuid,
+    ) -> Result<Option<(Vec<u8>, AnnotationSet)>> {
+        let _guard = self.annotating.lock().await;
+        let paper = self.repo.paper(paper_id).await?;
+        let entry = paper
+            .active_files()
+            .find(|f| f.id == file)
+            .ok_or_else(|| Error::NotFound(file.to_string()))?;
+        // 他のアプリや端末が変えていることがあるので、必ず今のPDFを読み直す
+        let (data, change) = self.read_pdf(entry).await?;
+        if change == PdfChange::ContentChanged {
+            return Err(Error::Pdf(t!("error.pdf_replaced").into_owned()));
+        }
+        let (set, result) = self.reconcile(paper_id, file, &data).await?;
+        if result.pending_since.is_none() {
+            return Ok(None);
+        }
+        let Some(out) = annotations::write(&data, file, &set)? else {
+            return Ok(None);
+        };
+        let path = self
+            .locate_pdf(entry)
+            .await?
+            .ok_or_else(|| Error::NotFound(entry.path.clone()))?;
+        self.repo.storage().write_atomic(&path, &out).await?;
+        Ok(Some((out, set)))
     }
 
     // ---- 閲覧 ----

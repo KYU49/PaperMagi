@@ -343,13 +343,11 @@ impl Workspace {
         let mut colors = div().flex().gap_1();
         for c in COLORS {
             colors = colors.child(
-                ui::symbol_button(c, tr!("mark.shape"), cx)
-                    .border_1()
-                    .border_color(frame(r.color.eq_ignore_ascii_case(c)))
-                    .child(div().size(px(16.)).rounded(px(3.)).bg(theme::parse(c)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                ui::swatch(c, tr!("mark.shape"), r.color.eq_ignore_ascii_case(c), cx).on_click(
+                    cx.listener(move |this, _, _, cx| {
                         this.edit_marks(|e| e.rows[i].color = c.into(), cx)
-                    })),
+                    }),
+                ),
             );
         }
         div()

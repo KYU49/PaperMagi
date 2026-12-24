@@ -14,6 +14,7 @@
 //! 扱う `paths` だけ。理由は `storage` モジュールの説明を参照。
 
 pub mod agents_md;
+pub mod annotations;
 pub mod error;
 pub mod filename;
 pub mod identifiers;

@@ -1,22 +1,30 @@
 //! 1つの論文のPDF表示。連続スクロールで、見えているページの前後だけを描画する。
 
+mod annotate;
+
+pub use annotate::{PdfEvent, Tool};
+
 use crate::{locale, session::Session, theme, ui};
+use annotate::{Annotating, Overlay};
 use gpui::{prelude::*, *};
 use gpui_component::{ActiveTheme, ElementExt as _, scroll::ScrollableElement as _};
 use papermagi_core::model::{
     Annotation, AnnotationKind, AnnotationStorage, FileRole, Paper, PaperFile,
 };
 use papermagi_pdf::{
-    OpenDocument, ViewRect,
+    OpenDocument, PageSize, TextChar, ViewRect,
     search::{SearchOptions, SearchText, compile},
 };
 use rust_i18n::t;
 use std::{
     collections::{HashMap, HashSet},
+    ops::Range,
     sync::Arc,
     time::Duration,
 };
 use uuid::Uuid;
+
+actions!(pdf, [CopySelection, Undo, ClearSelection]);
 
 const GAP: f32 = 14.0;
 /// ページの右に注釈を並べる幅。
@@ -62,6 +70,14 @@ impl Search {
     }
 }
 
+#[derive(Clone, PartialEq)]
+struct ImageKey {
+    /// 幅（画素）。
+    width: u32,
+    revision: usize,
+    overlay: Overlay,
+}
+
 pub struct PdfView {
     session: Arc<Session>,
     pub paper_id: Uuid,
@@ -71,16 +87,21 @@ pub struct PdfView {
     error: Option<SharedString>,
     pub zoom: f32,
     scroll: ScrollHandle,
-    /// 描画済みのページと、そのときの幅（画素）。
-    images: HashMap<usize, (u32, Arc<RenderImage>)>,
+    /// 描画済みのページと、そのときの条件。条件が変わったら描き直す。
+    images: HashMap<usize, (ImageKey, Arc<RenderImage>)>,
     pending: HashSet<usize>,
+    /// 文字とその位置。選択に使う。
+    chars: HashMap<usize, Arc<Vec<TextChar>>>,
+    /// `doc` を新しいPDFに差し替えるたびに増やす。
+    revision: usize,
     texts: HashMap<usize, Arc<SearchText>>,
     /// 次に描画するときに移動する位置。
     jump: Option<Position>,
     saved: Option<Position>,
     save_task: Option<Task<()>>,
     pub show_outline: bool,
-    notes: Vec<Annotation>,
+    ann: Annotating,
+    focus: FocusHandle,
     show_notes: bool,
     /// 注釈の表示の高さ。描画してみないと分からないので、描画のたびに記録する。
     note_heights: HashMap<String, f32>,
@@ -106,18 +127,23 @@ impl PdfView {
             scroll: ScrollHandle::new(),
             images: HashMap::new(),
             pending: HashSet::new(),
+            chars: HashMap::new(),
+            revision: 0,
             texts: HashMap::new(),
             jump: None,
             saved: None,
             save_task: None,
             show_outline: false,
-            notes: vec![],
+            ann: Annotating::default(),
+            focus: cx.focus_handle(),
             show_notes: true,
             note_heights: HashMap::new(),
             fit_on_open: false,
             search: Search::default(),
             generation: 0,
         };
+        // ウィンドウを閉じたときも、書き込んでから終わる
+        cx.on_release(|this, _| this.flush(true)).detach();
         this.load(cx);
         this
     }
@@ -128,6 +154,8 @@ impl PdfView {
         self.doc = None;
         self.error = None;
         self.texts.clear();
+        self.chars.clear();
+        self.ann.reset();
         self.saved = None;
         self.search.hits.clear();
         let Some(file) = self.files.get(self.file).cloned() else {
@@ -146,7 +174,8 @@ impl PdfView {
                 .pdf
                 .clone()
                 .ok_or_else(|| t!("reader.no_pdfium").into_owned())?;
-            let doc = engine.open(data).await.map_err(|e| e.to_string())?;
+            let doc = engine.open(data.clone()).await.map_err(|e| e.to_string())?;
+            let notes = annotate::open(&session, paper_id, file.id, &data, &doc).await;
             let state = session
                 .library
                 .repository()
@@ -156,7 +185,7 @@ impl PdfView {
                 .flatten();
             let position =
                 state.and_then(|s| s.positions.into_iter().find(|p| p.file_id == file.id));
-            Ok::<_, String>((doc, position))
+            Ok::<_, String>((doc, position, notes))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await.unwrap_or_else(|e| Err(e.to_string()));
@@ -165,7 +194,7 @@ impl PdfView {
                     return;
                 }
                 match result {
-                    Ok((doc, position)) => {
+                    Ok((doc, position, notes)) => {
                         this.fit_on_open = position.is_none();
                         let last = doc.info.pages.len() - 1;
                         let p = position.map_or(
@@ -184,6 +213,7 @@ impl PdfView {
                         this.saved = Some(p);
                         this.jump = Some(p);
                         this.doc = Some(doc);
+                        this.opened(notes, cx);
                         if !this.search.query.is_empty() {
                             this.run_search(cx);
                         }
@@ -206,6 +236,7 @@ impl PdfView {
     /// タブを閉じるときに呼ぶ。
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.save_position_now();
+        self.flush(false);
         self.release_images(cx);
         self.generation += 1;
         self.doc = None;
@@ -308,15 +339,9 @@ impl PdfView {
     pub fn select_file(&mut self, i: usize, cx: &mut Context<Self>) {
         if self.file != i {
             self.save_position_now();
+            self.flush(false);
             self.file = i;
             self.load(cx);
-            cx.notify();
-        }
-    }
-
-    pub fn set_notes(&mut self, notes: Vec<Annotation>, cx: &mut Context<Self>) {
-        if self.notes != notes {
-            self.notes = notes;
             cx.notify();
         }
     }
@@ -326,6 +351,11 @@ impl PdfView {
             self.show_notes = show;
             cx.notify();
         }
+    }
+
+    /// 表示する幅に余裕があるときの、中身の左の余白。
+    fn margin(&self) -> f32 {
+        ((f32::from(self.scroll.bounds().size.width) - self.content_width()) / 2.0).max(0.0)
     }
 
     /// 中身の左端から見た、ページの左端。
@@ -457,8 +487,7 @@ impl PdfView {
         let view = self.scroll.bounds().size;
         let (view_w, view_h) = (f32::from(view.width), f32::from(view.height));
         let content = self.content_width().max(view_w);
-        let margin = (content - self.content_width()) / 2.0;
-        let left = margin + self.page_left(page) + r.x * s;
+        let left = self.margin() + self.page_left(page) + r.x * s;
         let top = self.page_top(page) + r.y * s;
 
         // すでに見えていれば動かさない
@@ -511,26 +540,40 @@ impl PdfView {
             let width =
                 (doc.info.pages[page].width * self.scale() * window.scale_factor()).round() as u32;
             let width = width.clamp(1, 6000);
-            if self.images.get(&page).is_some_and(|(w, _)| *w == width)
-                || !self.pending.insert(page)
+            let key = ImageKey {
+                width,
+                revision: self.revision,
+                overlay: self.overlay(page),
+            };
+            if self.images.get(&page).is_some_and(|(k, _)| *k == key) || !self.pending.insert(page)
             {
                 continue;
             }
             let (doc, generation) = (doc.clone(), self.generation);
+            let need_chars = !self.chars.contains_key(&page);
             cx.spawn(async move |this, cx| {
                 let result = doc.render(page, width).await;
+                let chars = match need_chars {
+                    true => doc.text(page).await.ok(),
+                    false => None,
+                };
                 let _ = this.update(cx, |this, cx| {
                     if this.generation != generation {
                         return;
                     }
                     this.pending.remove(&page);
-                    let image = result
-                        .ok()
-                        .and_then(|b| image::RgbaImage::from_raw(b.width, b.height, b.bgra));
+                    if let Some(c) = chars {
+                        this.chars.insert(page, Arc::new(c));
+                    }
+                    let page_width = doc.info.pages[page].width;
+                    let image = result.ok().and_then(|mut b| {
+                        annotate::paint(&mut b.bgra, b.width, page_width, &key.overlay);
+                        image::RgbaImage::from_raw(b.width, b.height, b.bgra)
+                    });
                     // GPUIの画像は青・緑・赤の順。pdfiumの出力と同じなので、そのまま渡せる
                     if let Some(image) = image {
                         let image = Arc::new(RenderImage::new(vec![image::Frame::new(image)]));
-                        if let Some((_, old)) = this.images.insert(page, (width, image)) {
+                        if let Some((_, old)) = this.images.insert(page, (key, image)) {
                             cx.drop_image(old, None);
                         }
                     }
@@ -565,23 +608,7 @@ impl PdfView {
                     .child(format!("{}", page + 1)),
             );
         }
-        // PDFに書き込んだハイライトは、ページの画像に含まれている
-        for a in self
-            .current_notes()
-            .filter(|a| a.page as usize == page + 1 && a.storage == AnnotationStorage::Overlay)
-        {
-            if let AnnotationKind::Highlight { quads, .. } = &a.kind {
-                el = el.children(quads.iter().map(|q| {
-                    div()
-                        .absolute()
-                        .left(px(q.x0 * s))
-                        .top(px((size.height - q.y1) * s))
-                        .w(px((q.x1 - q.x0) * s))
-                        .h(px((q.y1 - q.y0) * s))
-                        .bg(theme::parse(&a.color).opacity(0.4))
-                }));
-            }
-        }
+        el = el.children(self.render_marks(page));
         for (i, (_, rects)) in self
             .search
             .hits
@@ -610,14 +637,6 @@ impl PdfView {
         el
     }
 
-    /// 今表示しているPDFの注釈。
-    fn current_notes(&self) -> impl Iterator<Item = &Annotation> {
-        let file = self.files.get(self.file).map(|f| f.id);
-        self.notes
-            .iter()
-            .filter(move |a| a.deleted_at.is_none() && Some(a.file_id) == file)
-    }
-
     /// ページの右に注釈を並べ、該当する行の高さから細い線でつなぐ。本文に重ならないように、
     /// 線はページの右端から始める。近い注釈どうしは、重ならないように下へずらす。
     fn render_notes(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -625,17 +644,29 @@ impl PdfView {
         let s = self.scale();
         let mut notes: Vec<_> = self
             .current_notes()
-            .filter(|a| !a.note.trim().is_empty())
+            .filter(|a| self.is_listed(a))
             .filter_map(|a| {
                 let page = (a.page.max(1) - 1) as usize;
                 let size = doc.info.pages.get(page)?;
-                let y = self.page_top(page) + (size.height - anchor(&a.kind)?) * s;
+                let y = self.page_top(page) + anchor(size, &a.kind)? * s;
                 let right = self.page_left(page) + size.width * s;
                 Some((y, right, a))
             })
             .collect();
         notes.sort_by(|a, b| a.0.total_cmp(&b.0));
         let left = 2.0 * GAP + self.widest() * s + LEADER_WIDTH - GAP;
+        if notes.is_empty() {
+            return vec![
+                div()
+                    .absolute()
+                    .left(px(left))
+                    .top(px(GAP))
+                    .w(px(NOTES_WIDTH - LEADER_WIDTH - 4.0))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(tr!("note.empty"))
+                    .into_any_element(),
+            ];
+        }
         let (mut leaders, mut out) = (vec![], vec![]);
         let mut floor = 0.0_f32;
         for (y, right, a) in notes {
@@ -650,15 +681,7 @@ impl PdfView {
                     .left(px(left))
                     .top(px(top))
                     .w(px(NOTES_WIDTH - LEADER_WIDTH - 4.0))
-                    .child(div().text_size(px(14.)).child(a.note.clone()))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(locale::short_date(
-                                a.updated_at.with_timezone(&chrono::Local),
-                            )),
-                    )
+                    .child(self.render_note(a, cx))
                     .on_prepaint(move |bounds, window, cx| {
                         let h = f32::from(bounds.size.height);
                         let known = view.read(cx).note_heights.get(&id).copied();
@@ -735,13 +758,16 @@ impl PdfView {
     }
 }
 
-/// 注釈の線をつなぐ高さ（pt、ページの下端から）。
-fn anchor(kind: &AnnotationKind) -> Option<f32> {
-    match kind {
-        AnnotationKind::Highlight { quads, .. } => quads.first().map(|q| (q.y0 + q.y1) / 2.0),
-        AnnotationKind::Area { rect } => Some(rect.y1),
-        AnnotationKind::Pin { y, .. } => Some(*y),
-    }
+/// 注釈の線をつなぐ高さ（表示用の座標、pt）。
+fn anchor(size: &PageSize, kind: &AnnotationKind) -> Option<f32> {
+    Some(match kind {
+        AnnotationKind::Highlight { quads, .. } => {
+            let r = size.rect_to_view(quads.first()?);
+            r.y + r.height / 2.0
+        }
+        AnnotationKind::Area { rect } => size.rect_to_view(rect).y,
+        AnnotationKind::Pin { x, y } => size.point_to_view(*x, *y).1,
+    })
 }
 
 impl Render for PdfView {
@@ -793,6 +819,16 @@ impl Render for PdfView {
                     .size_full()
                     .overflow_scroll()
                     .track_scroll(&self.scroll)
+                    .cursor(self.cursor())
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+                    .on_mouse_move(cx.listener(|this, e, _, cx| this.mouse_move(e, cx)))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, e: &MouseUpEvent, window, cx| {
+                            this.mouse_up(Some(e.position), cx);
+                            this.place(e.position, window, cx);
+                        }),
+                    )
                     .child(
                         div()
                             .flex()
@@ -821,29 +857,39 @@ impl Render for PdfView {
                                             .py(px(GAP))
                                             .children(pages),
                                     )
-                                    .children(notes),
+                                    .children(notes)
+                                    .children(self.render_menu(cx)),
                             ),
                     )
                     .into_any_element()
             }
         };
-        div().size_full().flex().flex_col().child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .children(self.render_outline(cx))
-                .child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .flex()
-                        .bg(cx.theme().muted)
-                        .child(body)
-                        .vertical_scrollbar(&self.scroll),
-                ),
-        )
+        div()
+            .key_context("PdfView")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &CopySelection, _, cx| this.copy_selection(cx)))
+            .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
+            .on_action(cx.listener(|this, _: &ClearSelection, _, cx| this.clear_selection(cx)))
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .children(self.render_outline(cx))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .bg(cx.theme().muted)
+                            .child(body)
+                            .vertical_scrollbar(&self.scroll),
+                    ),
+            )
     }
 }

@@ -39,7 +39,16 @@ def japanese():
     c.showPage()
     c.save()
 
-paper(); japanese(); scan("scan_red.pdf", "red"); scan("scan_blue.pdf", "blue")
+def rotated():
+    """回転と切り取り（CropBox）のあるページ。"""
+    w = PdfWriter()
+    for angle in (0, 90, 180, 270):
+        page = w.add_page(PdfReader(OUT / "paper.pdf").pages[0])
+        page.cropbox.lower_left, page.cropbox.upper_right = (50, 400), (450, 800)
+        page.rotate(angle)
+    w.write(OUT / "rotated.pdf")
+
+paper(); japanese(); rotated(); scan("scan_red.pdf", "red"); scan("scan_blue.pdf", "blue")
 src = OUT / "paper.pdf"
 
 # 1. pypdf: ハイライトを付けて全体を書き直す
