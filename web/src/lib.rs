@@ -7,11 +7,13 @@
 // coreの `Arc` は、スレッドを使うデスクトップ版と型をそろえるため
 #![allow(clippy::arc_with_non_send_sync)]
 
+mod drive;
 mod fs;
 mod http;
 mod ops;
 mod pdf;
 
+use drive::{Drive, FetchDrive};
 use fs::{Folder, WasmFsBackend};
 use http::{FetchClient, Http};
 use ops::Op;
@@ -19,7 +21,7 @@ use papermagi_core::{
     cache::Cache,
     library::{ImportCandidate, KnownReference, Library},
     repository::Repository,
-    storage::StorageBackend,
+    storage::{StorageBackend, drive::DriveBackend},
     sync::FolderSyncCoordinator,
 };
 use pdf::{Doc, Extractor, Pdfium};
@@ -107,7 +109,27 @@ impl App {
         pdfium: Pdfium,
         device: String,
     ) -> Result<App, JsValue> {
-        let storage: Arc<dyn StorageBackend> = Arc::new(WasmFsBackend::new(folder));
+        Self::start(Arc::new(WasmFsBackend::new(folder)), http, pdfium, device).await
+    }
+
+    /// Google Driveのフォルダを開く。`root` はフォルダのID。
+    pub async fn open_drive(
+        drive: Drive,
+        root: String,
+        http: Http,
+        pdfium: Pdfium,
+        device: String,
+    ) -> Result<App, JsValue> {
+        let storage = DriveBackend::new(Arc::new(FetchDrive(drive)), root);
+        Self::start(Arc::new(storage), http, pdfium, device).await
+    }
+
+    async fn start(
+        storage: Arc<dyn StorageBackend>,
+        http: Http,
+        pdfium: Pdfium,
+        device: String,
+    ) -> Result<App, JsValue> {
         let info = Repository::new(storage.clone())
             .open_library()
             .await

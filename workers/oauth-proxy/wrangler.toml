@@ -1,0 +1,8 @@
+name = "papermagi-oauth-proxy"
+main = "src/index.ts"
+compatibility_date = "2026-06-01"
+workers_dev = true
+
+# 次の4つは秘密の値なので、ここには書かない。デプロイした後に、Cloudflareの画面の
+# 「変数とシークレット」で登録する（登録するものはアプリの設定の手順に出る）。
+#   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ALLOWED_ORIGIN, COOKIE_SECRET

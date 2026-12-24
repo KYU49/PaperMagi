@@ -2,7 +2,20 @@
 
 import type { Id } from "./api";
 import { tr } from "./i18n";
-import { change, detail, marks, menu, modal, rows, type Menu } from "./state";
+import {
+  change,
+  chooseFolder,
+  detail,
+  libraryName,
+  marks,
+  menu,
+  modal,
+  openLibrary,
+  otherDrive,
+  rows,
+  supported,
+  type Menu,
+} from "./state";
 import { renameLabel } from "./sidebar";
 import { Choice, Icon, MarkIcon, MenuAt } from "./ui";
 import type { ComponentChildren } from "preact";
@@ -51,6 +64,21 @@ function items(m: Menu) {
           />
         </>
       );
+    case "library": {
+      const drive = otherDrive();
+      return (
+        <>
+          {supported && <Item text={tr("folder.other")} run={() => void chooseFolder()} />}
+          {drive && (
+            <Item
+              text={tr("drive.open", { name: libraryName(drive) })}
+              run={() => void openLibrary(drive)}
+            />
+          )}
+          <Item text={tr("drive.connect")} run={() => (modal.value = { type: "drive" })} />
+        </>
+      );
+    }
     case "file":
       return (
         <Item

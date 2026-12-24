@@ -12,6 +12,7 @@ import {
   fail,
   modal,
   reason,
+  saveText,
   say,
 } from "./state";
 import { Button, Choice, Dialog, FieldTitle, Switch } from "./ui";
@@ -29,20 +30,8 @@ async function copyText(text: Copyable) {
 async function saveAs(ids: Id[], format: string) {
   await attempt(async () => {
     const { text, extension } = await run("export", { ids, format });
-    let handle: FileSystemFileHandle;
-    try {
-      handle = await showSaveFilePicker({
-        id: "export",
-        suggestedName: `references.${extension}`,
-      });
-    } catch (e) {
-      if (e instanceof DOMException && e.name === "AbortError") return;
-      throw e;
-    }
-    const out = await handle.createWritable();
-    await out.write(text);
-    await out.close();
-    say(tr("cite.exported", { path: handle.name }));
+    const path = await saveText(`references.${extension}`, text);
+    if (path) say(tr("cite.exported", { path }));
   });
 }
 

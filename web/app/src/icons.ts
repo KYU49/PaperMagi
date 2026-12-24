@@ -9,6 +9,7 @@ import chevronDown from "lucide-static/icons/chevron-down.svg?raw";
 import chevronRight from "lucide-static/icons/chevron-right.svg?raw";
 import chevronUp from "lucide-static/icons/chevron-up.svg?raw";
 import circleAlert from "lucide-static/icons/circle-alert.svg?raw";
+import cloud from "lucide-static/icons/cloud.svg?raw";
 import copy from "lucide-static/icons/copy.svg?raw";
 import filePlus from "lucide-static/icons/file-plus.svg?raw";
 import fileText from "lucide-static/icons/file-text.svg?raw";
@@ -49,6 +50,7 @@ export const icons = {
   chevronRight,
   chevronUp,
   circleAlert,
+  cloud,
   copy,
   filePlus,
   fileText,

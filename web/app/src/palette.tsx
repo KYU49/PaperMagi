@@ -23,6 +23,7 @@ import {
   selectScope,
   showInList,
   side,
+  supported,
   sync,
   toggleSpread,
 } from "./state";
@@ -96,7 +97,8 @@ function commands(): Item[] {
     item("filePlus", tr("import.files"), chooseFiles),
     item("link", tr("import.identifier"), () => (modal.value = { type: "identifiers" })),
     item("refresh", tr("folder.check"), sync),
-    item("folder", tr("folder.other"), chooseFolder),
+    ...(supported ? [item("folder", tr("folder.other"), chooseFolder)] : []),
+    item("cloud", tr("drive.connect"), () => (modal.value = { type: "drive" })),
     item("settings", tr("settings.title"), openSettings),
     go("scope", tr("scope.all"), { type: "all" }),
     go("scope", tr("scope.read_later"), { type: "read_later" }),

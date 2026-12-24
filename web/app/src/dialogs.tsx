@@ -7,12 +7,14 @@ import { save } from "./config";
 import { chosenLanguage, languages, tr } from "./i18n";
 import { COLORS, SHAPES } from "./icons";
 import { deleteLabel } from "./sidebar";
+import { DriveWizard, exportDriveSettings } from "./wizard";
 import {
   attempt,
   change,
   counts,
   detail,
   fail,
+  folder,
   marks,
   modal,
   reason,
@@ -20,6 +22,7 @@ import {
   reportAdded,
   say,
   selected,
+  signOutDrive,
   tabs,
   trashFile,
   type SettingsForm,
@@ -57,6 +60,8 @@ export function Modals() {
       return <Editor id={m.id} />;
     case "marks":
       return <MarkEditor />;
+    case "drive":
+      return <DriveWizard />;
     case "settings":
       return <Settings form={m.form} />;
     case "purge":
@@ -103,7 +108,7 @@ export function Modals() {
             <>
               {fileName(m.file.path)}
               <br />
-              {tr("web.trash_days")}
+              {tr("web.trash_days", { n: folder.value?.type === "drive" ? 30 : 7 })}
             </>
           }
           ok={tr("paper.trash_file")}
@@ -487,6 +492,7 @@ export function Languages() {
 }
 
 function Settings({ form }: { form: SettingsForm }) {
+  const library = folder.value;
   const [template, setTemplate] = useState(form.template);
   const [check, setCheck] = useState<{ error?: string; name?: string | null }>({});
   // 選んでいる論文を例にする
@@ -510,6 +516,18 @@ function Settings({ form }: { form: SettingsForm }) {
     <Dialog title={tr("settings.title")} close={close}>
       <FieldTitle>{tr("settings.language")}</FieldTitle>
       <Languages />
+      <FieldTitle>{tr("drive.title")}</FieldTitle>
+      <div class="wrap">
+        {library?.type === "drive" && (
+          <>
+            <Button onClick={() => void exportDriveSettings(library.settings)}>
+              {tr("drive.export")}
+            </Button>
+            <Button onClick={() => void signOutDrive()}>{tr("drive.sign_out")}</Button>
+          </>
+        )}
+        <Button onClick={() => (modal.value = { type: "drive" })}>{tr("drive.connect")}</Button>
+      </div>
       <FieldTitle>{tr("settings.pdf_name")}</FieldTitle>
       <div>
         {form.presets.map((p) => (

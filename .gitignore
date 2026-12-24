@@ -16,4 +16,5 @@
 # Web版。tools/build_web.py が作る
 node_modules/
 /web/app/dist/
+/web/app/.env*.local
 /web/app/src/worker/pkg/

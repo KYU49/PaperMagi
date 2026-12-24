@@ -472,6 +472,72 @@ textarea {
   color: var(--danger);
 }
 
+/* ---- Google Driveの設定 ---- */
+
+.link {
+  align-self: flex-start;
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+}
+
+/* 手順を変えても、ダイアログの大きさが変わらないようにする */
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 392px;
+  padding: 8px 2px;
+  overflow-y: auto;
+}
+
+.task {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.task > input {
+  flex: none;
+  margin: 4px 0 0;
+  accent-color: var(--accent);
+}
+
+.task .icon {
+  width: 16px;
+  padding-top: 2px;
+}
+
+.task code {
+  font: 12px/1.7 ui-monospace, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.notice p + p {
+  padding-top: 8px;
+}
+
+.secrets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.secrets code {
+  width: 160px;
+}
+
+.notice {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--desk);
+}
+
 /* ---- 全体 ---- */
 
 .workspace {

@@ -9,7 +9,6 @@ import {
   active,
   attempt,
   change,
-  chooseFolder,
   counts,
   labels,
   marks,
@@ -296,7 +295,7 @@ export function Sidebar({ width }: { width: number }) {
         {!labelsClosed.value && <Labels parent={null} depth={0} />}
       </div>
       <div class="sidebar-buttons">
-        <IconButton icon="folder" tip={tr("folder.other")} onClick={() => void chooseFolder()} />
+        <IconButton icon="folder" tip={tr("folder.other")} onClick={(e) => (menu.value = { type: "library", x: e.clientX, y: e.clientY })} />
         <IconButton icon="refresh" tip={tr("folder.check")} onClick={() => void sync()} />
         <IconButton icon="settings" tip={tr("settings.title")} onClick={() => void openSettings()} />
       </div>

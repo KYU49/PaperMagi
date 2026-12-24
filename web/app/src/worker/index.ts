@@ -1,7 +1,18 @@
 // 時間のかかる処理をまとめて引き受けるWorker。Rust（`web/`）とpdfiumを動かす。
 
-import init, { App, set_language, start } from "./pkg/papermagi_web.js";
+import init, {
+  App,
+  check_client_id,
+  check_worker_url,
+  describe_login_error,
+  drive_folders,
+  import_drive_settings,
+  set_language,
+  start,
+} from "./pkg/papermagi_web.js";
 import wasmUrl from "./pkg/papermagi_web_bg.wasm?url";
+import type { DriveSettings } from "../config";
+import { askWorker, Drive } from "./drive";
 import { Folder } from "./folder";
 import { Pdfium } from "./pdfium";
 
@@ -39,17 +50,71 @@ const ready = (async () => {
 
 let app: App | undefined;
 let folder: Folder | undefined;
+let drive: Drive | undefined;
 const opened = () => {
   if (!app) throw new Error("not open");
   return app;
 };
 
+/** 同じ設定なら、受け取ったトークンを使い続ける。 */
+function driveFor(settings: DriveSettings): Drive {
+  const same =
+    drive?.settings.worker_url === settings.worker_url &&
+    drive?.settings.client_id === settings.client_id;
+  if (!drive || !same) drive = new Drive(settings, () => post({ signedOut: true }));
+  return drive;
+}
+
+function closeApp() {
+  app?.free();
+  app = undefined;
+  folder?.close();
+  folder = undefined;
+}
+
 const methods = {
+  async openDrive(settings: DriveSettings, root: string, device: string) {
+    const pdfium = await ready;
+    closeApp();
+    app = await App.open_drive(driveFor(settings), root, http, pdfium, device);
+  },
+  /** ログインの窓から戻った後に呼ぶ。`token` は、Workerを使わないときだけ。 */
+  async signedIn(settings: DriveSettings, token?: string, seconds?: number) {
+    const d = driveFor(settings);
+    d.fresh = true;
+    if (token && seconds) d.accept(token, seconds);
+    await ready;
+    try {
+      await d.token(!token);
+    } catch (e) {
+      throw typeof e === "string" ? describe_login_error(e) : e;
+    }
+  },
+  async driveFolders(settings: DriveSettings, create: boolean) {
+    await ready;
+    return JSON.parse(await drive_folders(driveFor(settings), create));
+  },
+  logout: (settings: DriveSettings) => driveFor(settings).logout(),
+  askWorker,
+  async checkWorkerUrl(text: string) {
+    await ready;
+    return check_worker_url(text);
+  },
+  async checkClientId(text: string) {
+    await ready;
+    return check_client_id(text);
+  },
+  async importDriveSettings(data: ArrayBuffer) {
+    await ready;
+    return JSON.parse(import_drive_settings(new Uint8Array(data)));
+  },
+  async describeLoginError(code: string) {
+    await ready;
+    return describe_login_error(code);
+  },
   async open(root: FileSystemDirectoryHandle, device: string) {
     const pdfium = await ready;
-    app?.free();
-    app = undefined;
-    folder?.close();
+    closeApp();
     folder = new Folder(root);
     app = await App.open(folder, http, pdfium, device);
     folder.watch(() => post({ changed: true }));

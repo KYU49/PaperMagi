@@ -2,6 +2,34 @@
 
 const KEY = "papermagi";
 
+/** Google Driveへの接続。秘密の値は入れない。 */
+export interface DriveSettings {
+  /** 空なら、`client_id` だけで1時間ごとにログインする。 */
+  worker_url?: string;
+  client_id?: string;
+}
+
+export interface DriveFolder {
+  id: string;
+  name: string;
+}
+
+/** 最後に開いたGoogle Driveのフォルダ。 */
+export interface DriveLibrary {
+  settings: DriveSettings;
+  folder: DriveFolder;
+}
+
+/** 設定の手順の途中。 */
+export interface DriveDraft {
+  step: number;
+  simple: boolean;
+  worker_url: string;
+  client_id: string;
+  /** 終わった項目。 */
+  done: string[];
+}
+
 export interface Config {
   /** このブラウザに付けた番号。読んだ位置などを、端末ごとに分けて保存するのに使う。 */
   device: string;
@@ -9,6 +37,10 @@ export interface Config {
   citationStyle?: string;
   spread?: boolean;
   searchHistory?: string[];
+  drive?: DriveLibrary;
+  /** 最後に開いたのがGoogle Driveか。 */
+  lastDrive?: boolean;
+  driveDraft?: DriveDraft;
 }
 
 function load(): Config {

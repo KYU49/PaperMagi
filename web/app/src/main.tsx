@@ -8,6 +8,7 @@ import "./styles.css";
 import { signal } from "@preact/signals";
 import { render } from "preact";
 import { Languages, Modals } from "./dialogs";
+import { finishLogin } from "./drive";
 import { tr } from "./i18n";
 import { PaperList } from "./list";
 import { Menus } from "./menus";
@@ -23,13 +24,17 @@ import {
   copyReferences,
   folder,
   labels,
+  libraryName,
   modal,
   openFolder,
+  openLibrary,
   opening,
   palette,
   previous,
   ready,
   scope,
+  signedOut,
+  signInAgain,
   start,
   status,
   supported,
@@ -54,21 +59,23 @@ function Welcome() {
       }}
     >
       <div class="logo">PaperMagi</div>
-      {supported ? (
-        <>
-          <div class="welcome-text">{tr("folder.welcome")}</div>
-          {last && (
-            <Button kind="primary" onClick={() => void openFolder(last)}>
-              {tr("web.reopen", { name: last.name })}
-            </Button>
-          )}
-          <Button kind={last ? "quiet" : "primary"} onClick={() => void chooseFolder()}>
-            {tr("folder.choose")}
-          </Button>
-        </>
-      ) : (
-        <div class="welcome-text">{tr("web.unsupported")}</div>
+      <div class="welcome-text">{supported ? tr("folder.welcome") : tr("web.unsupported")}</div>
+      {last && (
+        <Button kind="primary" onClick={() => void openLibrary(last)}>
+          {tr("web.reopen", { name: libraryName(last) })}
+        </Button>
       )}
+      {supported && (
+        <Button kind={last ? "quiet" : "primary"} onClick={() => void chooseFolder()}>
+          {tr("folder.choose")}
+        </Button>
+      )}
+      <Button
+        kind={last || supported ? "quiet" : "primary"}
+        onClick={() => (modal.value = { type: "drive" })}
+      >
+        {tr("drive.connect")}
+      </Button>
       <Languages />
     </div>
   );
@@ -95,6 +102,19 @@ const Tabs = () => (
 
 function Status() {
   const s = status.value;
+  if (signedOut.value && folder.value?.type === "drive" && !modal.value) {
+    return (
+      <div class="status">
+        <div class="popup" role="status">
+          <Icon name="circleAlert" />
+          <span>{tr("drive_error.expired")}</span>
+          <Button kind="primary" onClick={() => void signInAgain()}>
+            {tr("drive.sign_in")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
   if (!s) return null;
   return (
     <div class="status">
@@ -195,5 +215,11 @@ window.addEventListener("beforeunload", (e) => {
   if (tabs.value.some((t) => t.unsaved)) e.preventDefault();
 });
 
-render(<App />, document.getElementById("app")!);
-void start();
+const root = document.getElementById("app")!;
+if (finishLogin()) {
+  // ログインの窓。ふつうはすぐに閉じる
+  render(<div class="welcome muted">{tr("drive.finished")}</div>, root);
+} else {
+  render(<App />, root);
+  void start();
+}

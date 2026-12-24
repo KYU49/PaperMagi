@@ -4,7 +4,9 @@ import { batch, computed, effect, signal } from "@preact/signals";
 import {
   api,
   run,
-  whenChanged, whenCrashed,
+  whenChanged,
+  whenCrashed,
+  whenSignedOut,
   type Annotation,
   type Counts,
   type Duplicate,
@@ -20,7 +22,15 @@ import {
   type Scope,
   type SortKey,
 } from "./api";
-import { lastFolder, rememberFolder, save, stored } from "./config";
+import {
+  lastFolder,
+  rememberFolder,
+  save,
+  stored,
+  type DriveLibrary,
+  type DriveSettings,
+} from "./config";
+import { signIn } from "./drive";
 import { language, tr } from "./i18n";
 import { Reader } from "./reader/reader";
 
@@ -53,7 +63,8 @@ export type Modal =
   | { type: "cite"; ids: Id[] }
   | { type: "edit"; id: Id }
   | { type: "marks" }
-  | { type: "settings"; form: SettingsForm };
+  | { type: "settings"; form: SettingsForm }
+  | { type: "drive" };
 
 /** 押した位置に開くメニュー。 */
 export type Menu = { x: number; y: number } & (
@@ -61,11 +72,23 @@ export type Menu = { x: number; y: number } & (
   | { type: "label"; label: Label }
   | { type: "file"; paper: Id; file: PaperFile }
   | { type: "import" }
+  | { type: "library" }
 );
 
-export const folder = signal<FileSystemDirectoryHandle | null>(null);
-/** 前に開いたが、使う許可をまだもらっていないフォルダ。 */
-export const previous = signal<FileSystemDirectoryHandle | null>(null);
+/** 論文の保存先。 */
+export type Library =
+  | { type: "folder"; handle: FileSystemDirectoryHandle }
+  | ({ type: "drive" } & DriveLibrary);
+
+export const libraryName = (l: Library) => (l.type === "drive" ? l.folder.name : l.handle.name);
+
+export const folder = signal<Library | null>(null);
+/** 前に開いたが、許可やログインがまだの保存先。 */
+export const previous = signal<Library | null>(null);
+/** Google Driveのログインが切れている。 */
+export const signedOut = signal(false);
+/** ログインの窓を開いている間、やめるための関数。 */
+export const signingIn = signal<(() => void) | null>(null);
 export const opening = signal(false);
 
 const NO_COUNTS: Counts = {
@@ -158,22 +181,88 @@ export async function chooseFolder() {
   await openFolder(handle);
 }
 
+
 /** 押したときの処理の中で呼ぶ。許可を求める画面が出ることがある。 */
 export async function openFolder(handle: FileSystemDirectoryHandle) {
   await attempt(async () => {
     const granted = await handle.requestPermission({ mode: "readwrite" });
-    if (granted === "granted") await load(handle);
+    if (granted === "granted") await load({ type: "folder", handle });
   });
 }
 
-async function load(handle: FileSystemDirectoryHandle) {
+/** 前に開いた保存先を、もう一度開く。押したときの処理の中で呼ぶ。 */
+export async function openLibrary(l: Library) {
+  if (l.type === "folder") return openFolder(l.handle);
+  await attempt(async () => {
+    const ask = signedOut.value || !l.settings.worker_url;
+    if (!ask || (await signInDrive(l.settings))) await load(l);
+  });
+}
+
+/** 前に使ったGoogle Driveのフォルダ。今開いていれば `null`。 */
+export function otherDrive(): Library | null {
+  const drive = stored.drive;
+  return drive && folder.value?.type !== "drive" ? { type: "drive", ...drive } : null;
+}
+
+whenSignedOut(() => (signedOut.value = true));
+
+/** Googleにログインする。途中でやめたら `false`。押したときの処理の中で呼ぶ。 */
+export async function signInDrive(settings: DriveSettings): Promise<boolean> {
+  signingIn.value?.();
+  const login = signIn(settings);
+  signingIn.value = login.cancel;
+  try {
+    const access = await login.done;
+    await api.signedIn(settings, access?.token, access?.seconds);
+    signedOut.value = false;
+    return true;
+  } catch (e) {
+    if (e === "cancelled") return false;
+    if (e === "popup") throw new Error(tr("drive.popup"));
+    throw typeof e === "string" ? new Error(await api.describeLoginError(e)) : e;
+  } finally {
+    if (signingIn.value === login.cancel) signingIn.value = null;
+  }
+}
+
+/** ログインが切れた後に、開いている論文はそのままで、ログインし直す。 */
+export async function signInAgain() {
+  const l = folder.value;
+  if (l?.type !== "drive") return;
+  await attempt(async () => {
+    if (await signInDrive(l.settings)) await sync();
+  });
+}
+
+/** Google Driveからログアウトして、開いているものを閉じる。 */
+export async function signOutDrive() {
+  const l = folder.value;
+  if (l?.type !== "drive") return;
+  modal.value = null;
+  await closeAllTabs();
+  await attempt(() => api.logout(l.settings));
+  batch(() => {
+    signedOut.value = true;
+    folder.value = null;
+    previous.value = l;
+  });
+}
+
+export async function load(library: Library) {
+  const before = folder.value;
   await closeAllTabs();
   opening.value = true;
   try {
     await api.language(language.value);
-    await api.open(handle, stored.device);
+    if (library.type === "drive") {
+      await api.openDrive(library.settings, library.folder.id, stored.device);
+    } else {
+      await api.open(library.handle, stored.device);
+    }
     batch(() => {
-      folder.value = handle;
+      folder.value = library;
+      if (library.type === "drive") signedOut.value = false;
       previous.value = null;
       scope.value = { type: "all" };
       search.value = "";
@@ -184,8 +273,16 @@ async function load(handle: FileSystemDirectoryHandle) {
       status.value = null;
     });
     await reload();
-    await rememberFolder(handle).catch(() => {});
+    save({ lastDrive: library.type === "drive" });
+    if (library.type === "drive") {
+      save({ drive: { settings: library.settings, folder: library.folder } });
+    } else {
+      await rememberFolder(library.handle).catch(() => {});
+    }
   } catch (e) {
+    // 前に開いていたものは、もう閉じている
+    folder.value = null;
+    previous.value = library.type === "drive" ? library : (before ?? library);
     fail(tr("folder.open_failed", { detail: reason(e) }));
   } finally {
     opening.value = false;
@@ -205,19 +302,27 @@ async function reopen() {
   if (import.meta.env.DEV && location.search.includes("opfs")) {
     // 画面の確認用。ブラウザの中の領域を、同期フォルダの代わりにする
     const root = await navigator.storage.getDirectory();
-    return load(await root.getDirectoryHandle("test-library", { create: true }));
+    const handle = await root.getDirectoryHandle("test-library", { create: true });
+    return load({ type: "folder", handle });
+  }
+  if (stored.lastDrive && stored.drive) {
+    const library: Library = { type: "drive", ...stored.drive };
+    // Workerを使わないときは、開くたびにログインがいる
+    if (library.settings.worker_url) return load(library);
+    previous.value = library;
+    return;
   }
   const handle = supported ? await lastFolder() : undefined;
   if (!handle) return;
   const granted = await handle.queryPermission({ mode: "readwrite" });
-  if (granted === "granted") await load(handle);
-  else previous.value = handle;
+  if (granted === "granted") await load({ type: "folder", handle });
+  else previous.value = { type: "folder", handle };
 }
 
 let lastCrash = 0;
 
 whenCrashed(async (detail) => {
-  const handle = folder.value;
+  const library = folder.value;
   const now = Date.now();
   const again = now - lastCrash < CRASH_INTERVAL;
   lastCrash = now;
@@ -228,18 +333,22 @@ whenCrashed(async (detail) => {
     active.value = null;
     modal.value = null;
   });
-  if (handle && !again) {
-    await load(handle);
+  // Workerを使わないログインは、止まったWorkerと一緒に消えている
+  const usable = library?.type === "folder" || library?.settings.worker_url;
+  if (library && usable && !again) {
+    await load(library);
   } else {
     folder.value = null;
-    previous.value = handle;
+    previous.value = library;
+    await api.language(language.value);
   }
   fail(tr("common.failed", { detail }));
 });
 
 effect(() => {
   document.documentElement.lang = language.value;
-  if (folder.peek()) void api.language(language.value).then(refreshState);
+  // エラーの文は、保存先を開く前（接続の設定中）にも出る
+  void api.language(language.value).then(() => folder.peek() && refreshState());
 });
 
 // ---- 更新 ----
@@ -249,6 +358,7 @@ let syncing = false;
 /** 他の端末での変更を取り込む。 */
 export async function sync() {
   if (!folder.value || syncing) return;
+  if (folder.value.type === "drive" && signedOut.value) return;
   syncing = true;
   try {
     for (const t of tabs.value) void t.checkFile();
@@ -512,6 +622,29 @@ export async function copy(plain: string, html?: string) {
       }),
     ]);
   });
+}
+
+/** 文字をファイルに保存する。やめたら `null`、保存したら名前。 */
+export async function saveText(name: string, text: string): Promise<string | null> {
+  if (!("showSaveFilePicker" in window)) {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([text]));
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    return name;
+  }
+  let handle: FileSystemFileHandle;
+  try {
+    handle = await showSaveFilePicker({ id: "export", suggestedName: name });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") return null;
+    throw e;
+  }
+  const out = await handle.createWritable();
+  await out.write(text);
+  await out.close();
+  return handle.name;
 }
 
 export const citationStyle = signal(stored.citationStyle ?? "american-chemical-society");

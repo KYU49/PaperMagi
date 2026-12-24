@@ -2,6 +2,9 @@
 //
 // 操作の名前と引数は、`web/src/ops.rs` の `Op` に合わせる。
 
+import type { DriveFolder, DriveSettings } from "./config";
+import type { WorkerState } from "./worker/drive";
+
 export type Id = string;
 
 export type Scope =
@@ -303,6 +306,12 @@ export function whenCrashed(f: (detail: string) => void) {
   onCrash = f;
 }
 
+let onSignedOut = () => {};
+/** Google Driveのログインが切れたとき。 */
+export const whenSignedOut = (f: () => void) => {
+  onSignedOut = f;
+};
+
 let onChange = () => {};
 /** ほかのアプリや端末がフォルダを変えたとき。 */
 export const whenChanged = (f: () => void) => {
@@ -324,6 +333,7 @@ function connect(): Worker {
   worker.onmessage = ({ data }) => {
     if ("crash" in data) return crashed(data.crash);
     if ("changed" in data) return onChange();
+    if ("signedOut" in data) return onSignedOut();
     const w = waiting.get(data.id);
     waiting.delete(data.id);
     if ("error" in data) w?.reject(new Error(data.error));
@@ -344,6 +354,18 @@ function call<T>(method: string, args: unknown[], transfer: Transferable[] = [])
 
 export const api = {
   open: (root: FileSystemDirectoryHandle, device: string) => call<void>("open", [root, device]),
+  openDrive: (settings: DriveSettings, root: string, device: string) =>
+    call<void>("openDrive", [settings, root, device]),
+  signedIn: (settings: DriveSettings, token?: string, seconds?: number) =>
+    call<void>("signedIn", [settings, token, seconds]),
+  driveFolders: (settings: DriveSettings, create: boolean) =>
+    call<DriveFolder[]>("driveFolders", [settings, create]),
+  logout: (settings: DriveSettings) => call<void>("logout", [settings]),
+  askWorker: (url: string) => call<WorkerState | null>("askWorker", [url]),
+  checkWorkerUrl: (text: string) => call<string>("checkWorkerUrl", [text]),
+  checkClientId: (text: string) => call<string>("checkClientId", [text]),
+  importDriveSettings: (data: ArrayBuffer) => call<DriveSettings>("importDriveSettings", [data]),
+  describeLoginError: (code: string) => call<string>("describeLoginError", [code]),
   language: (name: string) => call<void>("language", [name]),
   import: (name: string, data: ArrayBuffer) => call<Imported>("import", [name, data], [data]),
   addStyle: (data: ArrayBuffer) => call<Style>("addStyle", [data], [data]),

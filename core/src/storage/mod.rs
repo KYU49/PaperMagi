@@ -19,6 +19,7 @@
 //!
 //! 背景は `docs/decisions/0002-storage-abstraction.md` を参照。
 
+pub mod drive;
 #[cfg(feature = "native")]
 pub mod local_fs;
 pub mod memory;
@@ -151,7 +152,7 @@ pub trait StorageBackend: MaybeSendSync {
     }
 }
 
-/// 同期フォルダのゴミ箱に残しておく日数。画面の文言（`web.trash_days`）にも書いてある。
+/// 同期フォルダのゴミ箱に残しておく日数。画面（`web/app/src/dialogs.tsx`）にも書いてある。
 const TRASH_DAYS: i64 = 7;
 
 /// 同期フォルダのゴミ箱から、捨てて [`TRASH_DAYS`] 日たったファイルを消す。

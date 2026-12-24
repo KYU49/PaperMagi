@@ -19,6 +19,7 @@ pub mod chat;
 pub mod citation;
 #[cfg(feature = "native")]
 pub mod download;
+pub mod drive;
 pub mod error;
 pub mod filename;
 pub mod form;
