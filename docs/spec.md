@@ -299,7 +299,7 @@ MendeleyやZoteroのカスタム書式を含め、主要なジャーナル書式
 
 ### 8.1 Desktop版：MCPサーバー
 
-* アプリ内蔵（または同梱CLIバイナリ）として標準入出力（stdio）またはローカルHTTP（Streamable HTTP）でMCPサーバーを提供。
+* 同梱の実行ファイル `papermagi-mcp` が、標準入出力（stdio）で読み取り専用のMCPサーバーを提供する（`decisions/0014-mcp-server.md`）。
 
 * **提供ツール:**
 
@@ -308,6 +308,8 @@ MendeleyやZoteroのカスタム書式を含め、主要なジャーナル書式
   * `get_paper_metadata`: 指定論文の書誌情報・Abstract・ユーザーメモの取得。
 
   * `read_paper_content`: 指定論文の抽出テキスト（ページ範囲指定・翻訳済みテキスト含む）の読み取り。
+
+  * `list_labels`: ラベルの一覧と論文の数の取得。
 
 ### 8.2 同期フォルダ直接アクセス（Desktop / Web 共通）
 

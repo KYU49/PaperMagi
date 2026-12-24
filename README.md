@@ -34,6 +34,15 @@ $papermagi filename title-year-journal  # 書式を変える
 $papermagi rename-pdfs                  # 既存のPDFの変更予定を見る（--apply で実行）
 ```
 
+## AIエージェントから使う
+
+論文の検索と本文の読み取りができる、MCPサーバー（読み取り専用）があります。アプリで最後に開いたフォルダを使います。`--library` で指定もできます。
+
+```sh
+cargo build --release -p papermagi-mcp
+claude mcp add papermagi "<このフォルダ>/target/release/papermagi-mcp" -s user   # Claude Codeの場合
+```
+
 ## 開発
 
 ```sh

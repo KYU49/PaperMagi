@@ -32,6 +32,7 @@ pub struct Library {
     cache: Mutex<Cache>,
     device_id: Uuid,
     extractor: Option<Arc<dyn TextExtractor>>,
+    read_only: bool,
     /// 注釈の読み込みから保存までを、1つずつ行うための鍵。
     annotating: async_lock::Mutex<()>,
 }
@@ -234,17 +235,41 @@ impl Library {
     ) -> Result<(Self, SyncReport)> {
         let repo = Repository::new(storage);
         repo.open_library().await?;
-        let lib = Self {
+        let lib = Self::new(repo, sync, cache, device_id);
+        lib.write_agents_md().await?;
+        let report = lib.sync().await?;
+        Ok((lib, report))
+    }
+
+    /// 同期フォルダに何も書き込まずに開く。アプリと同時に動くMCPサーバーのため。
+    ///
+    /// 競合の統合も行わない。アプリと同時に統合すると、片方の結果を失うことがある。
+    pub async fn open_read_only(
+        storage: Arc<dyn StorageBackend>,
+        sync: Arc<dyn SyncCoordinator>,
+        cache: Cache,
+    ) -> Result<Self> {
+        let mut lib = Self::new(Repository::new(storage), sync, cache, Uuid::nil());
+        lib.read_only = true;
+        lib.sync().await?;
+        Ok(lib)
+    }
+
+    fn new(
+        repo: Repository,
+        sync: Arc<dyn SyncCoordinator>,
+        cache: Cache,
+        device_id: Uuid,
+    ) -> Self {
+        Self {
             repo,
             sync,
             cache: Mutex::new(cache),
             device_id,
             extractor: None,
+            read_only: false,
             annotating: async_lock::Mutex::new(()),
-        };
-        lib.write_agents_md().await?;
-        let report = lib.sync().await?;
-        Ok((lib, report))
+        }
     }
 
     /// PDFのテキスト抽出に使う処理を指定する。
@@ -278,7 +303,7 @@ impl Library {
         let known = self.cache().known_files()?;
         let mut changes = self.sync.detect_changes(&known).await?;
         let mut report = SyncReport::default();
-        for c in &changes.conflicts {
+        for c in changes.conflicts.iter().filter(|_| !self.read_only) {
             match conflict::resolve(&self.repo, c).await {
                 Ok(()) => report.conflicts_resolved += 1,
                 Err(e) => report.errors.push(e),

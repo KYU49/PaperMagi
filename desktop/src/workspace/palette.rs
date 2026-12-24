@@ -120,7 +120,7 @@ impl Workspace {
         let query = ListQuery {
             scope: Scope::All,
             search,
-            sort: SortKey::LastReadAt,
+            sort: SortKey::Relevance,
             ascending: false,
             limit: Some(PAPERS),
         };

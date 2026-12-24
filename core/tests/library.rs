@@ -1,6 +1,6 @@
 use papermagi_core::{
     Error,
-    cache::{Cache, DuplicateReason, ListQuery, Scope},
+    cache::{Cache, DuplicateReason, ListQuery, Scope, SortKey},
     library::{ImportAction, Library, PdfChange},
     model::*,
     repository::layout,
@@ -766,4 +766,72 @@ async fn trashes_one_pdf_and_keeps_the_paper() {
     lib.trash(p.id).await.unwrap();
     lib.purge(p.id).await.unwrap();
     assert!(lib.read_pdf(&q.files[0]).await.is_ok());
+}
+
+#[tokio::test]
+async fn relevance_prefers_titles() {
+    let s = memory();
+    let lib = device(&s).await;
+    let body = import(&lib, "paper.pdf").await;
+    let title = import(&lib, "japanese.pdf").await;
+    let rename = |t: &'static str| move |p: &mut Paper| p.biblio.title = t.into();
+    lib.update_paper(title.id, rename("siRNA")).await.unwrap();
+    lib.update_paper(body.id, rename("Other")).await.unwrap();
+    let list = |search: &str| {
+        let q = ListQuery {
+            search: search.into(),
+            sort: SortKey::Relevance,
+            ..Default::default()
+        };
+        let rows = lib.list(&q).unwrap().into_iter();
+        rows.map(|r| r.id).collect::<Vec<_>>()
+    };
+    assert_eq!(list("siRNA"), [title.id, body.id]);
+    // 検索語がなければ、追加した順
+    assert_eq!(list(""), [title.id, body.id]);
+}
+
+/// MCPサーバーは、アプリと同じキャッシュを同時に使い、同期フォルダには何も書かない。
+#[tokio::test]
+async fn read_only_library_shares_the_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cache.sqlite");
+    let s = memory();
+    let sync = || Arc::new(FolderSyncCoordinator::new(s.clone()));
+    let open = || Cache::open(&path).unwrap();
+    let (app, _) = Library::open(s.clone(), sync(), open(), Uuid::new_v4())
+        .await
+        .unwrap();
+    let p = import(&app, "paper.pdf").await;
+    let conflict = RelPath::new("labels (1).json").unwrap();
+    s.write_atomic(&conflict, b"{}").await.unwrap();
+    let agents = RelPath::new("AGENTS.md").unwrap();
+    s.write_atomic(&agents, b"old").await.unwrap();
+
+    let shared = Cache::open_shared(&path).unwrap();
+    let mcp = Library::open_read_only(s.clone(), sync(), shared)
+        .await
+        .unwrap();
+    assert_eq!(search(&mcp, Scope::All, "siRNA"), [p.id]);
+    assert!(s.metadata(&conflict).await.unwrap().is_some());
+    assert_eq!(s.read(&agents).await.unwrap(), b"old");
+
+    let q = import(&app, "japanese.pdf").await;
+    mcp.sync().await.unwrap();
+    assert_eq!(mcp.counts().unwrap().all, 2);
+    assert!(search(&mcp, Scope::All, "").contains(&q.id));
+}
+
+/// 版が違うキャッシュは、他のプロセスが開いていても、アプリが作り直せる。
+#[test]
+fn rebuilds_an_old_cache_while_it_is_shared() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cache.sqlite");
+    drop(Cache::open(&path).unwrap());
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.pragma_update(None, "user_version", 1).unwrap();
+    assert!(Cache::open_shared(&path).is_err());
+    let cache = Cache::open(&path).unwrap();
+    assert!(cache.known_files().unwrap().is_empty());
+    assert!(Cache::open_shared(&path).is_ok());
 }

@@ -43,6 +43,8 @@ CREATE VIRTUAL TABLE notes_fts USING fts5(notes, content='', contentless_delete=
 CREATE VIRTUAL TABLE body_fts USING fts5(body, content='', contentless_delete=1);
 ";
 
+const OTHER_VERSION: &str = "schema version";
+
 pub struct Cache {
     db: Connection,
 }
@@ -89,6 +91,8 @@ pub enum SortKey {
     Year,
     ContainerTitle,
     LastReadAt,
+    /// 検索語によく合う順。`ascending` は見ない。検索語がなければ追加した順。
+    Relevance,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -132,28 +136,54 @@ impl Cache {
                 message: e.to_string(),
             })?;
         }
-        if let Ok(cache) = Self::try_open(path) {
-            return Ok(cache);
+        match Self::connect(path).and_then(Self::init) {
+            Ok(cache) => return Ok(cache),
+            // 他のプロセス（MCPサーバー）が開いていると、Windowsではファイルを消せない。
+            // 中身だけを消す
+            Err(Error::Cache(e)) if e == OTHER_VERSION => {
+                if let Ok(cache) = Self::connect(path).and_then(Self::reset) {
+                    return Ok(cache);
+                }
+            }
+            Err(_) => {}
         }
         for suffix in ["", "-wal", "-shm"] {
             let mut p = path.as_os_str().to_owned();
             p.push(suffix);
             let _ = std::fs::remove_file(p);
         }
-        Self::try_open(path)
+        Self::connect(path).and_then(Self::init)
+    }
+
+    /// アプリと同時に使うために開く。版が違っても、アプリが使っているので作り直さない。
+    pub fn open_shared(path: &Path) -> Result<Self> {
+        if path.exists() {
+            Self::connect(path).and_then(Self::init)
+        } else {
+            Self::open(path)
+        }
+    }
+
+    fn reset(db: Connection) -> Result<Self> {
+        use rusqlite::config::DbConfig::SQLITE_DBCONFIG_RESET_DATABASE as RESET;
+        db.set_db_config(RESET, true)?;
+        let result = db.execute_batch("VACUUM");
+        db.set_db_config(RESET, false)?;
+        result?;
+        Self::init(db)
     }
 
     pub fn in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?)
     }
 
-    fn try_open(path: &Path) -> Result<Self> {
+    fn connect(path: &Path) -> Result<Connection> {
         let db = Connection::open(path)?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         // 壊れても作り直せるので、耐久性より速さを優先する
         db.pragma_update(None, "synchronous", "NORMAL")?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
-        Self::init(db)
+        Ok(db)
     }
 
     fn init(db: Connection) -> Result<Self> {
@@ -168,7 +198,7 @@ impl Cache {
             cache.set_marks(&MarkSet::default())?;
             return Ok(cache);
         } else if found != version {
-            return Err(Error::Cache("schema version".into()));
+            return Err(Error::Cache(OTHER_VERSION.into()));
         }
         Ok(Self { db })
     }
@@ -323,10 +353,9 @@ impl Cache {
         let Some(row) = self.rowid(id)? else {
             return Ok(false);
         };
-        self.db
-            .execute(&format!("DELETE FROM {table} WHERE rowid = ?1"), [row])?;
+        // 他のプロセスも同じ行を更新することがあるので、1つの文で置き換える
         self.db.execute(
-            &format!("INSERT INTO {table} (rowid, {column}) VALUES (?1, ?2)"),
+            &format!("INSERT OR REPLACE INTO {table} (rowid, {column}) VALUES (?1, ?2)"),
             params![row, text_index::index_text(text)],
         )?;
         Ok(true)
@@ -534,6 +563,23 @@ impl Cache {
         if terms.is_empty() && !q.search.trim().is_empty() {
             return Ok(vec![]);
         }
+        let mut joins = String::new();
+        let mut sort = q.sort;
+        if sort == SortKey::Relevance {
+            if terms.is_empty() {
+                sort = SortKey::AddedAt;
+            } else {
+                let any = terms.join(" OR ");
+                for t in ["meta", "notes", "body"] {
+                    joins.push_str(&format!(
+                        " LEFT JOIN (SELECT rowid AS id, rank AS score FROM {t}_fts
+                           WHERE {t}_fts MATCH ?) {t} ON {t}.id = p.rowid"
+                    ));
+                }
+                // 結合は条件より前に書くので、値も前に入れる
+                args.splice(0..0, std::iter::repeat_n(Sql::from(any), 3));
+            }
+        }
         for term in terms {
             conditions.push(
                 "p.rowid IN (SELECT rowid FROM meta_fts WHERE meta_fts MATCH ?
@@ -543,7 +589,7 @@ impl Cache {
             );
             args.extend([Sql::from(term.clone()), term.clone().into(), term.into()]);
         }
-        let column = match (q.scope, q.sort) {
+        let column = match (q.scope, sort) {
             (Scope::RecentlyRead, SortKey::AddedAt) => "p.last_read_at",
             (_, SortKey::AddedAt) => "p.added_at",
             (_, SortKey::Title) => "p.title COLLATE NOCASE",
@@ -551,6 +597,10 @@ impl Cache {
             (_, SortKey::Year) => "p.year",
             (_, SortKey::ContainerTitle) => "p.container_title COLLATE NOCASE",
             (_, SortKey::LastReadAt) => "p.last_read_at",
+            // 点数は、合うほど小さい。題名や抄録に出てくるものを優先する
+            (_, SortKey::Relevance) => {
+                "5 * coalesce(meta.score, 0) + 2 * coalesce(notes.score, 0) + coalesce(body.score, 0)"
+            }
         };
         let filter = if conditions.is_empty() {
             "1".to_owned()
@@ -558,11 +608,11 @@ impl Cache {
             conditions.join(" AND ")
         };
         let sql = format!(
-            "SELECT id, title, authors, year, container_title, doi, pmid,
+            "SELECT p.id, title, authors, year, container_title, doi, pmid,
                (SELECT group_concat(mark_id) FROM paper_marks x WHERE x.paper_id = p.id),
                is_read_later, has_pdf, added_at, last_read_at
-             FROM papers p WHERE {filter} ORDER BY {column} {} NULLS LAST, p.id DESC LIMIT {}",
-            if q.ascending { "ASC" } else { "DESC" },
+             FROM papers p{joins} WHERE {filter} ORDER BY {column} {} NULLS LAST, p.id DESC LIMIT {}",
+            if q.ascending || sort == SortKey::Relevance { "ASC" } else { "DESC" },
             q.limit.map_or(-1, i64::from),
         );
         let mut s = self.db.prepare(&sql)?;

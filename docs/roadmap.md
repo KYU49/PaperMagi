@@ -45,4 +45,5 @@
 - [x] BibTeX / RIS / CSL-JSONの取り込み（`decisions/0011-reference-import.md`）
 - [ ] 取り込みの確認: Zotero、Mendeley、EndNoteから実際に書き出したファイル
 - [ ] 文献ファイルのキーワード、メモ、コレクション、PDFの取り込み
-- [ ] 本文の翻訳、論文ごとのAIチャット、MCPサーバー
+- [x] MCPサーバー（`decisions/0014-mcp-server.md`）
+- [ ] 本文の翻訳、論文ごとのAIチャット

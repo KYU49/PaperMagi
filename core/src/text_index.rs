@@ -69,6 +69,12 @@ pub fn index_text(text: &str) -> String {
 /// 入力をFTS5の検索式に変える。空白区切りはAND、`"..."` は語順どおりの一致。
 /// 入力途中でも絞り込めるように、英数字の末尾の語は前方一致にする。
 pub fn match_expressions(query: &str) -> Vec<String> {
+    let terms = terms(query).into_iter();
+    terms.filter_map(|(t, q)| expression(&t, q)).collect()
+}
+
+/// 検索語と、`"..."` で囲まれていたかどうか。
+fn terms(query: &str) -> Vec<(String, bool)> {
     let mut terms: Vec<(String, bool)> = vec![];
     for (i, part) in query.split('"').enumerate() {
         if i % 2 == 1 {
@@ -78,9 +84,70 @@ pub fn match_expressions(query: &str) -> Vec<String> {
         }
     }
     terms
+}
+
+/// 本文の中の、検索語が出てくる箇所。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Passage {
+    /// 1から。
+    pub page: usize,
+    pub text: String,
+}
+
+/// 検索語が出てくる箇所を、1ページにつき1つ、多くの語を含むページから `max` 件まで返す。
+/// 本文のページは改ページ文字で区切る。
+pub fn passages(text: &str, query: &str, max: usize) -> Vec<Passage> {
+    const BEFORE: usize = 80;
+    const AFTER: usize = 220;
+    let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
+    let prepare = |s: &str| {
+        let mut out: Vec<char> = vec![];
+        for c in normalize(s) {
+            match c {
+                c if !c.is_whitespace() => out.push(c),
+                _ if out.last().is_some_and(|l| *l != ' ') => out.push(' '),
+                _ => {}
+            }
+        }
+        out
+    };
+    let terms: Vec<Vec<char>> = terms(query)
         .iter()
-        .filter_map(|(t, quoted)| expression(t, *quoted))
-        .collect()
+        .map(|(t, _)| prepare(t).into_iter().map(lower).collect())
+        .filter(|t: &Vec<char>| !t.is_empty())
+        .collect();
+    let mut found = vec![];
+    for (i, page) in text.split('\u{c}').enumerate() {
+        let page = prepare(page);
+        let low: Vec<char> = page.iter().copied().map(lower).collect();
+        let hits: Vec<(usize, usize)> = (0..low.len())
+            .flat_map(|at| (0..terms.len()).map(move |t| (at, t)))
+            .filter(|(at, t)| {
+                // 英数字の語は、索引と同じように語の先頭からだけ合わせる
+                let inside = |c: char| c.is_alphanumeric() && !is_cjk(c);
+                low[*at..].starts_with(&terms[*t])
+                    && !(inside(low[*at]) && *at > 0 && inside(low[at - 1]))
+            })
+            .collect();
+        let near = |from: usize| {
+            let hits = hits
+                .iter()
+                .filter(|(at, _)| (from..from + AFTER).contains(at));
+            hits.map(|h| h.1)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        };
+        let best = hits.iter().map(|h| (near(h.0), h.0));
+        // 同じ数なら、前にある方
+        if let Some((n, at)) = best.min_by_key(|(n, at)| (std::cmp::Reverse(*n), *at)) {
+            let range = at.saturating_sub(BEFORE)..(at + AFTER).min(page.len());
+            let text: String = page[range].iter().collect();
+            let page = i + 1;
+            found.push((n, Passage { page, text }));
+        }
+    }
+    found.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+    found.into_iter().map(|f| f.1).take(max).collect()
 }
 
 fn expression(term: &str, quoted: bool) -> Option<String> {
@@ -134,6 +201,24 @@ mod tests {
         assert_eq!(index_text("expres-\nsion ﬁeld"), "expression field");
         assert!(index_text("遺伝\n子").contains("伝子"));
         assert_eq!(index_text("IL-\n6"), "IL-\n6");
+    }
+
+    #[test]
+    fn finds_passages() {
+        let text = "Journal of siRNA\u{c}The RNA was\n  delivered.\u{c}遺伝\n子の送達とsiRNAの送達";
+        let find = |q| {
+            let found = passages(text, q, 9).into_iter();
+            found.map(|p| (p.page, p.text)).collect::<Vec<_>>()
+        };
+        // 語の途中（jouRNAl）には当たらない
+        assert_eq!(find("rna"), [(2, "The RNA was delivered.".into())]);
+        // 多くの語を含むページが先
+        assert_eq!(
+            find("siRNA 遺伝子").iter().map(|p| p.0).collect::<Vec<_>>(),
+            [3, 1]
+        );
+        assert_eq!(passages(text, "siRNA", 1).len(), 1);
+        assert!(find("").is_empty());
     }
 
     #[test]

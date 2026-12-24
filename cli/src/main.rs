@@ -1,4 +1,4 @@
-//! coreの動作確認用CLI。UIができるまでの確認と、将来のMCPサーバーの土台を兼ねる。
+//! coreの動作確認用CLI。
 
 use clap::{Parser, Subcommand};
 use papermagi_core::{
