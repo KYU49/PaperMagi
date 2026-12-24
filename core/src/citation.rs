@@ -563,6 +563,8 @@ fn ris(b: &Biblio) -> String {
         put("UR", &format!("https://doi.org/{d}"));
     }
     if let Some(p) = &b.pmid {
+        // 番号だけでは、どのデータベースのものか分からない
+        put("DB", "PubMed");
         put("AN", p);
     }
     put("AB", &text(&b.abstract_text));

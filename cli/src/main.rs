@@ -15,7 +15,10 @@ use papermagi_core::{
     sync::FolderSyncCoordinator,
 };
 use papermagi_pdf::PdfEngine;
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use uuid::Uuid;
 
 #[derive(Parser)]
@@ -54,6 +57,13 @@ enum Command {
     },
     /// DOI / PMIDから登録する（複数可）
     Add { ids: Vec<String> },
+    /// 文献ファイル（BibTeX / RIS / CSL-JSON）から登録する。登録済みの論文は増やさない
+    AddFile {
+        files: Vec<PathBuf>,
+        /// 登録済みの論文にまだ入っていない情報がファイルにあれば、書き足す
+        #[arg(long)]
+        fill: bool,
+    },
     /// 一覧と検索
     List {
         search: Option<String>,
@@ -107,6 +117,13 @@ fn print_report(r: &SyncReport) {
     );
 }
 
+fn read(file: &Path) -> Result<Vec<u8>> {
+    std::fs::read(file).map_err(|e| Error::Io {
+        path: file.display().to_string(),
+        message: e.to_string(),
+    })
+}
+
 async fn run(cli: Cli) -> Result<()> {
     // 開発用なので、CLI自体の表示は日本語だけにしている
     papermagi_core::set_locale("ja");
@@ -144,10 +161,7 @@ async fn run(cli: Cli) -> Result<()> {
         } => {
             let client = if offline { None } else { Some(http()?) };
             for file in files {
-                let data = std::fs::read(&file).map_err(|e| Error::Io {
-                    path: file.display().to_string(),
-                    message: e.to_string(),
-                })?;
+                let data = read(&file)?;
                 let name = file
                     .file_name()
                     .unwrap_or_default()
@@ -198,6 +212,25 @@ async fn run(cli: Cli) -> Result<()> {
                     Ok(Ok(p)) => println!("{}  {}", p.id, p.biblio.title),
                     Ok(Err(d)) => println!("登録済みです: {} {}", d[0].paper_id, d[0].title),
                     Err(e) => eprintln!("警告: {raw}: {e}"),
+                }
+            }
+        }
+        Command::AddFile { files, fill } => {
+            for file in files {
+                let data = read(&file)?;
+                let r = lib.import_references(&data).await?;
+                for p in &r.problems {
+                    eprintln!("警告: {p}");
+                }
+                println!("追加 {} / 登録済み {}", r.added, r.known);
+                if fill {
+                    let n = lib.fill_references(r.fillable).await?;
+                    println!("{n}件の論文に情報を追加しました");
+                } else if !r.fillable.is_empty() {
+                    println!("ファイルには、登録済みの論文にない情報があります（--fill で追加）:");
+                    for k in &r.fillable {
+                        println!("  {}: {}", k.title, k.fields.join("、"));
+                    }
                 }
             }
         }

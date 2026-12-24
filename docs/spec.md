@@ -112,7 +112,7 @@ Google DriveやOneDriveの同期フォルダ上でSQLite（特にWALモード）
 
 * **既存ソフトからの移行インポート:**
 
-  * Zotero / Mendeley / EndNote 等からの移行を想定し、**BibTeX (`.bib`) / RIS (`.ris`) / CSL-JSON** の一括インポートに対応する。
+  * Zotero / Mendeley / EndNote 等からの移行を想定し、**BibTeX (`.bib`) / RIS (`.ris`) / CSL-JSON** の一括インポートに対応する（決定0011）。
 
 * **重複検知・マージ機能:**
 

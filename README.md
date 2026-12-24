@@ -2,11 +2,11 @@
 
 自分のクラウド同期フォルダ（Google Drive / OneDrive / Dropboxなど）にデータを置く、論文管理ソフトです。開発者のサーバーにはデータを保存しません。
 
-画面での整理、PDFの表示と検索、ハイライトとメモができます。引用のコピーとBibTeXなどの書き出しもできます。ハイライトとメモはPDF自体に書き込むので、他のアプリでも見られます。進み具合は [docs/roadmap.md](docs/roadmap.md)、仕様は [docs/spec.md](docs/spec.md) にあります。
+画面での整理、PDFの表示と検索、ハイライトとメモができます。引用のコピーと、BibTeX・RIS・CSL-JSONの取り込みと書き出しもできます。ハイライトとメモはPDF自体に書き込むので、他のアプリでも見られます。進み具合は [docs/roadmap.md](docs/roadmap.md)、仕様は [docs/spec.md](docs/spec.md) にあります。
 
 ## デスクトップ版を動かす
 
-最新の安定版のRust（`rustup update stable`）とPythonが必要です。**最初は、同期フォルダではなく試験用の空のフォルダで試してください。**
+Rust 1.100以降（`rustup update stable`）とPythonが必要です。**最初は、同期フォルダではなく試験用の空のフォルダで試してください。**
 
 ```sh
 python tools/fetch_pdfium.py    # 最初の1回だけ。PDFの表示に使う部品を取得する
@@ -26,6 +26,7 @@ mkdir test-library
 papermagi="target/release/papermagi --library test-library"   # PowerShellでは毎回書く
 $papermagi import paper.pdf             # PDFを取り込む
 $papermagi add 10.1038/nature12373      # DOIかPMIDで登録する
+$papermagi add-file library.bib        # BibTeX / RIS / CSL-JSONから登録する
 $papermagi list "siRNA 送達"            # 一覧と全文検索
 $papermagi label <論文のID> RNA/siRNA   # ラベルを付ける
 $papermagi filename                     # PDFの名前の書式とプリセットを見る

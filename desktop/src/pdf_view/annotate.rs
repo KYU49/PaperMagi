@@ -996,7 +996,10 @@ pub(super) fn paint(bgra: &mut [u8], width: u32, page_width: f32, overlay: &Over
         let ink = [color & 0xff, color >> 8 & 0xff, color >> 16 & 0xff];
         for y in edge(*y0, height)..edge(*y1, height) {
             let row = y * width as usize;
-            for px in bgra[(row + x0) * 4..(row + x1.max(x0)) * 4].chunks_exact_mut(4) {
+            for px in bgra[(row + x0) * 4..(row + x1.max(x0)) * 4]
+                .as_chunks_mut::<4>()
+                .0
+            {
                 for (v, k) in px.iter_mut().zip(ink) {
                     *v = (u32::from(*v) * k / 255) as u8;
                 }

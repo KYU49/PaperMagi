@@ -274,9 +274,9 @@ impl Workspace {
             )),
         )
         .child(
-            button("import", tr!("import.pdf"), Kind::Primary)
+            button("import", tr!("import.files"), Kind::Primary)
                 .ml_1()
-                .on_click(cx.listener(|this, _, _, cx| this.choose_pdfs(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.choose_files(cx))),
         )
     }
 

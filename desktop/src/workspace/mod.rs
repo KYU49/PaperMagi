@@ -29,12 +29,19 @@ use gpui_component::{
 use papermagi_core::{
     cache::{Counts, ListQuery, PaperRow, Scope, SortKey},
     identifiers,
-    library::{ImportAction, ImportCandidate},
+    library::{ImportAction, ImportCandidate, KnownReference},
     model::{AnnotationSet, LabelSet, MarkSet, Paper},
+    references,
 };
 use papermagi_pdf::{PdfEngine, search::SearchOptions};
 use rust_i18n::t;
-use std::{collections::HashSet, future::Future, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    future::Future,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::runtime::Handle;
 use uuid::Uuid;
 
@@ -64,12 +71,32 @@ struct Status {
     error: bool,
 }
 
+/// 取り込みの結果。
+#[derive(Default)]
+struct Imported {
+    added: usize,
+    known: usize,
+    problems: Vec<String>,
+    duplicates: Vec<ImportCandidate>,
+    fillable: Vec<KnownReference>,
+}
+
+/// PDFではなく、文献ファイルとして読むもの。
+fn is_reference_file(path: &Path) -> bool {
+    path.extension().is_some_and(|e| {
+        let known = references::EXTENSIONS.iter();
+        known.into_iter().any(|x| e.eq_ignore_ascii_case(x))
+    })
+}
+
 /// 並べ替えの初期状態（追加した日の新しい順）。
 const DEFAULT_SORT: (SortKey, bool) = (SortKey::AddedAt, false);
 
 enum Modal {
     /// 重複したPDFの扱いを1件ずつ選ぶ。
     Duplicates(Vec<ImportCandidate>),
+    /// 登録済みの論文に、文献ファイルにあった情報を書き足すか選ぶ。
+    KnownReferences(Vec<KnownReference>),
     AddIdentifiers,
     ConfirmPurge(Vec<Uuid>),
     Settings {
@@ -550,7 +577,7 @@ impl Workspace {
 
     // ---- 取り込み ----
 
-    fn choose_pdfs(&mut self, cx: &mut Context<Self>) {
+    fn choose_files(&mut self, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -565,6 +592,7 @@ impl Workspace {
         .detach();
     }
 
+    /// PDFと文献ファイル（BibTeX / RIS / CSL-JSON）を取り込む。
     fn import(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let Some(s) = self.session.clone() else {
             return;
@@ -572,7 +600,7 @@ impl Workspace {
         self.say(tr!("import.running", n = paths.len()), cx);
         self.run(
             async move {
-                let (mut added, mut duplicates, mut problems) = (0, vec![], vec![]);
+                let mut out = Imported::default();
                 for p in paths {
                     let name = p
                         .file_name()
@@ -581,6 +609,17 @@ impl Workspace {
                         .into_owned();
                     let result = async {
                         let data = std::fs::read(&p).map_err(|e| e.to_string())?;
+                        if is_reference_file(&p) {
+                            let r = s.library.import_references(&data).await;
+                            let r = r.map_err(|e| e.to_string())?;
+                            out.added += r.added;
+                            out.known += r.known;
+                            out.fillable.extend(r.fillable);
+                            let problems = r.problems.into_iter();
+                            out.problems
+                                .extend(problems.map(|t| format!("{name}: {t}")));
+                            return Ok(());
+                        }
                         let http = s.http.as_ref().map(|h| h as _);
                         let c = s
                             .library
@@ -588,7 +627,7 @@ impl Workspace {
                             .await
                             .map_err(|e| e.to_string())?;
                         if let Some(e) = &c.metadata_error {
-                            problems.push(
+                            out.problems.push(
                                 t!("import.no_metadata", file = name, detail = e).into_owned(),
                             );
                         }
@@ -597,22 +636,45 @@ impl Workspace {
                                 .commit_import(c, ImportAction::CreateNew)
                                 .await
                                 .map_err(|e| e.to_string())?;
-                            added += 1;
+                            out.added += 1;
                         } else {
-                            duplicates.push(c);
+                            out.duplicates.push(c);
                         }
                         Ok::<_, String>(())
                     };
                     if let Err(e) = result.await {
-                        problems.push(format!("{name}: {e}"));
+                        out.problems.push(format!("{name}: {e}"));
                     }
                 }
-                (added, duplicates, problems)
+                out
             },
-            |this, (added, duplicates, problems), cx| {
-                this.report_added(added, 0, problems, cx);
-                if !duplicates.is_empty() {
-                    this.modal = Some(Modal::Duplicates(duplicates));
+            |this, r, cx| {
+                this.report_added(r.added, r.known, r.problems, cx);
+                if !r.duplicates.is_empty() {
+                    // 書き足すかどうかは、同じファイルを入れ直せばもう一度選べる
+                    this.modal = Some(Modal::Duplicates(r.duplicates));
+                } else if !r.fillable.is_empty() {
+                    this.modal = Some(Modal::KnownReferences(r.fillable));
+                }
+                this.reload(cx);
+            },
+            cx,
+        );
+    }
+
+    fn fill_references(&mut self, cx: &mut Context<Self>) {
+        let Some(Modal::KnownReferences(list)) = self.modal.take() else {
+            return;
+        };
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        self.run(
+            async move { s.library.fill_references(list).await },
+            |this, result, cx| {
+                match result {
+                    Ok(n) => this.say(tr!("references.done", n = n), cx),
+                    Err(e) => this.fail(e, cx),
                 }
                 this.reload(cx);
             },

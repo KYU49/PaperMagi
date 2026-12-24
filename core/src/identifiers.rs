@@ -5,6 +5,12 @@ use std::sync::LazyLock;
 
 static DOI: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)\b10\.\d{4,9}/[^\s"<>\[\]{}|\\^`,]+"#).unwrap());
+/// DOIだけが書かれているとき。古いWileyのDOI（`10.1002/(SICI)…37:7<940::AID…>3.0.CO;2-9`）は
+/// `<` を含むが、本文から探すときはタグと区別できないので、この形のときだけ認める。
+static WHOLE_DOI: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)?(10\.\d{4,9}/[^\s"{}|\\^`,]+)$"#)
+        .unwrap()
+});
 static LABELED_DOI: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)doi(?:\.org/|\s*:\s*|\s+)(?:https?://(?:dx\.)?doi\.org/)?(10\.\d{4,9}/[^\s"<>\[\]{}|\\^`,]+)"#)
         .unwrap()
@@ -13,7 +19,7 @@ static PMID: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:\bPMID\s*:?\s*|pubmed\.ncbi\.nlm\.nih\.gov/|ncbi\.nlm\.nih\.gov/pubmed/)(\d{1,8})\b").unwrap()
 });
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Identifier {
     Doi(String),
     Pmid(String),
@@ -39,6 +45,9 @@ fn clean_doi(raw: &str) -> String {
 /// 利用者が入力した1行をDOIかPMIDとして読む。数字だけならPMIDとみなす。
 pub fn parse(input: &str) -> Option<Identifier> {
     let s = input.trim();
+    if let Some(c) = WHOLE_DOI.captures(s) {
+        return Some(Identifier::Doi(clean_doi(&c[1])));
+    }
     if let Some(m) = DOI.find(s) {
         return Some(Identifier::Doi(clean_doi(m.as_str())));
     }
@@ -87,6 +96,10 @@ mod tests {
             parse("(doi:10.1016/S0140-6736(05)67728-8)"),
             doi("10.1016/s0140-6736(05)67728-8")
         );
+        let sici = "10.1002/(sici)1521-3773(19980420)37:7<940::aid-anie940>3.0.co;2-9";
+        assert_eq!(parse(&sici.to_uppercase()), doi(sici));
+        assert_eq!(parse(&format!("https://doi.org/{sici}")), doi(sici));
+        assert_eq!(parse("<b>10.1234/x</b>"), doi("10.1234/x"));
         assert_eq!(parse("23903748"), Some(Identifier::Pmid("23903748".into())));
         assert_eq!(
             parse("PMID: 23903748"),

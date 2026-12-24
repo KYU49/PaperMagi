@@ -134,7 +134,9 @@ fn candidates() -> Vec<PathBuf> {
         .collect();
     if let Ok(exe) = std::env::current_exe() {
         // 配布時は実行ファイルの隣、開発中はリポジトリの vendor/pdfium
-        for dir in exe.ancestors().skip(1).take(5) {
+        // Rust 1.100以降、テストの実行ファイルは target/debug/build/<名前>/<番号>/out/ に置かれる
+        let depth = if cfg!(debug_assertions) { 8 } else { 5 };
+        for dir in exe.ancestors().skip(1).take(depth) {
             out.push(dir.join(&name));
             out.push(dir.join("vendor/pdfium").join(&name));
         }
@@ -357,7 +359,10 @@ fn render(p: &PdfPage, width: u32) -> Result<Bitmap, PdfError> {
     let b = p.render_with_config(&config).map_err(error)?;
     let mut bgra = b.as_raw_bytes();
     // 不透明度が入っていない形式で返ることがある
-    bgra.chunks_exact_mut(4).for_each(|px| px[3] = 255);
+    bgra.as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .for_each(|px| px[3] = 255);
     let (width, height) = (b.width() as u32, b.height() as u32);
     if bgra.len() != (width * height * 4) as usize {
         return Err(PdfError::Pdfium("unexpected pixel format".into()));

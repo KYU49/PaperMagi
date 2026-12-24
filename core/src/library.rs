@@ -5,13 +5,14 @@
 
 use crate::{
     Error, Result, agents_md, annotations,
-    cache::{Cache, Counts, DuplicateReason, ListQuery, PaperRow},
+    cache::{Cache, Counts, DuplicateReason, ListQuery, PaperRow, Scope},
     citation::{self, Formatted, StyleInfo},
     filename,
     identifiers::{self, Identifier},
     metadata::{self, HttpClient},
     model::*,
     pdf::{self, PdfAnalysis, TextExtractor},
+    references,
     repository::{Repository, layout},
     storage::{FileMeta, RelPath, StorageBackend},
     sync::{SyncCoordinator, conflict},
@@ -19,9 +20,10 @@ use crate::{
 use rust_i18n::t;
 use serde_json::Map;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     sync::{Arc, Mutex, MutexGuard},
 };
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 pub struct Library {
@@ -76,6 +78,129 @@ pub enum ImportAction {
     MergeInto {
         paper_id: Uuid,
     },
+}
+
+/// 文献ファイル（BibTeX / RIS / CSL-JSON）を取り込んだ結果。
+#[derive(Debug, Default)]
+pub struct ReferenceImport {
+    pub added: usize,
+    /// すでに登録されていた数。ファイルの中での重複も含む。
+    pub known: usize,
+    /// 登録済みの論文のうち、まだ入っていない情報がファイルにあるもの。
+    /// 利用者が望めば [`Library::fill_references`] に渡す。
+    pub fillable: Vec<KnownReference>,
+    /// 読めなかった文献の説明。
+    pub problems: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct KnownReference {
+    pub paper_id: Uuid,
+    /// 登録済みの論文の題名。
+    pub title: String,
+    /// 書き足せる項目の名前（「DOI」「巻」など）。利用者が選ぶときに見せる。
+    pub fields: Vec<String>,
+    biblio: Biblio,
+}
+
+/// `b` では空で、`other` には入っている項目の名前。
+fn missing_fields(b: &Biblio, other: &Biblio) -> Vec<String> {
+    let lacks = |a: &Option<String>, b: &Option<String>| a.is_none() && b.is_some();
+    [
+        (
+            b.authors.is_empty() && !other.authors.is_empty(),
+            t!("column.authors"),
+        ),
+        (
+            lacks(&b.container_title, &other.container_title),
+            t!("column.journal"),
+        ),
+        (
+            lacks(&b.container_title_short, &other.container_title_short),
+            t!("field.journal_short"),
+        ),
+        (
+            b.issued.is_none() && other.issued.is_some(),
+            t!("column.year"),
+        ),
+        (lacks(&b.volume, &other.volume), t!("edit.volume")),
+        (lacks(&b.issue, &other.issue), t!("edit.issue")),
+        (lacks(&b.page, &other.page), t!("edit.page")),
+        (lacks(&b.publisher, &other.publisher), t!("edit.publisher")),
+        (lacks(&b.doi, &other.doi), "DOI".into()),
+        (lacks(&b.pmid, &other.pmid), "PMID".into()),
+        (
+            lacks(&b.abstract_text, &other.abstract_text),
+            t!("paper.abstract"),
+        ),
+    ]
+    .into_iter()
+    .filter(|(missing, _)| *missing)
+    .map(|(_, name)| name.into_owned())
+    .collect()
+}
+
+/// 登録済みの論文を、文献ファイルの内容から探すための索引。
+///
+/// 1件ごとにDBを調べると、登録したばかりでまだ反映していない論文が見つからない。
+#[derive(Default)]
+struct KnownPapers {
+    ids: HashMap<Identifier, Uuid>,
+    titles: HashMap<String, Vec<KnownPaper>>,
+}
+
+struct KnownPaper {
+    id: Uuid,
+    authors: String,
+    year: Option<i32>,
+    doi: Option<String>,
+    pmid: Option<String>,
+}
+
+/// 記号、空白、大文字と小文字の違いを無視して題名を比べる。
+fn title_key(title: &str) -> String {
+    let letters = title.nfkc().filter(|c| c.is_alphanumeric());
+    letters.flat_map(char::to_lowercase).collect()
+}
+
+impl KnownPapers {
+    fn insert(&mut self, title: &str, p: KnownPaper) {
+        if let Some(d) = &p.doi {
+            self.ids.entry(Identifier::Doi(d.clone())).or_insert(p.id);
+        }
+        if let Some(m) = &p.pmid {
+            self.ids.entry(Identifier::Pmid(m.clone())).or_insert(p.id);
+        }
+        self.titles.entry(title_key(title)).or_default().push(p);
+    }
+
+    /// DOIかPMIDが同じか、題名・年・筆頭著者が同じ論文。古い論文や書籍にはDOIがないので、
+    /// 題名でも見分けないと、同じファイルを取り込み直すたびに増えてしまう。
+    fn find(&self, b: &Biblio) -> Option<Uuid> {
+        let doi = b.doi.clone().map(Identifier::Doi);
+        let pmid = b.pmid.clone().map(Identifier::Pmid);
+        if let Some(id) = [doi, pmid].iter().flatten().find_map(|i| self.ids.get(i)) {
+            return Some(*id);
+        }
+        fn conflict<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool {
+            matches!((a, b), (Some(a), Some(b)) if a != b)
+        }
+        let author = b.authors.first().map(|a| {
+            let name = a.family.clone().unwrap_or_else(|| a.display());
+            name.to_lowercase()
+        });
+        let same = |p: &&KnownPaper| {
+            !conflict(&p.doi, &b.doi)
+                && !conflict(&p.pmid, &b.pmid)
+                && p.year == b.issued.map(|d| d.year)
+                && match &author {
+                    Some(a) => p.authors.to_lowercase().contains(a),
+                    None => p.authors.is_empty(),
+                }
+        };
+        let found = self.titles.get(&title_key(&b.title))?.iter().find(same);
+        found.map(|p| p.id)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -735,6 +860,93 @@ impl Library {
         let mut paper = Paper::new(biblio);
         self.save_paper(&mut paper).await?;
         Ok(Ok(paper))
+    }
+
+    fn known_papers(&self) -> Result<KnownPapers> {
+        let mut known = KnownPapers::default();
+        // ゴミ箱の論文より、使っている論文を優先して見つける
+        for scope in [Scope::All, Scope::Trash] {
+            let query = ListQuery {
+                scope,
+                ..Default::default()
+            };
+            for r in self.cache().list(&query)? {
+                let paper = KnownPaper {
+                    id: r.id,
+                    authors: r.authors,
+                    year: r.year,
+                    doi: r.doi,
+                    pmid: r.pmid,
+                };
+                known.insert(&r.title, paper);
+            }
+        }
+        Ok(known)
+    }
+
+    /// 文献ファイル（BibTeX / RIS / CSL-JSON）の論文を登録する。登録済みの論文は変えない。
+    pub async fn import_references(&self, data: &[u8]) -> Result<ReferenceImport> {
+        /// まとめて反映する数。1件ずつより速く、途中で止まっても失うものが少ない。
+        const CHUNK: usize = 64;
+        let parsed = references::parse(data)?;
+        let mut out = ReferenceImport {
+            problems: parsed.problems,
+            ..Default::default()
+        };
+        let mut known = self.known_papers()?;
+        let mut written = vec![];
+        for biblio in parsed.items {
+            if let Some(id) = known.find(&biblio) {
+                match self.repo.paper(id).await {
+                    Ok(p) => {
+                        out.known += 1;
+                        let fields = missing_fields(&p.biblio, &biblio);
+                        if !fields.is_empty() && p.deleted_at.is_none() {
+                            out.fillable.push(KnownReference {
+                                paper_id: id,
+                                title: p.biblio.title,
+                                fields,
+                                biblio,
+                            });
+                        }
+                        continue;
+                    }
+                    // 他の端末で完全に削除された直後など、キャッシュにだけ残っている
+                    Err(Error::NotFound(_)) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            let paper = Paper::new(biblio);
+            let b = &paper.biblio;
+            let authors: Vec<String> = b.authors.iter().map(Author::display).collect();
+            let entry = KnownPaper {
+                id: paper.id,
+                authors: authors.join(", "),
+                year: b.issued.map(|d| d.year),
+                doi: b.doi.clone(),
+                pmid: b.pmid.clone(),
+            };
+            known.insert(&b.title, entry);
+            let path = layout::paper(paper.id);
+            written.push(self.repo.write_json(&path, &paper).await?);
+            out.added += 1;
+            if written.len() >= CHUNK {
+                self.reflect(std::mem::take(&mut written), vec![]).await?;
+            }
+        }
+        self.reflect(written, vec![]).await?;
+        Ok(out)
+    }
+
+    /// 登録済みの論文に、文献ファイルにあった情報を書き足す。今ある内容は変えない。変えた数を返す。
+    pub async fn fill_references(&self, list: Vec<KnownReference>) -> Result<usize> {
+        let mut changed = BTreeSet::new();
+        for k in list {
+            self.update_paper(k.paper_id, |p| p.biblio.fill_from(&k.biblio))
+                .await?;
+            changed.insert(k.paper_id);
+        }
+        Ok(changed.len())
     }
 
     /// `other` を `keep` に統合する。`other` はゴミ箱に移り、完全削除するまで元に戻せる。

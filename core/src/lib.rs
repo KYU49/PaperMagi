@@ -23,6 +23,7 @@ pub mod identifiers;
 pub mod metadata;
 pub mod model;
 pub mod pdf;
+pub mod references;
 pub mod repository;
 pub mod storage;
 pub mod sync;

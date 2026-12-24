@@ -147,6 +147,37 @@ impl Workspace {
                             .child(action("skip", tr!("duplicate.skip"), Kind::Primary, None)),
                     )
             }
+            Modal::KnownReferences(list) => {
+                /// 並べる論文の数。残りは数だけを出す。
+                const SHOWN: usize = 6;
+                let items = list.iter().take(SHOWN).map(|k| {
+                    let fields = k.fields.join(&t!("references.separator"));
+                    tr!("references.add_item", title = k.title, fields = fields)
+                });
+                card.child(heading(tr!("references.add_title")))
+                    .child(tr!("references.add_body", n = list.len()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .pt_2()
+                            .children(items.map(|text| div().child(text)))
+                            .when(list.len() > SHOWN, |d| {
+                                let more = tr!("references.more", n = list.len() - SHOWN);
+                                d.child(div().text_color(muted).child(more))
+                            }),
+                    )
+                    .child(
+                        buttons
+                            .child(self.close_button(tr!("references.skip"), cx))
+                            .child(
+                                button("fill", tr!("references.add"), Kind::Primary).on_click(
+                                    cx.listener(|this, _, _, cx| this.fill_references(cx)),
+                                ),
+                            ),
+                    )
+            }
             Modal::AddIdentifiers => card
                 .child(heading(tr!("import.identifier")))
                 .child(

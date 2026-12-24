@@ -161,8 +161,10 @@ fn parse(doc: &Document, d: &Dictionary, page: u32) -> Option<PdfAnnotation> {
     let rect = bounds(&numbers(doc, d, b"Rect"))?;
     let kind = if MARKUP.contains(&subtype) {
         let quads: Vec<Rect> = numbers(doc, d, b"QuadPoints")
-            .chunks_exact(8)
-            .filter_map(bounds)
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .filter_map(|q| bounds(q))
             .collect();
         AnnotationKind::Highlight {
             quads: if quads.is_empty() { vec![rect] } else { quads },

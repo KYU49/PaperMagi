@@ -57,7 +57,7 @@ fn encode(s: &str) -> String {
 }
 
 /// 題名やAbstractに混ざるHTML/JATSのタグを除き、空白をそろえる。
-fn plain_text(s: &str) -> String {
+pub(crate) fn plain_text(s: &str) -> String {
     static TAG: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"</?[A-Za-z][^<>]*>").unwrap());
     static BLOCK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
