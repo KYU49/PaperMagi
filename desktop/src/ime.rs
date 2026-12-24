@@ -137,7 +137,8 @@ fn target_clause(_: &Window) -> Option<Range<usize>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // `super::*` だと、GPUIの `test` が標準の `#[test]` を隠す
+    use super::{byte_offset, find_target};
 
     #[test]
     fn finds_the_selected_clause() {
