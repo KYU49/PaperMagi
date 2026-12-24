@@ -17,7 +17,7 @@ Linuxでは、`libxkbcommon-dev` `libxkbcommon-x11-dev` `libwayland-dev` `libfon
 
 ## コマンドで試す
 
-Rust 1.89以降で動きます。
+Rust 1.94以降で動きます。
 
 ```sh
 cargo build --release
