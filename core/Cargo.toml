@@ -18,6 +18,7 @@ async-trait = "0.1"
 citeprocx = "0.2" # 引用の整形。版が上がるとAPIが変わることがある
 chrono = { version = "0.4", features = ["serde"] }
 encoding_rs = "0.8"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 lopdf = "0.42" # pdf-extractが使う版にそろえる
 pdf-extract = "0.12"
 regex = "1"

@@ -17,10 +17,12 @@ use crate::{
     storage::{FileMeta, RelPath, StorageBackend},
     sync::{SyncCoordinator, conflict},
 };
+use futures_util::{StreamExt, stream};
 use rust_i18n::t;
 use serde_json::Map;
 use std::{
     collections::{BTreeSet, HashMap},
+    future::Future,
     sync::{Arc, Mutex, MutexGuard},
 };
 use unicode_normalization::UnicodeNormalization;
@@ -226,6 +228,14 @@ pub struct Rename {
     pub to: RelPath,
 }
 
+/// 同時に読むファイルの数。ブラウザやクラウドでは、1件ごとの待ち時間が長い。
+const PARALLEL: usize = 16;
+
+/// いくつかずつ同時に行い、結果を元の順に並べる。
+async fn gather<F: Future>(jobs: impl IntoIterator<Item = F>) -> Vec<F::Output> {
+    stream::iter(jobs).buffered(PARALLEL).collect().await
+}
+
 impl Library {
     pub async fn open(
         storage: Arc<dyn StorageBackend>,
@@ -352,14 +362,25 @@ impl Library {
         if removed.contains(&layout::marks()) {
             marks = Some(MarkSet::default());
         }
-        for meta in changed {
+        let (paper_files, others): (Vec<FileMeta>, Vec<FileMeta>) = changed
+            .into_iter()
+            .partition(|m| area(&m.path) == layout::PAPERS && paper_id(&m.path).is_some());
+        let read = paper_files.into_iter().map(async |meta| {
+            let paper = self.repo.read_json::<Paper>(&meta.path).await;
+            (meta, paper)
+        });
+        for (meta, paper) in gather(read).await {
+            match paper {
+                Ok(p) => {
+                    papers.push(p);
+                    done.push(meta);
+                }
+                Err(e) => report.errors.push(e),
+            }
+        }
+        for meta in others {
             let path = &meta.path;
             let result = match (area(path), paper_id(path)) {
-                (layout::PAPERS, Some(_)) => self
-                    .repo
-                    .read_json::<Paper>(path)
-                    .await
-                    .map(|p| papers.push(p)),
                 (layout::ANNOTATIONS, Some(id)) => {
                     notes.insert(id);
                     Ok(())
@@ -401,8 +422,11 @@ impl Library {
         })?;
 
         let mut retry: Vec<(&str, Uuid)> = vec![];
-        for id in notes {
-            match self.repo.annotations(id).await {
+        let read = notes
+            .into_iter()
+            .map(async |id| (id, self.repo.annotations(id).await));
+        for (id, set) in gather(read).await {
+            match set {
                 Ok(set) => {
                     if !self.cache().set_notes(id, &note_text(&set))? {
                         retry.push((layout::ANNOTATIONS, id));
@@ -415,15 +439,20 @@ impl Library {
             }
         }
         // 本文は大きいので、まとめて持たずに一定数ずつ書き込む
+        let known: HashMap<Uuid, &Paper> = papers.iter().map(|p| (p.id, p)).collect();
         let bodies: Vec<Uuid> = bodies.into_iter().collect();
         for chunk in bodies.chunks(64) {
             let mut texts = vec![];
-            for id in chunk {
-                match self.body_text(*id).await {
-                    Ok(t) => texts.push((*id, t)),
+            let read: Vec<_> = chunk
+                .iter()
+                .map(|id| self.body_text(*id, known.get(id).copied()))
+                .collect();
+            for (id, text) in chunk.iter().copied().zip(gather(read).await) {
+                match text {
+                    Ok(t) => texts.push((id, t)),
                     Err(e) => {
                         report.errors.push(e);
-                        retry.push((layout::TEXTS, *id));
+                        retry.push((layout::TEXTS, id));
                     }
                 }
             }
@@ -438,8 +467,11 @@ impl Library {
             })?;
             retry.extend(missing.into_iter().map(|id| (layout::TEXTS, id)));
         }
-        for id in states {
-            match self.repo.reading_state(id).await {
+        let read = states
+            .into_iter()
+            .map(async |id| (id, self.repo.reading_state(id).await));
+        for (id, state) in gather(read).await {
+            match state {
                 Ok(s) => {
                     if !self.cache().set_last_read(id, s.map(|s| s.last_read_at))? {
                         retry.push((layout::STATE, id));
@@ -466,9 +498,14 @@ impl Library {
         })
     }
 
-    async fn body_text(&self, id: Uuid) -> Result<String> {
+    /// 本文と補足のテキスト。`paper` は、もう読んであれば渡す。
+    async fn body_text(&self, id: Uuid, paper: Option<&Paper>) -> Result<String> {
         let mut all = self.repo.text(&layout::text(id)).await?.unwrap_or_default();
-        if let Ok(paper) = self.repo.paper(id).await {
+        let read = match paper {
+            Some(_) => None,
+            None => self.repo.paper(id).await.ok(),
+        };
+        if let Some(paper) = paper.or(read.as_ref()) {
             for f in paper
                 .active_files()
                 .filter(|f| f.role == FileRole::Supporting)

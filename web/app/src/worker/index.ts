@@ -38,6 +38,7 @@ const ready = (async () => {
 })();
 
 let app: App | undefined;
+let folder: Folder | undefined;
 const opened = () => {
   if (!app) throw new Error("not open");
   return app;
@@ -48,7 +49,10 @@ const methods = {
     const pdfium = await ready;
     app?.free();
     app = undefined;
-    app = await App.open(new Folder(root), http, pdfium, device);
+    folder?.close();
+    folder = new Folder(root);
+    app = await App.open(folder, http, pdfium, device);
+    folder.watch(() => post({ changed: true }));
   },
   async language(name: string) {
     await ready;

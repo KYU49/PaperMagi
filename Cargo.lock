@@ -4825,6 +4825,7 @@ dependencies = [
  "citeprocx",
  "dirs",
  "encoding_rs",
+ "futures-util",
  "lopdf",
  "pdf-extract",
  "regex",

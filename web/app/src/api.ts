@@ -303,6 +303,12 @@ export function whenCrashed(f: (detail: string) => void) {
   onCrash = f;
 }
 
+let onChange = () => {};
+/** ほかのアプリや端末がフォルダを変えたとき。 */
+export const whenChanged = (f: () => void) => {
+  onChange = f;
+};
+
 function crashed(detail: string) {
   worker?.terminate();
   worker = undefined;
@@ -317,6 +323,7 @@ function connect(): Worker {
   worker = new Worker(new URL("./worker/index.ts", import.meta.url), { type: "module" });
   worker.onmessage = ({ data }) => {
     if ("crash" in data) return crashed(data.crash);
+    if ("changed" in data) return onChange();
     const w = waiting.get(data.id);
     waiting.delete(data.id);
     if ("error" in data) w?.reject(new Error(data.error));

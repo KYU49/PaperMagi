@@ -12,11 +12,62 @@ function split(path: string): [dir: string, name: string] {
 /** 隠しファイルと、ブラウザが書き込みの途中で作るファイルは、ないものとして扱う。 */
 const visible = (name: string) => !name.startsWith(".") && !name.endsWith(".crswap");
 
+/** 自分で書いたファイルの変更を、ほかの端末の変更と間違えないための時間（ミリ秒）。 */
+const OWN = 5_000;
+/** 続けて届く変更をまとめる時間（ミリ秒）。 */
+const SETTLE = 1_000;
+
+/** 対応していないブラウザでは `undefined`。 */
+const Observer = (
+  self as unknown as {
+    FileSystemObserver?: new (
+      callback: (records: { relativePathComponents: string[] }[]) => void,
+    ) => {
+      observe(handle: FileSystemHandle, options: { recursive: boolean }): Promise<void>;
+      disconnect(): void;
+    };
+  }
+).FileSystemObserver;
+
 export class Folder {
   /** 開いたことのあるフォルダ。毎回上からたどると遅い。 */
   private known = new Map<string, FileSystemDirectoryHandle>();
+  /** 自分で書いたファイルと、その時刻。 */
+  private own = new Map<string, number>();
+  private stop?: () => void;
 
   constructor(private root: FileSystemDirectoryHandle) {}
+
+  /** ほかのアプリや端末がフォルダを変えたら `changed` を呼ぶ。 */
+  watch(changed: () => void) {
+    if (!Observer) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const observer = new Observer((records) => {
+      const now = Date.now();
+      for (const [path, at] of this.own) if (now - at > OWN) this.own.delete(path);
+      const others = records.some(({ relativePathComponents: path }) => {
+        const name = path.at(-1);
+        return !name || (visible(name) && !this.own.has(path.join("/")));
+      });
+      if (!others) return;
+      clearTimeout(timer);
+      timer = setTimeout(changed, SETTLE);
+    });
+    // 使えないフォルダでも、一定の間隔での確認は続くので困らない
+    observer.observe(this.root, { recursive: true }).catch(() => {});
+    this.stop = () => {
+      clearTimeout(timer);
+      observer.disconnect();
+    };
+  }
+
+  close() {
+    this.stop?.();
+  }
+
+  private mark(...paths: string[]) {
+    for (const p of paths) this.own.set(p, Date.now());
+  }
 
   private async dir(path: string, create = false): Promise<FileSystemDirectoryHandle> {
     if (!path) return this.root;
@@ -65,9 +116,11 @@ export class Folder {
         throw e;
       }
       await out.close();
+      this.mark(path);
       const file = await handle.getFile();
       return [file.size, file.lastModified] as [number, number];
     };
+    this.mark(path);
     return this.within(dir, save, true);
   }
 
@@ -119,6 +172,7 @@ export class Folder {
     // 大文字と小文字だけの違いは、同じファイルが見つかることがある
     const same = from.toLowerCase() === to.toLowerCase();
     if (!same && (await this.stat(to))) return false;
+    this.mark(from, to);
     const [fromDir, fromName] = split(from);
     const [toDir, toName] = split(to);
     const target = await this.within(toDir, async (d) => d, true);
@@ -149,6 +203,7 @@ export class Folder {
   }
 
   async remove(path: string): Promise<void> {
+    this.mark(path);
     const [dir, name] = split(path);
     try {
       await this.within(dir, (d) => d.removeEntry(name));

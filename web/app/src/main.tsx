@@ -28,6 +28,7 @@ import {
   opening,
   palette,
   previous,
+  ready,
   scope,
   start,
   status,
@@ -40,6 +41,7 @@ const sidebarWidth = signal(212);
 
 function Welcome() {
   const last = previous.value;
+  if (!ready.value) return <div class="welcome" />;
   return (
     <div
       class="welcome"

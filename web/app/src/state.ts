@@ -4,7 +4,7 @@ import { batch, computed, effect, signal } from "@preact/signals";
 import {
   api,
   run,
-  whenCrashed,
+  whenChanged, whenCrashed,
   type Annotation,
   type Counts,
   type Duplicate,
@@ -192,8 +192,16 @@ async function load(handle: FileSystemDirectoryHandle) {
   }
 }
 
+/** 前のフォルダを調べ終わったか。それまでは、ボタンを出さない。後から増えると押し間違える。 */
+export const ready = signal(false);
+
 /** 起動したとき。前のフォルダを、許可が残っていればそのまま開く。 */
 export async function start() {
+  await reopen().catch(() => {});
+  ready.value = true;
+}
+
+async function reopen() {
   if (import.meta.env.DEV && location.search.includes("opfs")) {
     // 画面の確認用。ブラウザの中の領域を、同期フォルダの代わりにする
     const root = await navigator.storage.getDirectory();
@@ -258,6 +266,7 @@ const syncIfVisible = () => {
   if (document.visibilityState === "visible") void sync();
 };
 setInterval(syncIfVisible, SYNC_INTERVAL);
+whenChanged(syncIfVisible);
 document.addEventListener("visibilitychange", syncIfVisible);
 
 export async function refreshState() {
