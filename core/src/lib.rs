@@ -1,0 +1,34 @@
+//! PaperMagi のコアロジック。UIに依存しない。
+//!
+//! 層の関係（上から下へだけ依存する）:
+//!
+//! ```text
+//! library     : UIから呼ぶ操作の窓口（nativeのみ）
+//!   ├ cache   : 端末ローカルのSQLite。壊れても作り直せる（nativeのみ）
+//!   ├ sync    : 変更検知と競合の統合（SyncCoordinator）
+//!   └ repository : 同期フォルダ内のJSONの読み書き
+//!        └ storage : ファイルI/O（StorageBackend）
+//! ```
+//!
+//! `std::fs` を使ってよいのは `storage::local_fs` と、同期対象外の端末ローカル領域を
+//! 扱う `paths` だけ。理由は `storage` モジュールの説明を参照。
+
+pub mod agents_md;
+pub mod error;
+pub mod identifiers;
+pub mod metadata;
+pub mod model;
+pub mod pdf;
+pub mod repository;
+pub mod storage;
+pub mod sync;
+pub mod text_index;
+
+#[cfg(feature = "native")]
+pub mod cache;
+#[cfg(feature = "native")]
+pub mod library;
+#[cfg(feature = "native")]
+pub mod paths;
+
+pub use error::{Error, Result};

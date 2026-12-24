@@ -1,0 +1,498 @@
+//! 端末ローカルのSQLiteキャッシュ。一覧・並べ替え・検索を速くするためだけに使う。
+//!
+//! **ここにしかないデータを置かないこと。** すべて同期フォルダから作り直せる必要がある。
+//! 同期フォルダにDBを置かないのは、同期サービス越しに複数端末から開くと壊れるため。
+
+use crate::{
+    Error, Result, model::*, storage::FileMeta, storage::RelPath, sync::KnownFiles, text_index,
+};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value as Sql};
+use std::path::Path;
+use uuid::Uuid;
+
+/// テーブル定義を変えたら上げる。古いキャッシュは捨てて作り直す。
+const CACHE_VERSION: u32 = 1;
+
+/// 外部のAIエージェントも読むので、変更したら `agents_md` の説明も直す。
+pub const SCHEMA: &str = "
+CREATE TABLE synced_files (path TEXT PRIMARY KEY, revision TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE papers (
+  rowid INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL, authors TEXT NOT NULL, year INTEGER, container_title TEXT,
+  doi TEXT, pmid TEXT, abstract TEXT,
+  is_favorite INTEGER NOT NULL, is_read_later INTEGER NOT NULL, has_pdf INTEGER NOT NULL,
+  added_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, last_read_at TEXT
+);
+CREATE INDEX papers_doi ON papers(doi);
+CREATE INDEX papers_pmid ON papers(pmid);
+CREATE TABLE labels (id TEXT PRIMARY KEY, name TEXT NOT NULL, parent_id TEXT, path TEXT NOT NULL, sort_order REAL NOT NULL);
+CREATE TABLE paper_labels (paper_id TEXT NOT NULL, label_id TEXT NOT NULL, PRIMARY KEY (paper_id, label_id)) WITHOUT ROWID;
+CREATE INDEX paper_labels_label ON paper_labels(label_id);
+CREATE TABLE files (
+  id TEXT PRIMARY KEY, paper_id TEXT NOT NULL, role TEXT NOT NULL, path TEXT NOT NULL,
+  original_sha256 TEXT NOT NULL, content_fingerprint TEXT
+);
+CREATE INDEX files_paper ON files(paper_id);
+CREATE INDEX files_hash ON files(original_sha256);
+CREATE INDEX files_fingerprint ON files(content_fingerprint);
+CREATE VIRTUAL TABLE meta_fts USING fts5(title, authors, container_title, abstract, content='', contentless_delete=1);
+CREATE VIRTUAL TABLE notes_fts USING fts5(notes, content='', contentless_delete=1);
+CREATE VIRTUAL TABLE body_fts USING fts5(body, content='', contentless_delete=1);
+";
+
+pub struct Cache {
+    db: Connection,
+}
+
+/// 左ペインで選べる範囲。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Scope {
+    #[default]
+    All,
+    Favorites,
+    ReadLater,
+    /// 直近の日数以内に追加された論文。
+    RecentlyAdded {
+        days: u32,
+    },
+    RecentlyRead,
+    Unsorted,
+    MetadataOnly,
+    Trash,
+    /// 子孫のラベルが付いた論文も含む。
+    Label(Uuid),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum SortKey {
+    #[default]
+    AddedAt,
+    Title,
+    Authors,
+    Year,
+    ContainerTitle,
+    LastReadAt,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ListQuery {
+    pub scope: Scope,
+    pub search: String,
+    pub sort: SortKey,
+    pub ascending: bool,
+    pub limit: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaperRow {
+    pub id: Uuid,
+    pub title: String,
+    pub authors: String,
+    pub year: Option<i32>,
+    pub container_title: Option<String>,
+    pub doi: Option<String>,
+    pub pmid: Option<String>,
+    pub is_favorite: bool,
+    pub is_read_later: bool,
+    pub has_pdf: bool,
+    pub added_at: String,
+    pub last_read_at: Option<String>,
+}
+
+fn ts(t: Timestamp) -> String {
+    t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
+impl Cache {
+    /// 開く。版が違うかSQLiteとして開けなければ、捨てて空から作り直す。
+    ///
+    /// 全体の検査（`PRAGMA quick_check`）は、5,000件で約2秒かかるので起動時には行わない。
+    /// 使用中に [`Error::Cache`] が出たら、ファイルを消して開き直せば復旧する。
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| Error::Io {
+                path: dir.display().to_string(),
+                message: e.to_string(),
+            })?;
+        }
+        if let Ok(cache) = Self::try_open(path) {
+            return Ok(cache);
+        }
+        for suffix in ["", "-wal", "-shm"] {
+            let mut p = path.as_os_str().to_owned();
+            p.push(suffix);
+            let _ = std::fs::remove_file(p);
+        }
+        Self::try_open(path)
+    }
+
+    pub fn in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn try_open(path: &Path) -> Result<Self> {
+        let db = Connection::open(path)?;
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        // 壊れても作り直せるので、耐久性より速さを優先する
+        db.pragma_update(None, "synchronous", "NORMAL")?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        Self::init(db)
+    }
+
+    fn init(db: Connection) -> Result<Self> {
+        let version = CACHE_VERSION * 1000 + text_index::INDEX_VERSION;
+        let found: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if found == 0 {
+            db.execute_batch(&format!(
+                "BEGIN; {SCHEMA} PRAGMA user_version = {version}; COMMIT;"
+            ))?;
+        } else if found != version {
+            return Err(Error::Cache("版が違う".into()));
+        }
+        Ok(Self { db })
+    }
+
+    /// 複数の更新を1つのトランザクションにまとめる。
+    pub fn transaction<T>(&mut self, f: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+        self.db.execute_batch("BEGIN IMMEDIATE")?;
+        let result = f(self);
+        self.db
+            .execute_batch(if result.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
+        result
+    }
+
+    pub fn known_files(&self) -> Result<KnownFiles> {
+        let mut s = self.db.prepare("SELECT path, revision FROM synced_files")?;
+        let rows = s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
+        let mut out = KnownFiles::new();
+        for row in rows {
+            let (path, revision) = row?;
+            out.insert(RelPath::new(path)?, revision);
+        }
+        Ok(out)
+    }
+
+    pub fn mark_synced(&self, file: &FileMeta) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO synced_files VALUES (?1, ?2)",
+            params![file.path.as_str(), file.revision],
+        )?;
+        Ok(())
+    }
+
+    pub fn forget_file(&self, path: &RelPath) -> Result<()> {
+        self.db
+            .execute("DELETE FROM synced_files WHERE path = ?1", [path.as_str()])?;
+        Ok(())
+    }
+
+    /// 論文に関係するファイルを、すべて「未取り込み」に戻す。
+    pub fn forget_paper_files(&self, id: Uuid) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM synced_files WHERE instr(path, ?1) > 0",
+            [id.to_string()],
+        )?;
+        Ok(())
+    }
+
+    fn rowid(&self, id: Uuid) -> Result<Option<i64>> {
+        Ok(self
+            .db
+            .prepare_cached("SELECT rowid FROM papers WHERE id = ?1")?
+            .query_row([id.to_string()], |r| r.get(0))
+            .optional()?)
+    }
+
+    pub fn upsert_paper(&self, p: &Paper) -> Result<()> {
+        let id = p.id.to_string();
+        let b = &p.biblio;
+        let authors = b
+            .authors
+            .iter()
+            .map(Author::display)
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.db
+            .prepare_cached(
+                "INSERT INTO papers (id, title, authors, year, container_title, doi, pmid, abstract,
+                   is_favorite, is_read_later, has_pdf, added_at, updated_at, deleted_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
+                 ON CONFLICT(id) DO UPDATE SET title=?2, authors=?3, year=?4, container_title=?5, doi=?6,
+                   pmid=?7, abstract=?8, is_favorite=?9, is_read_later=?10, has_pdf=?11, added_at=?12,
+                   updated_at=?13, deleted_at=?14",
+            )?
+            .execute(params![
+                id,
+                b.title,
+                authors,
+                b.issued.map(|d| d.year),
+                b.container_title,
+                b.doi,
+                b.pmid,
+                b.abstract_text,
+                p.is_favorite,
+                p.is_read_later,
+                p.active_files().next().is_some(),
+                ts(p.added_at),
+                ts(p.updated_at),
+                p.deleted_at.map(ts),
+            ])?;
+        self.db
+            .execute("DELETE FROM paper_labels WHERE paper_id = ?1", [&id])?;
+        for l in &p.label_ids {
+            self.db.execute(
+                "INSERT OR IGNORE INTO paper_labels VALUES (?1, ?2)",
+                params![id, l.to_string()],
+            )?;
+        }
+        self.db
+            .execute("DELETE FROM files WHERE paper_id = ?1", [&id])?;
+        for f in p.active_files() {
+            let role = match f.role {
+                FileRole::Main => "main",
+                FileRole::Supporting => "supporting",
+            };
+            self.db.execute(
+                "INSERT OR REPLACE INTO files VALUES (?1,?2,?3,?4,?5,?6)",
+                params![
+                    f.id.to_string(),
+                    id,
+                    role,
+                    f.path,
+                    f.original_sha256,
+                    f.content_fingerprint
+                ],
+            )?;
+        }
+        let row = self.rowid(p.id)?;
+        self.db
+            .execute("DELETE FROM meta_fts WHERE rowid = ?1", [row])?;
+        self.db
+            .prepare_cached(
+                "INSERT INTO meta_fts (rowid, title, authors, container_title, abstract) VALUES (?1,?2,?3,?4,?5)",
+            )?
+            .execute(params![
+                row,
+                text_index::index_text(&b.title),
+                text_index::index_text(&authors),
+                text_index::index_text(b.container_title.as_deref().unwrap_or_default()),
+                text_index::index_text(b.abstract_text.as_deref().unwrap_or_default()),
+            ])?;
+        Ok(())
+    }
+
+    /// 論文がまだ取り込まれていなければ `false`。呼び出し側は、次の同期で取り込み直す。
+    pub fn set_body(&self, id: Uuid, body: &str) -> Result<bool> {
+        self.set_fts("body_fts", "body", id, body)
+    }
+
+    pub fn set_notes(&self, id: Uuid, notes: &str) -> Result<bool> {
+        self.set_fts("notes_fts", "notes", id, notes)
+    }
+
+    fn set_fts(&self, table: &str, column: &str, id: Uuid, text: &str) -> Result<bool> {
+        let Some(row) = self.rowid(id)? else {
+            return Ok(false);
+        };
+        self.db
+            .execute(&format!("DELETE FROM {table} WHERE rowid = ?1"), [row])?;
+        self.db.execute(
+            &format!("INSERT INTO {table} (rowid, {column}) VALUES (?1, ?2)"),
+            params![row, text_index::index_text(text)],
+        )?;
+        Ok(true)
+    }
+
+    pub fn set_last_read(&self, id: Uuid, at: Option<Timestamp>) -> Result<bool> {
+        let n = self.db.execute(
+            "UPDATE papers SET last_read_at = ?2 WHERE id = ?1",
+            params![id.to_string(), at.map(ts)],
+        )?;
+        Ok(n > 0)
+    }
+
+    pub fn remove_paper(&self, id: Uuid) -> Result<()> {
+        if let Some(row) = self.rowid(id)? {
+            for t in ["meta_fts", "notes_fts", "body_fts"] {
+                self.db
+                    .execute(&format!("DELETE FROM {t} WHERE rowid = ?1"), [row])?;
+            }
+        }
+        let id = id.to_string();
+        self.db
+            .execute("DELETE FROM paper_labels WHERE paper_id = ?1", [&id])?;
+        self.db
+            .execute("DELETE FROM files WHERE paper_id = ?1", [&id])?;
+        self.db.execute("DELETE FROM papers WHERE id = ?1", [&id])?;
+        Ok(())
+    }
+
+    pub fn set_labels(&self, set: &LabelSet) -> Result<()> {
+        self.db.execute("DELETE FROM labels", [])?;
+        for l in set.labels.iter().filter(|l| l.deleted_at.is_none()) {
+            self.db.execute(
+                "INSERT OR REPLACE INTO labels VALUES (?1,?2,?3,?4,?5)",
+                params![
+                    l.id.to_string(),
+                    l.name,
+                    l.parent_id.map(|p| p.to_string()),
+                    set.path(l.id),
+                    l.order
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// DOI / PMID / 取り込み時のハッシュ / 注釈を除いた内容、のどれかが一致する論文。ゴミ箱の中も含む。
+    pub fn find_duplicates(
+        &self,
+        biblio: &Biblio,
+        sha256: Option<&str>,
+        fingerprint: Option<&str>,
+    ) -> Result<Vec<(Uuid, DuplicateReason)>> {
+        let mut out: Vec<(Uuid, DuplicateReason)> = vec![];
+        for (sql, key, reason) in [
+            (
+                "SELECT id FROM papers WHERE doi = ?1",
+                biblio.doi.as_deref(),
+                DuplicateReason::Doi,
+            ),
+            (
+                "SELECT id FROM papers WHERE pmid = ?1",
+                biblio.pmid.as_deref(),
+                DuplicateReason::Pmid,
+            ),
+            (
+                "SELECT paper_id FROM files WHERE original_sha256 = ?1",
+                sha256,
+                DuplicateReason::SameFile,
+            ),
+            (
+                "SELECT paper_id FROM files WHERE content_fingerprint = ?1",
+                fingerprint,
+                DuplicateReason::SameContent,
+            ),
+        ] {
+            let Some(key) = key else { continue };
+            let mut s = self.db.prepare_cached(sql)?;
+            for id in s.query_map([key], |r| r.get::<_, String>(0))? {
+                let id = parse_id(&id?)?;
+                if !out.contains(&(id, reason)) {
+                    out.push((id, reason));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn list(&self, q: &ListQuery) -> Result<Vec<PaperRow>> {
+        let mut conditions: Vec<String> = vec![];
+        let mut args: Vec<Sql> = vec![];
+        if q.scope != Scope::Trash {
+            conditions.push("p.deleted_at IS NULL".into());
+        }
+        match q.scope {
+            Scope::All => {}
+            Scope::Favorites => conditions.push("p.is_favorite".into()),
+            Scope::ReadLater => conditions.push("p.is_read_later".into()),
+            Scope::RecentlyAdded { days } => {
+                conditions.push("p.added_at >= ?".into());
+                args.push(ts(now() - chrono::Duration::days(days.into())).into());
+            }
+            Scope::RecentlyRead => conditions.push("p.last_read_at IS NOT NULL".into()),
+            // 削除済みのラベルしか付いていない論文も「未整理」に入れる
+            Scope::Unsorted => conditions.push(
+                "NOT EXISTS (SELECT 1 FROM paper_labels x JOIN labels l ON l.id = x.label_id WHERE x.paper_id = p.id)"
+                    .into(),
+            ),
+            Scope::MetadataOnly => conditions.push("NOT p.has_pdf".into()),
+            Scope::Trash => conditions.push("p.deleted_at IS NOT NULL".into()),
+            Scope::Label(id) => {
+                conditions.push(
+                    "p.id IN (WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT l.id FROM labels l JOIN t ON l.parent_id = t.id)
+                     SELECT paper_id FROM paper_labels WHERE label_id IN (SELECT id FROM t))"
+                        .into(),
+                );
+                args.push(id.to_string().into());
+            }
+        }
+        // 語ごとに調べるので、題名と本文に分かれて出てくる組み合わせでも見つかる
+        let terms = text_index::match_expressions(&q.search);
+        if terms.is_empty() && !q.search.trim().is_empty() {
+            return Ok(vec![]);
+        }
+        for term in terms {
+            conditions.push(
+                "p.rowid IN (SELECT rowid FROM meta_fts WHERE meta_fts MATCH ?
+                 UNION SELECT rowid FROM notes_fts WHERE notes_fts MATCH ?
+                 UNION SELECT rowid FROM body_fts WHERE body_fts MATCH ?)"
+                    .into(),
+            );
+            args.extend([Sql::from(term.clone()), term.clone().into(), term.into()]);
+        }
+        let column = match (q.scope, q.sort) {
+            (Scope::RecentlyRead, SortKey::AddedAt) => "p.last_read_at",
+            (_, SortKey::AddedAt) => "p.added_at",
+            (_, SortKey::Title) => "p.title COLLATE NOCASE",
+            (_, SortKey::Authors) => "p.authors COLLATE NOCASE",
+            (_, SortKey::Year) => "p.year",
+            (_, SortKey::ContainerTitle) => "p.container_title COLLATE NOCASE",
+            (_, SortKey::LastReadAt) => "p.last_read_at",
+        };
+        let filter = if conditions.is_empty() {
+            "1".to_owned()
+        } else {
+            conditions.join(" AND ")
+        };
+        let sql = format!(
+            "SELECT id, title, authors, year, container_title, doi, pmid, is_favorite, is_read_later, has_pdf,
+               added_at, last_read_at
+             FROM papers p WHERE {filter} ORDER BY {column} {} NULLS LAST, p.id DESC LIMIT {}",
+            if q.ascending { "ASC" } else { "DESC" },
+            q.limit.map_or(-1, i64::from),
+        );
+        let mut s = self.db.prepare(&sql)?;
+        let rows = s.query_map(params_from_iter(args), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                PaperRow {
+                    id: Uuid::nil(),
+                    title: r.get(1)?,
+                    authors: r.get(2)?,
+                    year: r.get(3)?,
+                    container_title: r.get(4)?,
+                    doi: r.get(5)?,
+                    pmid: r.get(6)?,
+                    is_favorite: r.get(7)?,
+                    is_read_later: r.get(8)?,
+                    has_pdf: r.get(9)?,
+                    added_at: r.get(10)?,
+                    last_read_at: r.get(11)?,
+                },
+            ))
+        })?;
+        rows.map(|row| {
+            let (id, row) = row?;
+            Ok(PaperRow {
+                id: parse_id(&id)?,
+                ..row
+            })
+        })
+        .collect()
+    }
+}
+
+fn parse_id(s: &str) -> Result<Uuid> {
+    Uuid::parse_str(s).map_err(|e| Error::Cache(e.to_string()))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DuplicateReason {
+    Doi,
+    Pmid,
+    /// 取り込んだ時点のファイルと完全に同じ。
+    SameFile,
+    /// 注釈などは違うが、ページの内容が同じ。
+    SameContent,
+}

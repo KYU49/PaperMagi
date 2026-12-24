@@ -1,0 +1,205 @@
+//! coreの動作確認用CLI。UIができるまでの確認と、将来のMCPサーバーの土台を兼ねる。
+
+use clap::{Parser, Subcommand};
+use papermagi_core::{
+    Error, Result,
+    cache::{Cache, ListQuery, Scope},
+    identifiers,
+    library::{ImportAction, Library, SyncReport},
+    metadata::ReqwestClient,
+    model::FileRole,
+    paths,
+    repository::Repository,
+    storage::{StorageBackend, local_fs::LocalFsBackend},
+    sync::FolderSyncCoordinator,
+};
+use std::{path::PathBuf, sync::Arc};
+use uuid::Uuid;
+
+#[derive(Parser)]
+#[command(name = "papermagi", version, about = "PaperMagi 動作確認用CLI")]
+struct Cli {
+    /// 同期フォルダ
+    #[arg(short, long, env = "PAPERMAGI_LIBRARY")]
+    library: PathBuf,
+    /// 端末ローカルのデータの置き場所（省略時はOSの標準の場所）
+    #[arg(long, env = "PAPERMAGI_DATA_DIR")]
+    data_dir: Option<PathBuf>,
+    /// Crossrefに伝える連絡先メールアドレス
+    #[arg(long, env = "PAPERMAGI_MAILTO")]
+    mailto: Option<String>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// PDFを取り込む。重複があれば取り込まずに知らせる
+    Import {
+        files: Vec<PathBuf>,
+        /// 書誌情報を取得しない
+        #[arg(long)]
+        offline: bool,
+        /// 重複していても新しい論文として取り込む
+        #[arg(long, conflicts_with_all = ["merge", "attach"])]
+        force: bool,
+        /// 重複していたら、その論文に統合する
+        #[arg(long, conflicts_with = "attach")]
+        merge: bool,
+        /// 指定した論文のSupporting Informationとして追加する
+        #[arg(long)]
+        attach: Option<Uuid>,
+    },
+    /// DOI / PMIDから登録する（複数可）
+    Add { ids: Vec<String> },
+    /// 一覧と検索
+    List {
+        search: Option<String>,
+        #[arg(long)]
+        trash: bool,
+    },
+    /// 1件の内容をJSONで表示する
+    Show { id: Uuid },
+    /// ラベルを付ける（例: RNA/siRNA）
+    Label { id: Uuid, path: String },
+    /// ゴミ箱に入れる
+    Trash { id: Uuid },
+    /// ゴミ箱から戻す
+    Restore { id: Uuid },
+    /// 同期フォルダの変更を取り込む
+    Sync,
+    /// キャッシュDBの場所を表示する
+    CachePath,
+}
+
+#[tokio::main]
+async fn main() {
+    if let Err(e) = run(Cli::parse()).await {
+        eprintln!("エラー: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn print_report(r: &SyncReport) {
+    println!(
+        "更新 {} / 削除 {} / 競合の統合 {}",
+        r.updated, r.removed, r.conflicts_resolved
+    );
+}
+
+async fn run(cli: Cli) -> Result<()> {
+    let storage: Arc<dyn StorageBackend> = Arc::new(LocalFsBackend::new(&cli.library)?);
+    let data_dir = cli.data_dir.map_or_else(paths::default_data_dir, Ok)?;
+    let info = Repository::new(storage.clone()).open_library().await?;
+    let cache_path = paths::cache_path(&data_dir, info.library_id);
+    let sync = Arc::new(FolderSyncCoordinator::new(storage.clone()));
+    let (lib, report) = Library::open(
+        storage,
+        sync,
+        Cache::open(&cache_path)?,
+        paths::device_id(&data_dir)?,
+    )
+    .await?;
+    for e in &report.errors {
+        eprintln!("警告: {e}");
+    }
+    let http = || ReqwestClient::new(cli.mailto.as_deref());
+
+    match cli.command {
+        Command::Import {
+            files,
+            offline,
+            force,
+            merge,
+            attach,
+        } => {
+            let client = if offline { None } else { Some(http()?) };
+            for file in files {
+                let data = std::fs::read(&file).map_err(|e| Error::Io {
+                    path: file.display().to_string(),
+                    message: e.to_string(),
+                })?;
+                let name = file
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                let c = lib
+                    .prepare_import(data, &name, client.as_ref().map(|c| c as _))
+                    .await?;
+                if let Some(e) = &c.metadata_error {
+                    eprintln!("警告: {name}: 書誌情報を取得できませんでした: {e}");
+                }
+                if c.analysis.pages.iter().all(|p| p.trim().is_empty()) {
+                    eprintln!(
+                        "警告: {name}: テキストを取り出せませんでした（全文検索の対象になりません）"
+                    );
+                }
+                let action = if let Some(paper_id) = attach {
+                    ImportAction::AttachTo {
+                        paper_id,
+                        role: FileRole::Supporting,
+                    }
+                } else if let (Some(d), false) = (c.duplicates.first(), force) {
+                    if !merge {
+                        println!(
+                            "重複のため取り込みません: {name} = {} {} {:?}",
+                            d.paper_id, d.title, d.reasons
+                        );
+                        continue;
+                    }
+                    ImportAction::MergeInto {
+                        paper_id: d.paper_id,
+                    }
+                } else {
+                    ImportAction::CreateNew
+                };
+                let p = lib.commit_import(c, action).await?;
+                println!("{}  {}", p.id, p.biblio.title);
+            }
+        }
+        Command::Add { ids } => {
+            let client = http()?;
+            for raw in ids {
+                let Some(id) = identifiers::parse(&raw) else {
+                    eprintln!("警告: DOIでもPMIDでもありません: {raw}");
+                    continue;
+                };
+                match lib.add_by_identifier(&client, &id).await {
+                    Ok(Ok(p)) => println!("{}  {}", p.id, p.biblio.title),
+                    Ok(Err(d)) => println!("登録済みです: {} {}", d[0].paper_id, d[0].title),
+                    Err(e) => eprintln!("警告: {raw}: {e}"),
+                }
+            }
+        }
+        Command::List { search, trash } => {
+            let q = ListQuery {
+                scope: if trash { Scope::Trash } else { Scope::All },
+                search: search.unwrap_or_default(),
+                ..Default::default()
+            };
+            for r in lib.list(&q)? {
+                let year = r.year.map_or("----".into(), |y| y.to_string());
+                println!(
+                    "{}  {year}  {}  {}",
+                    r.id,
+                    if r.has_pdf { "PDF" } else { "---" },
+                    r.title
+                );
+            }
+        }
+        Command::Show { id } => {
+            let p = lib.repository().paper(id).await?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&p).map_err(|e| Error::Invalid(e.to_string()))?
+            );
+        }
+        Command::Label { id, path } => drop(lib.add_label(id, &path).await?),
+        Command::Trash { id } => drop(lib.trash(id).await?),
+        Command::Restore { id } => drop(lib.restore(id).await?),
+        Command::Sync => print_report(&report),
+        Command::CachePath => println!("{}", cache_path.display()),
+    }
+    Ok(())
+}

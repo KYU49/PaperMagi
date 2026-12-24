@@ -1,0 +1,422 @@
+//! 同期フォルダに保存するデータの型。
+//!
+//! どの型も知らない項目を `extra` に残して書き戻す。新しい版が追加した項目を、
+//! 古い版の端末が保存時に消してしまうのを防ぐため。
+
+use chrono::{DateTime, Duration, SubsecRound, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+/// 同期フォルダ内のJSONの形式。互換性のない変更をしたときだけ上げる。
+pub const SCHEMA_VERSION: u32 = 1;
+
+pub type Timestamp = DateTime<Utc>;
+
+pub fn now() -> Timestamp {
+    Utc::now().trunc_subsecs(3)
+}
+
+/// 更新日時を進める。端末の時計が遅れていても、必ず前の値より新しくする。
+pub fn touch(previous: Timestamp) -> Timestamp {
+    now().max(previous + Duration::milliseconds(1))
+}
+
+fn schema_version() -> u32 {
+    SCHEMA_VERSION
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Paper {
+    #[serde(default = "schema_version")]
+    pub schema_version: u32,
+    pub id: Uuid,
+    #[serde(default)]
+    pub biblio: Biblio,
+    #[serde(default)]
+    pub label_ids: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_favorite: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_read_later: bool,
+    #[serde(default)]
+    pub files: Vec<PaperFile>,
+    pub added_at: Timestamp,
+    pub updated_at: Timestamp,
+    /// ゴミ箱に入れた日時。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<Timestamp>,
+    /// 重複として統合されたとき、統合先の論文。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_into: Option<Uuid>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Paper {
+    pub fn new(biblio: Biblio) -> Self {
+        let t = now();
+        Self {
+            schema_version: SCHEMA_VERSION,
+            id: Uuid::now_v7(),
+            biblio,
+            label_ids: vec![],
+            is_favorite: false,
+            is_read_later: false,
+            files: vec![],
+            added_at: t,
+            updated_at: t,
+            deleted_at: None,
+            merged_into: None,
+            extra: Map::new(),
+        }
+    }
+
+    /// 削除されていない紐付きファイル。
+    pub fn active_files(&self) -> impl Iterator<Item = &PaperFile> {
+        self.files.iter().filter(|f| f.deleted_at.is_none())
+    }
+}
+
+/// 書誌情報。CSL-JSONに変換しやすい項目名と粒度にしている。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Biblio {
+    /// CSLの種別（`article-journal` など）。
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub csl_type: Option<String>,
+    pub title: String,
+    pub authors: Vec<Author>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issued: Option<IssuedDate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<String>,
+    /// 小文字にそろえたDOI（`10.` から始まる形）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doi: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pmid: Option<String>,
+    #[serde(rename = "abstract", skip_serializing_if = "Option::is_none")]
+    pub abstract_text: Option<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Biblio {
+    /// 空の項目だけを `other` で埋める。
+    pub fn fill_from(&mut self, other: &Biblio) {
+        fn fill<T: Clone>(a: &mut Option<T>, b: &Option<T>) {
+            if a.is_none() {
+                a.clone_from(b);
+            }
+        }
+        if self.title.is_empty() {
+            self.title.clone_from(&other.title);
+        }
+        if self.authors.is_empty() {
+            self.authors.clone_from(&other.authors);
+        }
+        fill(&mut self.csl_type, &other.csl_type);
+        fill(&mut self.container_title, &other.container_title);
+        fill(&mut self.issued, &other.issued);
+        fill(&mut self.volume, &other.volume);
+        fill(&mut self.issue, &other.issue);
+        fill(&mut self.page, &other.page);
+        fill(&mut self.publisher, &other.publisher);
+        fill(&mut self.doi, &other.doi);
+        fill(&mut self.pmid, &other.pmid);
+        fill(&mut self.abstract_text, &other.abstract_text);
+        for (k, v) in &other.extra {
+            self.extra.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Author {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub given: Option<String>,
+    /// 団体名など、姓名に分けられない名前。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub literal: Option<String>,
+}
+
+impl Author {
+    pub fn display(&self) -> String {
+        if let Some(l) = &self.literal {
+            return l.clone();
+        }
+        [self.family.as_deref(), self.given.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct IssuedDate {
+    pub year: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub month: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileRole {
+    Main,
+    Supporting,
+}
+
+/// 論文に紐付くPDF。
+///
+/// PDFには注釈を書き込むので、内容のハッシュは変わっていく。ファイル名には変わらない `id` を使い、
+/// ハッシュは重複検知にだけ使う（`docs/decisions/0003-pdf-identity.md`）。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PaperFile {
+    pub id: Uuid,
+    pub role: FileRole,
+    /// 同期フォルダ内のパス（`pdfs/<id>.pdf`）。
+    pub path: String,
+    pub original_name: String,
+    /// **取り込んだ時点**のSHA-256。注釈を書き込んでも更新しない。
+    pub original_sha256: String,
+    /// 注釈を除いたページ内容のハッシュ。注釈の書き込みでは変わらない。開けないPDFでは `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_count: Option<u32>,
+    pub protection: Protection,
+    pub added_at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<Timestamp>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// 取り込んだ時点でのPDFの保護状態。注釈の保存先を決めるのに使う。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Protection {
+    None,
+    /// 暗号化されているが空パスワードで開ける。PDFに注釈を書ける。
+    EmptyPassword,
+    /// 開けない。注釈は `annotations/` のJSONにだけ保存する。
+    Locked,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LabelSet {
+    #[serde(default = "schema_version")]
+    pub schema_version: u32,
+    #[serde(default)]
+    pub labels: Vec<Label>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Default for LabelSet {
+    fn default() -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            labels: vec![],
+            extra: Map::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Label {
+    pub id: Uuid,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<Uuid>,
+    /// 同じ階層での並び順。
+    #[serde(default)]
+    pub order: f64,
+    pub updated_at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<Timestamp>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl LabelSet {
+    pub fn get(&self, id: Uuid) -> Option<&Label> {
+        self.labels
+            .iter()
+            .find(|l| l.id == id && l.deleted_at.is_none())
+    }
+
+    /// `RNA/siRNA/GalNAc` の形のパス。別々の端末での編集が統合されて循環しても止まる。
+    pub fn path(&self, id: Uuid) -> Option<String> {
+        let mut names = vec![];
+        let mut cur = Some(id);
+        while let Some(label) = cur.and_then(|id| self.get(id)) {
+            names.push(label.name.as_str());
+            if names.len() > self.labels.len() {
+                break;
+            }
+            cur = label.parent_id;
+        }
+        names.reverse();
+        (!names.is_empty()).then(|| names.join("/"))
+    }
+
+    /// パスに対応するラベルを返す。途中も含めて、なければ作る。
+    pub fn ensure_path(&mut self, path: &str) -> Option<Uuid> {
+        let mut parent = None;
+        for name in path.split('/').map(str::trim).filter(|s| !s.is_empty()) {
+            let found = self
+                .labels
+                .iter()
+                .find(|l| l.deleted_at.is_none() && l.parent_id == parent && l.name == name)
+                .map(|l| l.id);
+            parent = Some(found.unwrap_or_else(|| {
+                let order = self
+                    .labels
+                    .iter()
+                    .filter(|l| l.parent_id == parent)
+                    .map(|l| l.order + 1.0)
+                    .fold(0.0, f64::max);
+                let id = Uuid::now_v7();
+                self.labels.push(Label {
+                    id,
+                    name: name.to_owned(),
+                    parent_id: parent,
+                    order,
+                    updated_at: now(),
+                    deleted_at: None,
+                    extra: Map::new(),
+                });
+                id
+            }));
+        }
+        parent
+    }
+}
+
+/// 1論文分の注釈。
+///
+/// 書き込めるPDFでは、注釈はPDF自体にも標準アノテーションとして保存し、`Annotation::id` を
+/// PDF側の `/NM`（注釈の識別名）に入れて対応づける。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AnnotationSet {
+    #[serde(default = "schema_version")]
+    pub schema_version: u32,
+    pub paper_id: Uuid,
+    #[serde(default)]
+    pub annotations: Vec<Annotation>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl AnnotationSet {
+    pub fn new(paper_id: Uuid) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            paper_id,
+            annotations: vec![],
+            extra: Map::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Annotation {
+    /// PDFの `/NM` と同じ値。他のアプリが作った注釈はUUIDとは限らないので文字列にしている。
+    pub id: String,
+    pub file_id: Uuid,
+    /// 1から始まるページ番号。
+    pub page: u32,
+    pub kind: AnnotationKind,
+    /// `#RRGGBB`
+    pub color: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    pub storage: AnnotationStorage,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<Timestamp>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// 座標はすべてPDFの座標系（単位はpt、左下が原点）。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AnnotationKind {
+    Highlight { quads: Vec<Rect>, text: String },
+    Area { rect: Rect },
+    Pin { x: f32, y: f32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rect {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnnotationStorage {
+    /// PDF自体に書き込み済み。JSONは検索と一覧のための写し。
+    Pdf,
+    /// PDFに書き込めないので、JSONにだけある。
+    Overlay,
+}
+
+/// 端末ごとの閲覧状態（`state/<device_id>/<paper_id>.json`）。
+///
+/// 読むだけで書誌のJSONが書き換わって同期の競合が増えるのを避けるため、分けている。
+/// 各端末は自分のフォルダにだけ書くので、競合しない。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReadingState {
+    #[serde(default = "schema_version")]
+    pub schema_version: u32,
+    pub paper_id: Uuid,
+    pub last_read_at: Timestamp,
+    #[serde(default)]
+    pub positions: Vec<ReadingPosition>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReadingPosition {
+    pub file_id: Uuid,
+    pub page: u32,
+    pub y: f32,
+    pub zoom: f32,
+    pub updated_at: Timestamp,
+}
+
+/// 同期フォルダそのものの情報（`library.json`）。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LibraryInfo {
+    pub schema_version: u32,
+    pub library_id: Uuid,
+    pub created_at: Timestamp,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}

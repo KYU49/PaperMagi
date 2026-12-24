@@ -1,0 +1,22 @@
+# PaperMagi 開発メモ
+
+ユーザー自身の同期フォルダにデータを置く論文管理ソフト。Rustの `core` を、Desktop（GPUI）・Web（wasm）・将来のAndroid（UniFFI）で共有する。
+
+- 仕様: `docs/spec.md` / 決定の理由: `docs/decisions/` / 進み具合と残作業: `docs/roadmap.md`
+- 確認: `cargo test` と `cargo clippy --all-targets -- -D warnings`
+
+## 守ること
+
+1. **`StorageBackend` と `SyncCoordinator` を削除・統合しない。** 実装が1つでも、Web版とAndroid版のために意図的に分けている。同期フォルダに `std::fs` を使ってよいのは `core/src/storage/local_fs.rs` だけ。Traitを同期関数に変えない。
+2. **同期フォルダにSQLiteを置かない。** `cache.sqlite` は端末ローカルに置き、消しても同期フォルダから作り直せる状態を保つ。
+3. **PDFの名前や参照にハッシュを使わない。** 注釈の書き込みで変わる。`original_sha256` と `content_fingerprint` は取り込み後に更新しない。
+4. **同期フォルダのJSONは互換性を保つ。** 項目の追加は `#[serde(default)]` で行い、知らない項目（`extra`）は消さない。互換性のない変更では `SCHEMA_VERSION` を上げる。
+5. **読めないJSONを空とみなして上書きしない。** 同期の途中かもしれない。
+6. `cache::SCHEMA` か索引の方式を変えたら、版（`CACHE_VERSION` / `INDEX_VERSION`）を上げ、`agents_template.md` も直す。
+7. `AGENTS.md` の内容を端末ごとに変えない。起動のたびに書き換え合いになる。
+
+## 書き方
+
+- コメント・ドキュメント・メッセージは日本語。
+- 「正本」という語は使わない（多義的なため）。「元データ」などと書く。
+- 仕様に関わる決定をしたら `docs/decisions/` に追加する。
