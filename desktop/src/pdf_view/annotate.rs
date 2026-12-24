@@ -116,6 +116,14 @@ pub(super) struct Annotating {
 }
 
 impl Annotating {
+    /// 注釈を操作しているか、まだPDFに書き込んでいない。PDFを差し替えてはいけない。
+    pub(super) fn busy(&self) -> bool {
+        (self.dirty && !self.refused)
+            || self.writing
+            || self.drag.is_some()
+            || self.editor.is_some()
+    }
+
     /// 別のPDFを表示するとき。論文の注釈だけは、読み直すまで残しておく。
     pub(super) fn reset(&mut self) {
         *self = Self {
@@ -130,6 +138,9 @@ impl Annotating {
 /// ページの画像に重ねるハイライト。範囲は1/100pt。
 pub(super) type Overlay = Vec<([i32; 4], u32)>;
 
+/// 読み込んだ注釈と、PDFとの突き合わせの結果。
+pub(super) type Opened = (AnnotationSet, Reconciled);
+
 /// 開いたときに裏で行う、注釈の読み込み。
 pub(super) async fn open(
     session: &Session,
@@ -137,7 +148,7 @@ pub(super) async fn open(
     file: Uuid,
     data: &[u8],
     doc: &OpenDocument,
-) -> Option<(AnnotationSet, Reconciled)> {
+) -> Option<Opened> {
     let library = &session.library;
     let (mut set, result) = match library.open_annotations(paper, file, data).await {
         Ok(r) => r,
@@ -187,11 +198,7 @@ fn drawn(a: &Annotation, in_pdf: &HashMap<String, (AnnotationKind, String)>) -> 
 impl PdfView {
     // ---- 読み込みと保存 ----
 
-    pub(super) fn opened(
-        &mut self,
-        opened: Option<(AnnotationSet, Reconciled)>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn opened(&mut self, opened: Option<Opened>, cx: &mut Context<Self>) {
         let Some((set, result)) = opened else { return };
         self.ann.notes = set.annotations.clone();
         self.ann.in_pdf = result.in_pdf.into_iter().collect();
@@ -349,12 +356,13 @@ impl PdfView {
                 return Ok(None);
             };
             let result = annotations::reconcile(&mut set, file, &annotations::read(&data)?);
+            let digest = sha256_hex(&data);
             let engine = session.pdf.as_ref();
             let doc = match engine {
                 Some(e) => e.open(data).await.ok(),
                 None => None,
             };
-            Ok::<_, Error>(doc.map(|d| (d, set, result)))
+            Ok::<_, Error>(doc.map(|d| (d, digest, set, result)))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -364,7 +372,8 @@ impl PdfView {
                     return;
                 }
                 match result {
-                    Ok(Ok(Some((doc, set, result)))) => {
+                    Ok(Ok(Some((doc, digest, set, result)))) => {
+                        this.digest = digest;
                         this.doc = Some(doc);
                         // 描いてある画像は、新しいものができるまで残しておく
                         this.revision += 1;
@@ -561,29 +570,31 @@ impl PdfView {
         }
     }
 
-    /// ウィンドウ上の位置にあるページ。ページの外なら、`nearest` のときだけ近いページを返す。
-    fn locate(&self, at: Point<Pixels>, nearest: bool) -> Option<Spot> {
-        let doc = self.doc.as_ref()?;
-        let bounds = self.scroll.bounds();
-        let p = at - bounds.origin - self.scroll.offset();
-        let (x, y) = (f32::from(p.x) - self.margin(), f32::from(p.y));
-        let s = self.scale();
-        let mut top = GAP;
-        for (page, size) in doc.info.pages.iter().enumerate() {
-            let bottom = top + size.height * s;
-            if y < bottom + GAP || page + 1 == doc.info.pages.len() {
-                let spot = Spot {
-                    page,
-                    x: (x - self.page_left(page)) / s,
-                    y: (y - top) / s,
-                };
-                let inside =
-                    (0.0..=size.width).contains(&spot.x) && (0.0..=size.height).contains(&spot.y);
-                return (inside || nearest).then_some(spot);
-            }
-            top = bottom + GAP;
+    /// ウィンドウ上の位置を、中身の左上からの位置（論理ピクセル）にする。
+    fn content_point(&self, at: Point<Pixels>) -> (f32, f32) {
+        let p = at - self.scroll.bounds().origin - self.scroll.offset();
+        (f32::from(p.x) - self.margin(), f32::from(p.y))
+    }
+
+    /// ウィンドウ上の位置を、`page` 上の位置にする。ページの外でもよい。
+    fn on_page(&self, page: usize, at: Point<Pixels>) -> Spot {
+        let ((x, y), s) = (self.content_point(at), self.scale());
+        Spot {
+            page,
+            x: (x - self.page_left(page)) / s,
+            y: (y - self.page_top(page)) / s,
         }
-        None
+    }
+
+    /// ウィンドウ上の位置にあるページ。
+    fn locate(&self, at: Point<Pixels>) -> Option<Spot> {
+        let doc = self.doc.as_ref()?;
+        let y = self.content_point(at).1;
+        let row = self.rows().find(|r| y <= r.top + r.height)?;
+        row.pages.map(|page| self.on_page(page, at)).find(|spot| {
+            let size = doc.info.pages[spot.page];
+            (0.0..=size.width).contains(&spot.x) && (0.0..=size.height).contains(&spot.y)
+        })
     }
 
     /// 位置にある注釈。重なっていれば、後から付けたもの。
@@ -620,7 +631,7 @@ impl PdfView {
             self.ann.cursor = CursorStyle::ClosedHand;
             return;
         }
-        let Some(spot) = self.locate(e.position, false) else {
+        let Some(spot) = self.locate(e.position) else {
             return;
         };
         match self.ann.tool {
@@ -673,38 +684,20 @@ impl PdfView {
                 cx.notify();
             }
             Some(Drag::Text { page, anchor }) => {
-                let (Some(mut spot), Some(chars)) = (
-                    self.locate(e.position, true),
-                    self.chars.get(&page).cloned(),
-                ) else {
+                let Some(chars) = self.chars.get(&page).cloned() else {
                     return;
                 };
                 // 1つのハイライトは1ページの中だけにする
-                if spot.page != page {
-                    spot.y = if spot.page > page {
-                        f32::MAX / 100.0
-                    } else {
-                        -1000.0
-                    };
-                }
+                let spot = self.on_page(page, e.position);
                 if let Some(at) = select::caret(&chars, spot.x, spot.y) {
                     self.select(page, &chars, anchor.min(at)..anchor.max(at));
                 }
                 cx.notify();
             }
             Some(Drag::Area { from, .. }) => {
-                let (Some(mut to), Some(doc)) = (self.locate(e.position, true), &self.doc) else {
-                    return;
-                };
+                let Some(doc) = &self.doc else { return };
                 let size = doc.info.pages[from.page];
-                if to.page != from.page {
-                    to.y = if to.page > from.page {
-                        size.height
-                    } else {
-                        0.0
-                    };
-                }
-                to.page = from.page;
+                let mut to = self.on_page(from.page, e.position);
                 to.x = to.x.clamp(0.0, size.width);
                 to.y = to.y.clamp(0.0, size.height);
                 self.ann.drag = Some(Drag::Area { from, to });
@@ -722,7 +715,7 @@ impl PdfView {
 
     fn cursor_at(&self, at: Point<Pixels>) -> CursorStyle {
         let hand = self.ann.tool == Tool::Hand;
-        let Some(spot) = self.locate(at, false) else {
+        let Some(spot) = self.locate(at) else {
             return if hand {
                 CursorStyle::OpenHand
             } else {
@@ -759,7 +752,7 @@ impl PdfView {
             Some(Drag::Pan { offset, .. }) if offset != self.scroll.offset() => {}
             Some(Drag::Text { .. } | Drag::Pan { .. }) if self.ann.selection.is_none() => {
                 // 動かさずに離したので、クリックとみなす
-                let spot = at.and_then(|p| self.locate(p, false));
+                let spot = at.and_then(|p| self.locate(p));
                 self.ann.menu = spot.and_then(|s| self.note_at(s)).map(|a| a.id.clone());
             }
             Some(drag @ Drag::Area { from, to }) => {
@@ -782,7 +775,7 @@ impl PdfView {
                 (from.page, AnnotationKind::Area { rect }, COLORS[2])
             }
             (Tool::Pin, _) => {
-                let Some(spot) = self.locate(at, false) else {
+                let Some(spot) = self.locate(at) else {
                     return;
                 };
                 let (x, y) = doc.info.pages[spot.page].point_to_pdf(spot.x, spot.y);

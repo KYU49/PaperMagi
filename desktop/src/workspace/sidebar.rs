@@ -6,9 +6,16 @@ use gpui_component::{
     input::{Escape, Input},
 };
 
-/// 名前を入力している、作りかけのラベル。
-pub(super) struct NewLabel {
-    parent: Option<Uuid>,
+#[derive(Clone, Copy, PartialEq)]
+enum Naming {
+    /// 指定したラベルの下に作る。
+    New(Option<Uuid>),
+    Rename(Uuid),
+}
+
+/// ラベルの名前を入力している欄。
+pub(super) struct LabelInput {
+    target: Naming,
     input: Entity<InputState>,
     _subscription: Subscription,
 }
@@ -23,18 +30,35 @@ impl Workspace {
             .mr(px(-6.))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.start_label(parent, window, cx);
+                this.start_label(Naming::New(parent), window, cx);
             }))
     }
 
-    fn start_label(&mut self, parent: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn rename_label(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_label(Naming::Rename(id), window, cx);
+    }
+
+    fn start_label(&mut self, target: Naming, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_label(cx);
         self.labels_closed = false;
-        if let Some(id) = parent {
-            self.collapsed.remove(&id);
+        let mut name = String::new();
+        match target {
+            Naming::New(Some(id)) => {
+                self.collapsed.remove(&id);
+            }
+            Naming::New(None) => {}
+            Naming::Rename(id) => {
+                let Some(l) = self.labels.get(id) else {
+                    return;
+                };
+                name.clone_from(&l.name);
+            }
         }
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr!("label.new_placeholder")));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr!("label.new_placeholder"))
+                .default_value(name)
+        });
         let subscription = cx.subscribe_in(
             &input,
             window,
@@ -47,55 +71,94 @@ impl Workspace {
                 _ => {}
             },
         );
-        input.update(cx, |i, cx| i.focus(window, cx));
-        self.new_label = Some(NewLabel {
-            parent,
+        input.update(cx, |i, cx| {
+            i.focus(window, cx);
+            i.select_all(window, cx);
+        });
+        self.label_naming = Some(LabelInput {
+            target,
             input,
             _subscription: subscription,
         });
         cx.notify();
     }
 
-    /// 入力された名前でラベルを作る。空なら何もしない。
+    /// 入力された名前でラベルを作るか、名前を変える。空なら何もしない。
     fn finish_label(&mut self, cx: &mut Context<Self>) {
-        let Some(new) = self.new_label.take() else {
+        let Some(naming) = self.label_naming.take() else {
             return;
         };
         cx.notify();
-        let name = new.input.read(cx).value().trim().to_owned();
+        let name = naming.input.read(cx).value().trim().to_owned();
         let Some(s) = self.session.clone().filter(|_| !name.is_empty()) else {
             return;
         };
+        let target = naming.target;
+        self.change_labels(
+            async move {
+                match target {
+                    Naming::New(parent) => s.library.create_label(parent, &name).await.map(drop),
+                    Naming::Rename(id) => s.library.rename_label(id, &name).await,
+                }
+            },
+            cx,
+        );
+    }
+
+    /// ラベルを変更して、表示を更新する。
+    fn change_labels(
+        &mut self,
+        f: impl Future<Output = papermagi_core::Result<()>> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.run(
-            async move { s.library.create_label(new.parent, &name).await },
+            f,
             |this, result, cx| match result {
-                Ok(_) => this.reload(cx),
+                Ok(()) => this.reload(cx),
                 Err(e) => this.fail(e, cx),
             },
             cx,
         );
     }
 
-    /// `parent` の下に作っている途中のラベルの入力欄。
-    fn new_label_row(
-        &self,
+    fn move_label(
+        &mut self,
+        id: Uuid,
         parent: Option<Uuid>,
+        before: Option<Uuid>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(s) = self.session.clone() {
+            if let Some(p) = parent {
+                self.collapsed.remove(&p);
+            }
+            self.change_labels(
+                async move { s.library.move_label(id, parent, before).await },
+                cx,
+            );
+        }
+    }
+
+    /// 名前を入力している途中なら、その入力欄。
+    fn label_input_row(
+        &self,
+        target: Naming,
         depth: usize,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let new = self.new_label.as_ref().filter(|n| n.parent == parent)?;
+        let naming = self.label_naming.as_ref().filter(|n| n.target == target)?;
         Some(
             div()
-                .id("new-label")
+                .id("label-input")
                 .flex_none()
                 .pl(px(14. * depth as f32 + 20.))
                 .py(px(2.))
                 .on_action(cx.listener(|this, _: &Escape, window, cx| {
-                    this.new_label = None;
+                    this.label_naming = None;
                     window.focus(&this.focus, cx);
                     cx.notify();
                 }))
-                .child(ime::field(&new.input, Input::new(&new.input).small())),
+                .child(ime::field(&naming.input, Input::new(&naming.input).small())),
         )
     }
 
@@ -175,25 +238,14 @@ impl Workspace {
         if depth > 20 {
             return;
         }
-        out.extend(self.new_label_row(parent, depth, cx));
-        let children_of = |parent| {
-            let labels = self.labels.labels.iter();
-            labels.filter(move |l| l.deleted_at.is_none() && l.parent_id == parent)
-        };
-        let mut children: Vec<_> = children_of(parent).collect();
-        children.sort_by(|a, b| {
-            a.order
-                .total_cmp(&b.order)
-                .then_with(|| a.name.cmp(&b.name))
-        });
-        for l in children {
+        out.extend(self.label_input_row(Naming::New(parent), depth, cx));
+        let children = self.labels.children(parent);
+        for (i, l) in children.iter().enumerate() {
             let id = l.id;
-            let has_children = children_of(Some(id)).next().is_some();
+            let has_children = !self.labels.children(Some(id)).is_empty();
             let open = !self.collapsed.contains(&id);
-            let naming = self
-                .new_label
-                .as_ref()
-                .is_some_and(|n| n.parent == Some(id));
+            let input = self.label_naming.as_ref();
+            let naming = input.is_some_and(|n| n.target == Naming::New(Some(id)));
             let path = self.labels.path(id).unwrap_or_default();
             let drop = cx.theme().drop_target;
             let toggle = has_children.then(|| {
@@ -210,7 +262,20 @@ impl Workspace {
                     }))
                     .into_any_element()
             });
-            out.push(
+            // 自分や、自分の下には移せない
+            let target = self
+                .dragged_label
+                .filter(|d| *d != id && !self.labels.descendants(*d).contains(&id));
+            // 開いているラベルのすぐ下は、その子の場所になる
+            let below = (!(has_children && open)).then(|| children.get(i + 1).map(|n| n.id));
+            let gaps = target.map(|_| {
+                let above = self.label_gap("above", parent, Some(id), cx).top_0();
+                let below = below.map(|b| self.label_gap("below", parent, b, cx).bottom_0());
+                [Some(above), below].into_iter().flatten()
+            });
+            let (this, dragged) = (cx.entity(), DraggedLabel(id, l.name.clone().into()));
+            let row = self.label_input_row(Naming::Rename(id), depth, cx);
+            out.push(row.unwrap_or_else(|| {
                 ui::nav_row(
                     SharedString::from(id.to_string()),
                     depth,
@@ -220,19 +285,97 @@ impl Workspace {
                     self.is_browsing(Scope::Label(id)),
                     cx,
                 )
+                .relative()
                 .child(self.add_label_button(Some(id), cx))
+                .on_drag(dragged, move |d, _, _, cx| {
+                    this.update(cx, |this, _| this.dragged_label = Some(d.0));
+                    cx.new(|_| d.clone())
+                })
+                .when(target.is_some(), |d| {
+                    d.drag_over::<DraggedLabel>(move |s, _, _, _| s.bg(drop))
+                        .on_drop(cx.listener(move |this, d: &DraggedLabel, _, cx| {
+                            this.move_label(d.0, Some(id), None, cx);
+                        }))
+                })
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        this.label_menu = Some((id, e.position));
+                        cx.notify();
+                    }),
+                )
                 .drag_over::<DraggedPapers>(move |s, _, _, _| s.bg(drop))
                 .on_drop(cx.listener(move |this, papers: &DraggedPapers, _, cx| {
                     this.add_label(papers.0.clone(), path.clone(), cx);
                 }))
                 .on_click(
                     cx.listener(move |this, _, _, cx| this.select_scope(Scope::Label(id), cx)),
-                ),
-            );
+                )
+                .children(gaps.into_iter().flatten())
+            }));
             if (has_children && open) || naming {
                 self.label_items(Some(id), depth + 1, out, cx);
             }
         }
+    }
+
+    /// ラベルとラベルの間。ここに落とすと、その位置に並べる。
+    fn label_gap(
+        &self,
+        id: &'static str,
+        parent: Option<Uuid>,
+        before: Option<Uuid>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let line = theme::color(theme::ACCENT);
+        div()
+            .id(id)
+            .absolute()
+            .left_0()
+            .right_0()
+            .h(px(8.))
+            // 下の行に落としたことにならないようにする
+            .occlude()
+            .drag_over::<DraggedLabel>(move |s, _, _, _| {
+                let s = s.border_color(line);
+                if id == "above" {
+                    s.border_t_2()
+                } else {
+                    s.border_b_2()
+                }
+            })
+            .on_drop(cx.listener(move |this, d: &DraggedLabel, _, cx| {
+                this.move_label(d.0, parent, before, cx);
+            }))
+    }
+
+    /// ラベルを右クリックしたときのメニュー。
+    pub(super) fn render_label_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (id, at) = self.label_menu?;
+        let menu = ui::popup(cx)
+            .min_w(px(140.))
+            .child(
+                ui::menu_item("rename-label", tr!("label.rename"), cx).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.label_menu = None;
+                        this.rename_label(id, window, cx);
+                    },
+                )),
+            )
+            .child(
+                ui::menu_item("delete-label", tr!("label.delete"), cx).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.label_menu = None;
+                        this.modal = Some(Modal::DeleteLabel(id));
+                        cx.notify();
+                    },
+                )),
+            )
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.label_menu = None;
+                cx.notify();
+            }));
+        Some(ui::menu_at(at, menu))
     }
 
     /// 「マーク」「ラベル」の見出し。押すと中身を畳む。
@@ -290,7 +433,15 @@ impl Workspace {
             cx,
         ));
         if let Some(row) = items.pop() {
-            items.push(row.child(self.add_label_button(None, cx)));
+            let drop = cx.theme().drop_target;
+            items.push(
+                row.child(self.add_label_button(None, cx))
+                    // 見出しに落とすと、一番上の階層の最後に移す
+                    .drag_over::<DraggedLabel>(move |s, _, _, _| s.bg(drop))
+                    .on_drop(cx.listener(|this, d: &DraggedLabel, _, cx| {
+                        this.move_label(d.0, None, None, cx);
+                    })),
+            );
         }
         if !self.labels_closed {
             self.label_items(None, 0, &mut items, cx);

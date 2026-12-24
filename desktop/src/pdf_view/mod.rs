@@ -8,8 +8,9 @@ use crate::{locale, session::Session, theme, ui};
 use annotate::{Annotating, Overlay};
 use gpui::{prelude::*, *};
 use gpui_component::{ActiveTheme, ElementExt as _, scroll::ScrollableElement as _};
-use papermagi_core::model::{
-    Annotation, AnnotationKind, AnnotationStorage, FileRole, Paper, PaperFile,
+use papermagi_core::{
+    model::{Annotation, AnnotationKind, AnnotationStorage, FileRole, Paper, PaperFile},
+    pdf::sha256_hex,
 };
 use papermagi_pdf::{
     OpenDocument, PageSize, TextChar, ViewRect,
@@ -42,6 +43,13 @@ struct Position {
     page: usize,
     y: f32,
     zoom: f32,
+}
+
+/// 横に並べたページの1段（論理ピクセル）。
+struct Row {
+    pages: Range<usize>,
+    top: f32,
+    height: f32,
 }
 
 #[derive(Default)]
@@ -107,6 +115,16 @@ pub struct PdfView {
     note_heights: HashMap<String, f32>,
     /// 初めて開いたPDFを、描画したときに幅に合わせる。
     fit_on_open: bool,
+    /// 2ページずつ並べて表示するか。
+    spread: bool,
+    /// 見開きにしたので、描画したときに幅に合わせる。
+    fit_spread: bool,
+    /// 見開きをやめたときに戻す倍率。
+    single_zoom: f32,
+    /// 今表示しているPDFのハッシュと、最後に確かめたときの更新の印。
+    digest: String,
+    checked: Option<String>,
+    checking: bool,
     pub search: Search,
     /// 開き直すたびに増やし、古い読み込みの結果を捨てるのに使う。
     generation: usize,
@@ -146,6 +164,12 @@ impl PdfView {
             show_notes: true,
             note_heights: HashMap::new(),
             fit_on_open: false,
+            spread: false,
+            fit_spread: false,
+            single_zoom: 1.0,
+            digest: String::new(),
+            checked: None,
+            checking: false,
             search: Search::default(),
             generation: 0,
         };
@@ -160,6 +184,8 @@ impl PdfView {
         self.generation += 1;
         self.doc = None;
         self.error = None;
+        self.checked = None;
+        self.checking = false;
         self.texts.clear();
         self.chars.clear();
         self.ann.reset();
@@ -192,7 +218,7 @@ impl PdfView {
                 .flatten();
             let position =
                 state.and_then(|s| s.positions.into_iter().find(|p| p.file_id == file.id));
-            Ok::<_, String>((doc, position, notes))
+            Ok::<_, String>((doc, sha256_hex(&data), position, notes))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await.unwrap_or_else(|e| Err(e.to_string()));
@@ -201,13 +227,14 @@ impl PdfView {
                     return;
                 }
                 match result {
-                    Ok((doc, position, notes)) => {
+                    Ok((doc, digest, position, notes)) => {
                         this.fit_on_open = position.is_none();
                         let last = doc.info.pages.len() - 1;
                         let p = position.map_or(
+                            // 最初のページの上のすき間も見せる
                             Position {
                                 page: 0,
-                                y: 0.0,
+                                y: -100.0,
                                 zoom: 1.0,
                             },
                             |p| Position {
@@ -217,6 +244,9 @@ impl PdfView {
                             },
                         );
                         this.zoom = p.zoom;
+                        this.single_zoom = p.zoom;
+                        this.fit_spread = this.spread;
+                        this.digest = digest;
                         this.saved = Some(p);
                         this.jump = Some(p);
                         this.doc = Some(doc);
@@ -231,6 +261,76 @@ impl PdfView {
             });
         })
         .detach();
+    }
+
+    /// 他のアプリや端末がPDFを変えていたら、読んでいる位置のまま新しい内容に差し替える。
+    pub fn check_file(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.files.get(self.file).cloned() else {
+            return;
+        };
+        if self.doc.is_none() || self.checking || self.ann.busy() {
+            return;
+        }
+        self.checking = true;
+        let (session, paper, generation) = (self.session.clone(), self.paper_id, self.generation);
+        let (checked, digest) = (self.checked.clone(), self.digest.clone());
+        let task = self.session.spawn(async move {
+            let revision = session.library.pdf_revision(&file).await.ok()?;
+            if revision.is_none() || revision == checked {
+                return None;
+            }
+            let (data, _) = session.library.read_pdf(&file).await.ok()?;
+            let new = sha256_hex(&data);
+            if new == digest {
+                return Some((revision, new, None));
+            }
+            // 書き込みや同期の途中なら開けない。次に確かめるときにやり直す
+            let doc = session.pdf.as_ref()?.open(data.clone()).await.ok()?;
+            let notes = annotate::open(&session, paper, file.id, &data, &doc).await;
+            Some((revision, new, Some((doc, notes))))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await.ok().flatten();
+            let _ = this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                this.checking = false;
+                let Some((revision, digest, new)) = result else {
+                    return;
+                };
+                if let Some((doc, notes)) = new {
+                    // 待っている間に注釈を変えたら、次に確かめるときにやり直す
+                    if this.ann.busy() {
+                        return;
+                    }
+                    this.replace(doc, notes, cx);
+                }
+                (this.checked, this.digest) = (revision, digest);
+            });
+        })
+        .detach();
+    }
+
+    fn replace(
+        &mut self,
+        doc: Arc<OpenDocument>,
+        notes: Option<annotate::Opened>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut p = self.jump.unwrap_or_else(|| self.position());
+        p.page = p.page.min(doc.info.pages.len() - 1);
+        self.jump = Some(p);
+        self.generation += 1;
+        // 描いてある画像は、新しいものができるまで残しておく
+        self.revision += 1;
+        self.pending.clear();
+        self.texts.clear();
+        self.chars.clear();
+        self.clear_selection(cx);
+        self.doc = Some(doc);
+        self.opened(notes, cx);
+        self.run_search(cx);
     }
 
     fn release_images(&mut self, cx: &mut Context<Self>) {
@@ -255,27 +355,48 @@ impl PdfView {
         self.zoom * PX_PER_PT
     }
 
+    /// 横に並べるページの数。
+    fn columns(&self) -> usize {
+        let many = self.doc.as_ref().is_some_and(|d| d.info.pages.len() > 1);
+        if self.spread && many { 2 } else { 1 }
+    }
+
+    /// 上から順に、ページの段。
+    fn rows(&self) -> impl Iterator<Item = Row> + '_ {
+        let (n, s) = (self.columns(), self.scale());
+        let pages = self.doc.as_ref().map_or(&[][..], |d| &d.info.pages);
+        let mut top = GAP;
+        pages.chunks(n).enumerate().map(move |(i, row)| {
+            let height = row.iter().map(|p| p.height).fold(0.0, f32::max) * s;
+            let row = Row {
+                pages: i * n..i * n + row.len(),
+                top,
+                height,
+            };
+            top += height + GAP;
+            row
+        })
+    }
+
+    /// 段の幅（pt）。最後に1ページだけ残ったときは、左に寄せるために2ページ分とする。
+    fn row_width(&self, row: &[PageSize]) -> f32 {
+        let width: f32 = row.iter().map(|p| p.width).sum();
+        width * self.columns() as f32 / row.len() as f32
+    }
+
     /// 各ページの上端（論理ピクセル）。
     fn page_top(&self, page: usize) -> f32 {
-        let Some(doc) = &self.doc else { return 0.0 };
-        GAP + doc.info.pages[..page]
-            .iter()
-            .map(|p| p.height * self.scale() + GAP)
-            .sum::<f32>()
+        let row = self.rows().nth(page / self.columns());
+        row.map_or(0.0, |r| r.top)
     }
 
     fn position(&self) -> Position {
         let top = -f32::from(self.scroll.offset().y);
-        let mut page = 0;
-        let mut start = GAP;
-        if let Some(doc) = &self.doc {
-            for (i, p) in doc.info.pages.iter().enumerate() {
-                let end = start + p.height * self.scale() + GAP;
-                page = i;
-                if top < end || i + 1 == doc.info.pages.len() {
-                    break;
-                }
-                start = end;
+        let (mut page, mut start) = (0, GAP);
+        for r in self.rows() {
+            (page, start) = (r.pages.start, r.top);
+            if top < r.top + r.height + GAP {
+                break;
             }
         }
         Position {
@@ -308,15 +429,45 @@ impl PdfView {
 
     fn fitting_zoom(&self) -> f32 {
         let view = f32::from(self.scroll.bounds().size.width);
-        let available = view - self.notes_width() - 2.0 * GAP - 8.0;
+        let available = view - self.notes_width() - self.gaps() - 8.0;
         available / (self.widest() * PX_PER_PT)
     }
 
-    /// いちばん広いページの幅（pt）。
+    /// いちばん広い段の幅（pt）。ページの間のすき間は含まない。
     fn widest(&self) -> f32 {
-        self.doc.as_ref().map_or(1.0, |d| {
-            d.info.pages.iter().map(|p| p.width).fold(1.0, f32::max)
-        })
+        let rows = self.doc.iter().flat_map(|d| {
+            let rows = d.info.pages.chunks(self.columns());
+            rows.map(|r| self.row_width(r))
+        });
+        rows.fold(1.0, f32::max)
+    }
+
+    /// 横方向の、ページの間と両端のすき間の合計。倍率では変わらない。
+    fn gaps(&self) -> f32 {
+        GAP * (self.columns() + 1) as f32
+    }
+
+    /// 見開きにするか、1ページずつに戻す。読んでいる位置は変えない。
+    pub fn set_spread(&mut self, spread: bool, cx: &mut Context<Self>) {
+        if self.spread == spread {
+            return;
+        }
+        if self.doc.is_some() && !self.fit_on_open {
+            let p = self.jump.unwrap_or_else(|| self.position());
+            if spread {
+                self.single_zoom = p.zoom;
+                self.fit_spread = true;
+            } else {
+                self.zoom = self.single_zoom;
+                self.fit_spread = false;
+            }
+            self.jump = Some(Position {
+                zoom: self.zoom,
+                ..p
+            });
+        }
+        self.spread = spread;
+        cx.notify();
     }
 
     fn notes_width(&self) -> f32 {
@@ -325,7 +476,11 @@ impl PdfView {
 
     /// ページと注釈を合わせた、中身全体の幅。
     fn content_width(&self) -> f32 {
-        self.widest() * self.scale() + 2.0 * GAP + self.notes_width()
+        self.widest() * self.scale() + self.gaps() + self.notes_width()
+    }
+
+    fn content_height(&self) -> f32 {
+        self.rows().last().map_or(0.0, |r| r.top + r.height + GAP)
     }
 
     // ---- 画面の帯からの操作 ----
@@ -334,6 +489,11 @@ impl PdfView {
         self.doc
             .as_ref()
             .is_some_and(|d| !d.info.outline.is_empty())
+    }
+
+    pub fn toggle_outline(&mut self, cx: &mut Context<Self>) {
+        self.show_outline ^= true;
+        cx.notify();
     }
 
     /// 今のページと、全体のページ数。
@@ -393,8 +553,13 @@ impl PdfView {
 
     /// 中身の左端から見た、ページの左端。
     fn page_left(&self, page: usize) -> f32 {
-        let width = self.doc.as_ref().map_or(0.0, |d| d.info.pages[page].width);
-        GAP + (self.widest() - width) / 2.0 * self.scale()
+        let Some(doc) = &self.doc else { return GAP };
+        let (pages, n) = (&doc.info.pages, self.columns());
+        let start = page / n * n;
+        let row = &pages[start..(start + n).min(pages.len())];
+        let before = pages[start..page].iter();
+        GAP + (self.widest() - self.row_width(row)) / 2.0 * self.scale()
+            + before.map(|p| p.width * self.scale() + GAP).sum::<f32>()
     }
 
     // ---- 位置の保存 ----
@@ -406,11 +571,17 @@ impl PdfView {
         };
         let p = self.jump.unwrap_or_else(|| self.position());
         self.saved = Some(p);
+        // 見開きの倍率は、1ページずつ表示するときには小さすぎる
+        let zoom = if self.spread {
+            self.single_zoom
+        } else {
+            p.zoom
+        };
         let (session, paper_id, file_id) = (self.session.clone(), self.paper_id, file.id);
         self.session.spawn(async move {
             let _ = session
                 .library
-                .save_position(paper_id, file_id, p.page as u32 + 1, p.y, p.zoom)
+                .save_position(paper_id, file_id, p.page as u32 + 1, p.y, zoom)
                 .await;
         });
     }
@@ -545,15 +716,12 @@ impl PdfView {
         let height = f32::from(self.scroll.bounds().size.height).max(600.0);
         let top = -f32::from(self.scroll.offset().y);
         let (mut first, mut last) = (usize::MAX, 0);
-        let mut y = GAP;
-        for (i, p) in doc.info.pages.iter().enumerate() {
-            let end = y + p.height * self.scale();
+        for r in self.rows() {
             // 少し先のページまで用意しておく
-            if end > top - height * 0.5 && y < top + height * 1.5 {
-                first = first.min(i);
-                last = i;
+            if r.top + r.height > top - height * 0.5 && r.top < top + height * 1.5 {
+                first = first.min(r.pages.start);
+                last = r.pages.end - 1;
             }
-            y = end + GAP;
         }
         if first == usize::MAX {
             return;
@@ -622,8 +790,9 @@ impl PdfView {
         let s = self.scale();
         let size = doc.info.pages[page];
         let mut el = div()
-            .relative()
-            .flex_none()
+            .absolute()
+            .left(px(self.page_left(page)))
+            .top(px(self.page_top(page)))
             .w(px(size.width * s))
             .h(px(size.height * s))
             .bg(white())
@@ -671,7 +840,7 @@ impl PdfView {
     }
 
     /// ページの右に注釈を並べ、該当する行の高さから細い線でつなぐ。本文に重ならないように、
-    /// 線はページの右端から始める。近い注釈どうしは、重ならないように下へずらす。
+    /// 線はページ（見開きなら右のページ）の右端から始める。近い注釈どうしは、重ならないように下へずらす。
     fn render_notes(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(doc) = &self.doc else { return vec![] };
         let s = self.scale();
@@ -683,18 +852,21 @@ impl PdfView {
                 let size = doc.info.pages.get(page)?;
                 let y = self.page_top(page) + anchor(size, &a.kind)? * s;
                 let right = self.page_left(page) + size.width * s;
-                Some((y, right, a))
+                let n = self.columns();
+                let end = ((page / n + 1) * n).min(doc.info.pages.len()) - 1;
+                let edge = self.page_left(end) + doc.info.pages[end].width * s;
+                Some((y, right, edge, a))
             })
             .collect();
         notes.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let left = 2.0 * GAP + self.widest() * s + LEADER_WIDTH - GAP;
+        let left = self.gaps() + self.widest() * s + LEADER_WIDTH - GAP;
         let (mut leaders, mut out) = (vec![], vec![]);
         let mut floor = 0.0_f32;
-        for (y, right, a) in notes {
+        for (y, right, edge, a) in notes {
             let top = (y - 11.0).max(floor);
             let height = self.note_heights.get(&a.id).copied().unwrap_or(44.0);
             floor = top + height + 14.0;
-            leaders.push((y, right, top + 11.0, theme::parse(&a.color)));
+            leaders.push((y, right, edge, top + 11.0, theme::parse(&a.color)));
             let (view, id) = (cx.entity(), a.id.clone());
             out.push(
                 div()
@@ -724,10 +896,10 @@ impl PdfView {
             move |bounds, (), window, _| {
                 let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
                 let gray = theme::color(theme::LEADER);
-                for (y, right, text_y, color) in leaders {
+                for (y, right, edge, text_y, color) in leaders {
                     let mut line = PathBuilder::stroke(px(1.));
-                    line.move_to(at(right + 5.0, y));
-                    line.line_to(at(right + 14.0, y));
+                    line.move_to(at(edge + 5.0, y));
+                    line.line_to(at(edge + 14.0, y));
                     line.line_to(at(left - 18.0, text_y));
                     line.line_to(at(left - 6.0, text_y));
                     if let Ok(path) = line.build() {
@@ -793,16 +965,19 @@ fn anchor(size: &PageSize, kind: &AnnotationKind) -> Option<f32> {
 
 impl Render for PdfView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.fit_on_open && self.doc.is_some() {
+        if (self.fit_on_open || self.fit_spread) && self.doc.is_some() {
             // 表示する広さは、1回描画してからでないと分からない
             if self.scroll.bounds().size.width > px(0.) {
-                self.fit_on_open = false;
-                self.zoom = self.fitting_zoom().clamp(0.25, 1.6);
-                self.jump = Some(Position {
-                    page: 0,
-                    y: -GAP / self.scale(),
-                    zoom: self.zoom,
-                });
+                let p = self.jump.unwrap_or_else(|| self.position());
+                let fitted = self.fitting_zoom().clamp(0.25, 1.6);
+                if std::mem::take(&mut self.fit_on_open) {
+                    let spread = std::mem::take(&mut self.spread);
+                    self.single_zoom = self.fitting_zoom().clamp(0.25, 1.6);
+                    self.spread = spread;
+                }
+                self.fit_spread = false;
+                self.zoom = fitted;
+                self.jump = Some(Position { zoom: fitted, ..p });
             } else {
                 let view = cx.entity();
                 window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
@@ -868,16 +1043,8 @@ impl Render for PdfView {
                                     .relative()
                                     .flex_none()
                                     .w(px(self.content_width()))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .items_center()
-                                            .w(px(self.widest() * self.scale() + 2.0 * GAP))
-                                            .gap(px(GAP))
-                                            .py(px(GAP))
-                                            .children(pages),
-                                    )
+                                    .h(px(self.content_height()))
+                                    .children(pages)
                                     .children(notes)
                                     .children(self.render_menu(cx)),
                             ),

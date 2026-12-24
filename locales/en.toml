@@ -4,6 +4,8 @@
 name = "English"
 
 [error]
+label_slash = "A label name cannot contain \"/\""
+label_exists = "There is already a label named %{name}"
 not_found = "File not found: %{path}"
 invalid_path = "Not a valid path in the sync folder: %{path}"
 io = "Could not read or write %{path}: %{detail}"
@@ -62,6 +64,7 @@ metadata_only = "No PDF"
 trash = "Trash"
 
 [label]
+rename = "Rename"
 title = "Labels"
 placeholder = "Add (e.g. RNA/siRNA)"
 remove = "Remove"
@@ -160,6 +163,8 @@ main = "Main text"
 supporting = "SI"
 
 [reader]
+spread = "Two pages"
+close_tab = "Close tab"
 tool_hand = "Hand"
 tool_text = "Select text"
 tool_area = "Select an area"
@@ -256,6 +261,8 @@ unreadable = "Some files could not be read: %{detail}"
 check_failed = "Could not check the sync folder: %{detail}"
 
 [common]
+palette = "Search commands, labels, and papers"
+no_match = "No matches"
 cancel = "Cancel"
 save = "Save"
 working = "Working…"

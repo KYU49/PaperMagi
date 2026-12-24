@@ -147,10 +147,12 @@ impl Repository {
     }
 
     pub async fn labels(&self) -> Result<LabelSet> {
-        Ok(self
+        let mut set: LabelSet = self
             .read_json_opt(&layout::labels())
             .await?
-            .unwrap_or_default())
+            .unwrap_or_default();
+        set.repair();
+        Ok(set)
     }
 
     /// 一度も変更していなければファイルはなく、最初から入っているマークになる。

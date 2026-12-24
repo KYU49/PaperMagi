@@ -9,6 +9,7 @@ mod edit;
 mod info;
 mod list;
 mod marks;
+mod palette;
 mod reader;
 mod sidebar;
 
@@ -47,7 +48,14 @@ use uuid::Uuid;
 
 actions!(
     papermagi,
-    [FocusSearch, CloseTab, CopyReferences, DeleteLabel]
+    [
+        FocusSearch,
+        CloseTab,
+        CopyReferences,
+        DeleteLabel,
+        RenameLabel,
+        OpenPalette
+    ]
 );
 
 struct Tab {
@@ -128,14 +136,17 @@ struct DraggedPapers(Vec<Uuid>);
 
 impl Render for DraggedPapers {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_3()
-            .py_1()
-            .rounded_md()
-            .bg(cx.theme().primary)
-            .text_color(cx.theme().primary_foreground)
-            .text_sm()
-            .child(tr!("list.dragging", n = self.0.len()))
+        ui::drag_tag(tr!("list.dragging", n = self.0.len()), cx)
+    }
+}
+
+/// 並べ替えるためにドラッグしているラベル。
+#[derive(Clone)]
+struct DraggedLabel(Uuid, SharedString);
+
+impl Render for DraggedLabel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        ui::drag_tag(self.1.clone(), cx)
     }
 }
 
@@ -155,7 +166,11 @@ pub struct Workspace {
     marks_closed: bool,
     labels_closed: bool,
     collapsed: HashSet<Uuid>,
-    new_label: Option<sidebar::NewLabel>,
+    label_naming: Option<sidebar::LabelInput>,
+    /// ドラッグしているラベル。
+    dragged_label: Option<Uuid>,
+    /// 右クリックしたラベルと、メニューを出す位置。
+    label_menu: Option<(Uuid, Point<Pixels>)>,
     sort: (SortKey, bool),
     search_all: bool,
     selected: Vec<Uuid>,
@@ -175,6 +190,7 @@ pub struct Workspace {
     /// PDFを右クリックしたときのメニューの対象と、出す位置。
     file_menu: Option<(Uuid, PaperFile, Point<Pixels>)>,
     modal: Option<Modal>,
+    palette: Option<palette::Palette>,
     /// 書式付きのコピーに使う。Linuxでは、これを捨てるとコピーした内容も消える。
     clipboard: Option<arboard::Clipboard>,
     status: Option<Status>,
@@ -210,6 +226,12 @@ impl Workspace {
                     t.view.update(cx, |v, _| v.flush(true));
                 }
                 async {}
+            }),
+            // 他のアプリから戻ってきたら、そこでの変更をすぐに取り込む
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.sync(cx);
+                }
             }),
             cx.subscribe_in(&list_search, window, |this, _, e: &InputEvent, _, cx| {
                 if matches!(e, InputEvent::Change) {
@@ -283,7 +305,9 @@ impl Workspace {
             marks_closed: false,
             labels_closed: false,
             collapsed: HashSet::new(),
-            new_label: None,
+            label_naming: None,
+            dragged_label: None,
+            label_menu: None,
             sort: DEFAULT_SORT,
             search_all: false,
             selected: vec![],
@@ -297,6 +321,7 @@ impl Workspace {
             import_menu: None,
             file_menu: None,
             modal: None,
+            palette: None,
             clipboard: None,
             status: None,
             status_timer: None,
@@ -447,6 +472,9 @@ impl Workspace {
         let Some(s) = self.session.clone() else {
             return;
         };
+        for t in &self.tabs {
+            t.view.update(cx, |v, cx| v.check_file(cx));
+        }
         self.run(
             async move { s.library.sync().await },
             |this, result, cx| match result {
@@ -839,7 +867,12 @@ impl Workspace {
                     this.say(tr!("reader.no_pdf"), cx);
                 }
                 Ok(p) => {
-                    let view = cx.new(|cx| PdfView::new(session, &p, file.map(|f| f.id), cx));
+                    let spread = this.config.spread;
+                    let view = cx.new(|cx| {
+                        let mut v = PdfView::new(session, &p, file.map(|f| f.id), cx);
+                        v.set_spread(spread, cx);
+                        v
+                    });
                     cx.observe(&view, |_, _, cx| cx.notify()).detach();
                     cx.subscribe(&view, |this, view, e: &PdfEvent, cx| match e {
                         PdfEvent::Notes(set) => {
@@ -949,6 +982,26 @@ impl Workspace {
             t.view.update(cx, |v, cx| v.close(cx));
         }
         self.active = None;
+    }
+
+    fn toggle_spread(&mut self, cx: &mut Context<Self>) {
+        self.config.spread ^= true;
+        self.config.save();
+        for t in &self.tabs {
+            t.view
+                .update(cx, |v, cx| v.set_spread(self.config.spread, cx));
+        }
+        cx.notify();
+    }
+
+    /// PDFを開いていればPDF内検索、そうでなければ一覧の検索。
+    fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = if self.active.is_some() {
+            &self.pdf_search
+        } else {
+            &self.list_search
+        };
+        input.update(cx, |i, cx| i.focus(window, cx));
     }
 
     fn active_view(&self) -> Option<Entity<PdfView>> {
@@ -1124,6 +1177,9 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !cx.has_active_drag() {
+            self.dragged_label = None;
+        }
         let body = if self.session.is_none() {
             self.render_welcome(cx).into_any_element()
         } else {
@@ -1162,14 +1218,16 @@ impl Render for Workspace {
             .text_size(px(13.))
             .line_height(relative(1.55))
             .font_family(theme.font_family.clone())
-            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                // PDFを開いていればPDF内検索、そうでなければ一覧の検索
-                let input = if this.active.is_some() {
-                    &this.pdf_search
-                } else {
-                    &this.list_search
-                };
-                input.update(cx, |i, cx| i.focus(window, cx));
+            .on_action(
+                cx.listener(|this, _: &FocusSearch, window, cx| this.focus_search(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &RenameLabel, window, cx| {
+                if let (None, None, Scope::Label(id)) = (this.active, &this.modal, this.scope) {
+                    this.rename_label(id, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &CopyReferences, _, cx| this.copy_references(cx)))
             .on_action(cx.listener(|this, _: &DeleteLabel, _, cx| {
@@ -1188,11 +1246,13 @@ impl Render for Workspace {
             .children(self.render_mark_menu(cx))
             .children(self.render_import_menu(cx))
             .children(self.render_file_menu(cx))
+            .children(self.render_label_menu(cx))
             .children(
                 self.modal
                     .as_ref()
                     .map(|m| self.render_modal(m, cx).into_any_element()),
             )
+            .children(self.render_palette(cx))
             .children(self.render_status(cx))
     }
 }

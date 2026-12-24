@@ -328,6 +328,88 @@ impl LabelSet {
         parent
     }
 
+    /// `parent` のすぐ下のラベル。並び順にする。
+    pub fn children(&self, parent: Option<Uuid>) -> Vec<&Label> {
+        let live = self.labels.iter().filter(|l| l.deleted_at.is_none());
+        let mut out: Vec<_> = live.filter(|l| l.parent_id == parent).collect();
+        out.sort_by(|a, b| {
+            let order = a.order.total_cmp(&b.order);
+            order.then_with(|| a.name.cmp(&b.name))
+        });
+        out
+    }
+
+    /// ラベルを `parent` の下の、`before` の前に移す。`before` が `None` なら最後。
+    ///
+    /// 自分の下には移せない。移したら `true`。
+    pub fn move_to(&mut self, id: Uuid, parent: Option<Uuid>, before: Option<Uuid>) -> bool {
+        let inside = |p| p == id || self.descendants(id).contains(&p);
+        if self.get(id).is_none()
+            || before == Some(id)
+            || parent.is_some_and(|p| self.get(p).is_none() || inside(p))
+        {
+            return false;
+        }
+        let siblings = self.children(parent).into_iter().filter(|l| l.id != id);
+        let mut places: Vec<_> = siblings.map(|l| (l.id, l.order)).collect();
+        let at = places.iter().position(|(l, _)| Some(*l) == before);
+        let at = at.unwrap_or(places.len());
+        let prev = at.checked_sub(1).map(|i| places[i].1);
+        let next = places.get(at).map(|p| p.1);
+        let order = match (prev, next) {
+            (None, None) => 0.0,
+            (Some(p), None) => p + 1.0,
+            (None, Some(n)) => n - 1.0,
+            (Some(p), Some(n)) => (p + n) / 2.0,
+        };
+        places.insert(at, (id, order));
+        // ふつうは1件だけ変える。別々の端末での編集で順番が同じになっていて間に入れられない
+        // ときだけ、番号を振り直す
+        if prev.is_some_and(|p| p >= order) || next.is_some_and(|n| n <= order) {
+            for (i, place) in places.iter_mut().enumerate() {
+                place.1 = i as f64;
+            }
+        }
+        for l in &mut self.labels {
+            let Some((_, order)) = places.iter().find(|p| p.0 == l.id) else {
+                continue;
+            };
+            if l.parent_id != parent || l.order != *order {
+                (l.parent_id, l.order) = (parent, *order);
+                l.updated_at = touch(l.updated_at);
+            }
+        }
+        true
+    }
+
+    /// どこからもたどれないラベルを、一番上に出す。
+    ///
+    /// 1台で移している間に、もう1台で親を削除したり逆向きに移したりすると、統合した後に
+    /// 親がないラベルや循環ができる。どの端末でも同じ結果になるように決める。
+    pub fn repair(&mut self) {
+        let mut ids: Vec<_> = self
+            .labels
+            .iter()
+            .filter(|l| l.deleted_at.is_none())
+            .collect();
+        ids.sort_by_key(|l| l.id);
+        let ids: Vec<_> = ids.into_iter().map(|l| l.id).collect();
+        for id in ids {
+            let mut cur = self.get(id).and_then(|l| l.parent_id);
+            let lost = cur.is_some_and(|p| self.get(p).is_none());
+            let mut steps = 0;
+            while cur.is_some_and(|c| c != id) && steps <= self.labels.len() {
+                cur = cur.and_then(|c| self.get(c)).and_then(|l| l.parent_id);
+                steps += 1;
+            }
+            if (lost || cur == Some(id))
+                && let Some(l) = self.labels.iter_mut().find(|l| l.id == id)
+            {
+                l.parent_id = None;
+            }
+        }
+    }
+
     /// 子孫のラベル。別々の端末での編集が統合されて循環しても止まる。
     pub fn descendants(&self, id: Uuid) -> Vec<Uuid> {
         let mut found = vec![id];

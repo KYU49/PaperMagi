@@ -5,6 +5,8 @@
 name = "日本語"
 
 [error]
+label_slash = "ラベル名に「/」は使用できません"
+label_exists = "同じ名前のラベルがあります: %{name}"
 not_found = "ファイルが見つかりません: %{path}"
 invalid_path = "使用できないファイル名です: %{path}"
 io = "ファイルの読み書きに失敗しました（%{path}）: %{detail}"
@@ -63,6 +65,7 @@ metadata_only = "PDFなし"
 trash = "ゴミ箱"
 
 [label]
+rename = "名前を変更"
 title = "ラベル"
 placeholder = "追加（例: RNA/siRNA）"
 remove = "外す"
@@ -161,6 +164,8 @@ main = "本文"
 supporting = "補足"
 
 [reader]
+spread = "見開き"
+close_tab = "タブを閉じる"
 tool_hand = "手ツール"
 tool_text = "選択モード"
 tool_area = "矩形選択モード"
@@ -257,6 +262,8 @@ unreadable = "読み込めないファイルがあります: %{detail}"
 check_failed = "更新に失敗しました: %{detail}"
 
 [common]
+palette = "操作、ラベル、論文を検索"
+no_match = "見つかりません"
 cancel = "キャンセル"
 save = "保存"
 working = "処理中…"

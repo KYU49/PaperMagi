@@ -626,6 +626,74 @@ async fn creates_and_deletes_nested_labels() {
     assert!(search(&lib, Scope::Label(again), "").is_empty());
 }
 
+/// ラベルの名前を、`RNA(siRNA)` のように並び順で書き出す。
+fn tree(set: &LabelSet, parent: Option<Uuid>) -> String {
+    let children = set.children(parent).into_iter();
+    let names = children.map(|l| match tree(set, Some(l.id)) {
+        t if t.is_empty() => l.name.clone(),
+        t => format!("{}({t})", l.name),
+    });
+    names.collect::<Vec<_>>().join(" ")
+}
+
+#[tokio::test]
+async fn renames_and_moves_labels() {
+    let s = memory();
+    let lib = device(&s).await;
+    let p = import(&lib, "paper.pdf").await;
+    let mut ids = vec![];
+    for name in ["A", "B", "C", "C/D"] {
+        ids.push(lib.create_label(None, name).await.unwrap());
+    }
+    let [a, b, c, d] = ids[..] else { panic!() };
+    lib.add_label(p.id, "C/D").await.unwrap();
+    let shown = async || tree(&lib.repository().labels().await.unwrap(), None);
+
+    lib.move_label(c, None, Some(a)).await.unwrap();
+    assert_eq!(shown().await, "C(D) A B");
+    lib.move_label(b, None, Some(a)).await.unwrap();
+    assert_eq!(shown().await, "C(D) B A");
+    lib.move_label(c, Some(a), None).await.unwrap();
+    assert_eq!(shown().await, "B A(C(D))");
+    // 件数も、移した先に付いてくる
+    assert_eq!(lib.counts().unwrap().labels[&a], 1);
+    // 自分の下には移せない
+    lib.move_label(a, Some(d), None).await.unwrap();
+    lib.move_label(a, Some(a), None).await.unwrap();
+    assert_eq!(shown().await, "B A(C(D))");
+
+    lib.rename_label(d, " E ").await.unwrap();
+    assert_eq!(shown().await, "B A(C(E))");
+    for bad in ["", "A", "x/y"] {
+        assert!(lib.rename_label(b, bad).await.is_err(), "{bad}");
+    }
+    let other = lib.create_label(None, "E").await.unwrap();
+    assert!(lib.move_label(other, Some(c), None).await.is_err());
+    assert_eq!(shown().await, "B A(C(E)) E");
+}
+
+/// 別々の端末での編集が統合されて、順番が重なったり循環したりしても、全てのラベルが見える。
+#[test]
+fn labels_survive_conflicting_moves() {
+    let mut set = LabelSet::default();
+    let ids = ["A", "B", "C", "D"].map(|n| set.ensure_path(n).unwrap());
+    let [a, b, c, d] = ids;
+    set.labels.iter_mut().for_each(|l| l.order = 1.0);
+    assert!(set.move_to(d, None, Some(b)));
+    assert_eq!(tree(&set, None), "A D B C");
+
+    let parents = [Some(b), Some(a), Some(Uuid::now_v7()), None];
+    for (l, p) in set.labels.iter_mut().zip(parents) {
+        l.parent_id = p;
+    }
+    set.repair();
+    assert_eq!(
+        (set.get(a).unwrap().parent_id, set.get(b).unwrap().parent_id),
+        (None, Some(a))
+    );
+    assert_eq!(set.get(c).unwrap().parent_id, None);
+}
+
 /// 登録済みの論文に追加するPDFは、本文がなければ本文、あれば補足資料になる。
 #[tokio::test]
 async fn attached_pdf_becomes_main_only_once() {

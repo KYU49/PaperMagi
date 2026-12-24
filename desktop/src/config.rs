@@ -15,6 +15,8 @@ pub struct Config {
     pub language: Option<String>,
     /// 引用の書式。
     pub citation_style: Option<String>,
+    /// PDFを見開きで表示する。
+    pub spread: bool,
     /// PDF内検索の履歴。新しい順。
     pub search_history: Vec<String>,
 }

@@ -5,8 +5,18 @@ use crate::pdf_view::Tool;
 use gpui_component::{Sizable, input::Input};
 use papermagi_core::model::FileRole;
 
+/// マウスのツール。アイコン、名前の順。
+pub(super) fn tools() -> [(&'static str, SharedString, Tool); 4] {
+    [
+        ("hand", tr!("reader.tool_hand"), Tool::Hand),
+        ("mouse-pointer-2", tr!("reader.tool_text"), Tool::Text),
+        ("square-dashed", tr!("reader.tool_area"), Tool::Area),
+        ("message-square", tr!("reader.tool_note"), Tool::Pin),
+    ]
+}
+
 impl Workspace {
-    fn show_side(&mut self, side: ReaderSide, cx: &mut Context<Self>) {
+    pub(super) fn show_side(&mut self, side: ReaderSide, cx: &mut Context<Self>) {
         self.reader_side = side;
         cx.notify();
     }
@@ -57,20 +67,10 @@ impl Workspace {
             .items_center()
             .h(px(ui::TOOLBAR_HEIGHT))
             .px_3();
-        for (id, icon, tip, tool) in [
-            ("hand", "hand", tr!("reader.tool_hand"), Tool::Hand),
-            (
-                "text",
-                "mouse-pointer-2",
-                tr!("reader.tool_text"),
-                Tool::Text,
-            ),
-            ("area", "square-dashed", tr!("reader.tool_area"), Tool::Area),
-            ("pin", "message-square", tr!("reader.tool_note"), Tool::Pin),
-        ] {
+        for (icon, tip, tool) in tools() {
             let entity = view.clone();
             bar = bar.child(
-                ui::toggle_button(id, icon, v.tool() == tool, tip, cx)
+                ui::toggle_button(icon, icon, v.tool() == tool, tip, cx)
                     .on_click(move |_, _, cx| entity.update(cx, |v, cx| v.set_tool(tool, cx))),
             );
         }
@@ -78,14 +78,8 @@ impl Workspace {
         if v.has_outline() {
             let entity = view.clone();
             bar = bar.child(
-                ui::switch("outline", tr!("reader.outline"), v.show_outline, cx).on_click(
-                    move |_, _, cx| {
-                        entity.update(cx, |v, cx| {
-                            v.show_outline ^= true;
-                            cx.notify();
-                        })
-                    },
-                ),
+                ui::switch("outline", tr!("reader.outline"), v.show_outline, cx)
+                    .on_click(move |_, _, cx| entity.update(cx, |v, cx| v.toggle_outline(cx))),
             );
         }
         if v.files.len() > 1 {
@@ -141,7 +135,17 @@ impl Workspace {
                 "move-horizontal",
                 tr!("reader.fit"),
                 |v, cx| v.fit_width(cx),
-            ));
+            ))
+            .child(
+                ui::toggle_button(
+                    "spread",
+                    "book-open",
+                    self.config.spread,
+                    tr!("reader.spread"),
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_spread(cx))),
+            );
         bar.child(div().w(px(190.)).mx_3().child(ime::field(
             &self.pdf_search,
             Input::new(&self.pdf_search).small().cleanable(true),

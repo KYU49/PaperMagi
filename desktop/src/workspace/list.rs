@@ -280,20 +280,23 @@ impl Workspace {
     }
 
     /// 追加のボタンの右の、下向きの矢印で開くメニュー。
+    pub(super) fn ask_identifiers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.modal = Some(Modal::AddIdentifiers);
+        self.identifiers_input
+            .update(cx, |i, cx| i.focus(window, cx));
+        cx.notify();
+    }
+
     pub(super) fn render_import_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let at = self.import_menu?;
         let menu = ui::popup(cx)
             .child(
-                ui::choice_row("add-id", None, cx)
-                    .px_2()
-                    .child(tr!("import.identifier"))
-                    .on_click(cx.listener(|this, _, window, cx| {
+                ui::menu_item("add-id", tr!("import.identifier"), cx).on_click(cx.listener(
+                    |this, _, window, cx| {
                         this.import_menu = None;
-                        this.modal = Some(Modal::AddIdentifiers);
-                        this.identifiers_input
-                            .update(cx, |i, cx| i.focus(window, cx));
-                        cx.notify();
-                    })),
+                        this.ask_identifiers(window, cx);
+                    },
+                )),
             )
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.import_menu = None;

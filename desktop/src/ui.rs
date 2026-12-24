@@ -255,6 +255,27 @@ pub fn popup(cx: &App) -> Div {
         .shadow_lg()
 }
 
+/// メニューの1項目。
+pub fn menu_item(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
+    choice_row(id, None, cx).px_2().child(text.into())
+}
+
+/// ドラッグしている間、マウスに付いてくる札。
+pub fn drag_tag(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .bg(cx.theme().primary)
+        .text_color(cx.theme().primary_foreground)
+        .text_sm()
+        .child(text.into())
+}
+
 /// 押した位置のすぐ下に開くメニュー。
 pub fn menu_at(at: Point<Pixels>, menu: impl IntoElement) -> AnyElement {
     deferred(

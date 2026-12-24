@@ -1079,6 +1079,57 @@ impl Library {
         Ok(())
     }
 
+    /// 同じ階層に同じ名前のラベルがあると、パスで区別できなくなる。
+    fn check_label_name(set: &LabelSet, id: Uuid, parent: Option<Uuid>, name: &str) -> Result<()> {
+        let same = |l: &&Label| l.id != id && l.name == name;
+        match set.children(parent).into_iter().find(same) {
+            Some(_) => Err(Error::Invalid(
+                t!("error.label_exists", name = name).into_owned(),
+            )),
+            None => Ok(()),
+        }
+    }
+
+    pub async fn rename_label(&self, id: Uuid, name: &str) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::Invalid(t!("error.empty_label").into_owned()));
+        }
+        if name.contains('/') {
+            return Err(Error::Invalid(t!("error.label_slash").into_owned()));
+        }
+        let mut set = self.repo.labels().await?;
+        let Some(parent) = set.get(id).filter(|l| l.name != name).map(|l| l.parent_id) else {
+            return Ok(());
+        };
+        Self::check_label_name(&set, id, parent, name)?;
+        for l in set.labels.iter_mut().filter(|l| l.id == id) {
+            l.name = name.to_owned();
+            l.updated_at = touch(l.updated_at);
+        }
+        let meta = self.repo.write_json(&layout::labels(), &set).await?;
+        self.reflect(vec![meta], vec![]).await
+    }
+
+    /// ラベルを、その下のラベルごと移す。位置の決め方は [`LabelSet::move_to`]。
+    pub async fn move_label(
+        &self,
+        id: Uuid,
+        parent: Option<Uuid>,
+        before: Option<Uuid>,
+    ) -> Result<()> {
+        let mut set = self.repo.labels().await?;
+        let Some(name) = set.get(id).map(|l| l.name.clone()) else {
+            return Ok(());
+        };
+        Self::check_label_name(&set, id, parent, &name)?;
+        if set.move_to(id, parent, before) {
+            let meta = self.repo.write_json(&layout::labels(), &set).await?;
+            self.reflect(vec![meta], vec![]).await?;
+        }
+        Ok(())
+    }
+
     /// `RNA/siRNA` のようなパスでラベルを付ける。ラベルがなければ作る。
     pub async fn add_label(&self, id: Uuid, label_path: &str) -> Result<Uuid> {
         let label = self.create_label(None, label_path).await?;
@@ -1405,6 +1456,15 @@ impl Library {
         });
         let meta = self.repo.write_json(&path, &state).await?;
         self.reflect(vec![meta], vec![]).await
+    }
+
+    /// PDFが変わると変わる値。変わったかどうかの比較にだけ使う。
+    pub async fn pdf_revision(&self, file: &PaperFile) -> Result<Option<String>> {
+        let Some(path) = self.locate_pdf(file).await? else {
+            return Ok(None);
+        };
+        let meta = self.repo.storage().metadata(&path).await?;
+        Ok(meta.map(|m| m.revision))
     }
 
     pub async fn read_pdf(&self, file: &PaperFile) -> Result<(Vec<u8>, PdfChange)> {

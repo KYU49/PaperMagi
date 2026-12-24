@@ -249,26 +249,27 @@ impl Workspace {
     pub(super) fn render_file_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (paper, file, at) = self.file_menu.clone()?;
         let (open, reveal) = (file.clone(), file.clone());
-        let item = |id: &'static str, text| ui::choice_row(id, None, cx).px_2().child(text);
         let menu = ui::popup(cx)
             .min_w(px(196.))
             .child(
-                item("open-default", tr!("paper.open_default")).on_click(cx.listener(
+                ui::menu_item("open-default", tr!("paper.open_default"), cx).on_click(cx.listener(
                     move |this, _, _, cx| {
                         this.file_menu = None;
                         this.with_pdf_path(open.clone(), |p, cx| cx.open_with_system(p), cx);
                     },
                 )),
             )
-            .child(item("reveal", tr!("paper.reveal")).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.file_menu = None;
-                    this.with_pdf_path(reveal.clone(), |p, cx| cx.reveal_path(p), cx);
-                },
-            )))
+            .child(
+                ui::menu_item("reveal", tr!("paper.reveal"), cx).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.file_menu = None;
+                        this.with_pdf_path(reveal.clone(), |p, cx| cx.reveal_path(p), cx);
+                    },
+                )),
+            )
             .child(ui::divider(cx))
             .child(
-                item("trash-file", tr!("paper.trash_file")).on_click(cx.listener(
+                ui::menu_item("trash-file", tr!("paper.trash_file"), cx).on_click(cx.listener(
                     move |this, _, _, cx| {
                         this.file_menu = None;
                         this.modal = Some(Modal::TrashFile {
