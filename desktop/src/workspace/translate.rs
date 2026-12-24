@@ -1,15 +1,15 @@
-//! 本文の翻訳。1件ずつ順に訳し、終わったら `llama-server` を止める。
+//! 本文の翻訳。1件ずつ、見ているページから訳し、終わったら `llama-server` を止める。
 
 use super::*;
 use crate::llama::{self, Llama};
 use papermagi_core::{
     download::Family,
     model::FileRole,
-    translate::{Paragraph, Translation, Translator},
+    translate::{self, Paragraph, Translation, Translator},
 };
 use papermagi_pdf::paragraphs::paragraphs;
 use std::{collections::VecDeque, sync::Mutex};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::{mpsc::UnboundedSender, oneshot};
 
 #[derive(Clone, Copy)]
 struct Job {
@@ -23,6 +23,8 @@ struct Job {
 type Queue = Arc<Mutex<VecDeque<Job>>>;
 
 enum Event {
+    /// 開いている論文と、見ているページ（1から）を尋ねる。
+    Where(oneshot::Sender<Option<(Uuid, u32)>>),
     Started(Job, Uuid, Vec<Paragraph>),
     Text(usize, String),
     Finished(Job, Result<(), String>),
@@ -32,6 +34,7 @@ struct Current {
     paper: Uuid,
     /// 段落ごとの原文の長さ。
     lengths: Vec<usize>,
+    /// 訳した段落の、原文の長さの合計。
     done: usize,
 }
 
@@ -48,8 +51,7 @@ impl Jobs {
     /// 論文の進み具合（%）。訳していなければ `None`。
     pub(super) fn progress(&self, paper: Uuid) -> Option<usize> {
         if let Some(c) = self.current.as_ref().filter(|c| c.paper == paper) {
-            let sum = |l: &[usize]| l.iter().sum::<usize>();
-            return Some(sum(&c.lengths[..c.done]) * 100 / sum(&c.lengths).max(1));
+            return Some(c.done * 100 / c.lengths.iter().sum::<usize>().max(1));
         }
         self.waiting(paper).then_some(0)
     }
@@ -98,6 +100,21 @@ async fn prepare(s: &Session, job: Job) -> Result<Option<(Uuid, Vec<Paragraph>)>
     Ok(Some((file.id, list)))
 }
 
+/// 開いている論文と、見ているページ。
+async fn looking_at(tx: &UnboundedSender<Event>) -> Option<(Uuid, u32)> {
+    let (reply, answer) = oneshot::channel();
+    let _ = tx.send(Event::Where(reply));
+    answer.await.ok().flatten()
+}
+
+/// 次に訳す論文。開いている論文が待っていれば、それを先にする。
+async fn next(queue: &Queue, tx: &UnboundedSender<Event>) -> Option<Job> {
+    let open = looking_at(tx).await.map(|x| x.0);
+    let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
+    let i = queue.iter().position(|j| Some(j.paper) == open);
+    queue.remove(i.unwrap_or(0))
+}
+
 /// 待っている論文がなくなるまで訳す。モデルが使えないときだけ失敗を返す。
 async fn work(
     s: Arc<Session>,
@@ -105,9 +122,8 @@ async fn work(
     queue: Queue,
     tx: UnboundedSender<Event>,
 ) -> Result<(), String> {
-    let next = || queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
     let mut llama = None;
-    while let Some(job) = next() {
+    while let Some(job) = next(&queue, &tx).await {
         let (file, mut list) = match prepare(&s, job).await {
             Ok(Some(found)) => found,
             other => {
@@ -121,10 +137,20 @@ async fn work(
             None => Llama::start(&program, &model).await?,
         };
         let mut translator = Translator::new(running.server.clone(), family);
-        for (i, p) in list.iter_mut().enumerate() {
-            let text = translator.translate(&p.source).await;
-            p.text = text.map_err(|e| e.to_string())?;
-            let _ = tx.send(Event::Text(i, p.text.clone()));
+        let mut done = vec![false; list.len()];
+        let mut page = 1;
+        loop {
+            // ほかの論文を見ている間は、最後に見ていたページから続ける
+            if let Some((_, p)) = looking_at(&tx).await.filter(|x| x.0 == job.paper) {
+                page = p;
+            }
+            let Some(i) = translate::next(&list, &done, page) else {
+                break;
+            };
+            let text = translator.translate(&list[i].source).await;
+            list[i].text = text.map_err(|e| e.to_string())?;
+            done[i] = true;
+            let _ = tx.send(Event::Text(i, list[i].text.clone()));
         }
         llama = Some(running);
         let name = model.file_stem().unwrap_or_default().to_string_lossy();
@@ -294,6 +320,12 @@ impl Workspace {
 
     fn on_translate(&mut self, e: Event, cx: &mut Context<Self>) {
         match e {
+            Event::Where(reply) => {
+                let view = self.active_view();
+                let at = view.map(|v| v.read(cx)).filter(|v| v.is_main());
+                let _ = reply.send(at.map(|v| (v.paper_id, v.page().0 as u32)));
+                return;
+            }
             Event::Started(job, file, list) => {
                 self.jobs.current = Some(Current {
                     paper: job.paper,
@@ -306,7 +338,7 @@ impl Workspace {
             }
             Event::Text(i, text) => {
                 if let Some(c) = &mut self.jobs.current {
-                    c.done = i + 1;
+                    c.done += c.lengths[i];
                     let paper = c.paper;
                     if let Some(v) = self.view_of(paper) {
                         v.update(cx, |v, cx| v.put_translation(i, &text, cx));

@@ -143,6 +143,13 @@ impl Translation {
     }
 }
 
+/// 次に訳す段落。見ているページから後ろを先に訳し、終わったら前に戻る。
+pub fn next(list: &[Paragraph], done: &[bool], page: u32) -> Option<usize> {
+    let left = || (0..list.len()).filter(|&i| !done[i]);
+    let ahead = |i: &usize| list[*i].parts.iter().any(|p| p.page >= page);
+    left().find(ahead).or_else(|| left().next())
+}
+
 /// 一度に訳す長さの上限（文字）。
 const MAX_CHARS: usize = 2400;
 
@@ -328,6 +335,32 @@ mod tests {
         let t = Translation::new(Uuid::nil(), Uuid::nil(), "m", list);
         let pages: Vec<String> = t.plain_text().split('\u{c}').map(str::to_owned).collect();
         assert_eq!(pages, ["一\n\n", "", "untranslated\n\n"]);
+    }
+
+    #[test]
+    fn visible_page_is_translated_first() {
+        let pages: [&[(u32, u32)]; 5] = [
+            &[(1, 5)],
+            &[(1, 5), (2, 5)],
+            &[(2, 5)],
+            &[(3, 5)],
+            &[(3, 5)],
+        ];
+        let list: Vec<_> = pages.iter().map(|p| paragraph(p, "a", "")).collect();
+        let order = |look: &dyn Fn(usize) -> u32| {
+            let (mut done, mut out) = (vec![false; list.len()], vec![]);
+            while let Some(i) = next(&list, &done, look(out.len())) {
+                done[i] = true;
+                out.push(i);
+            }
+            out
+        };
+        assert_eq!(order(&|_| 1), [0, 1, 2, 3, 4]);
+        // 前のページから続く段落も、見えているので先に訳す
+        assert_eq!(order(&|_| 2), [1, 2, 3, 4, 0]);
+        // 途中でページを移ったら、そこから続ける
+        assert_eq!(order(&|n| if n < 1 { 1 } else { 3 }), [0, 3, 4, 1, 2]);
+        assert_eq!(order(&|_| 9), [0, 1, 2, 3, 4]);
     }
 
     #[test]
