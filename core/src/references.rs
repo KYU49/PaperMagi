@@ -1,6 +1,6 @@
 //! 文献ファイル（BibTeX / RIS / CSL-JSON）の読み込み。Zotero、Mendeley、EndNoteからの移行に使う。
 //!
-//! 書き出しは [`crate::citation::export`]。読むのは書誌情報だけ（`docs/decisions/0011-reference-import.md`）。
+//! 書き出しは [`crate::citation::export`]。読む範囲は `docs/decisions/0011-reference-import.md`。
 //! 1件が壊れていても残りを読めるように、読めなかったものは [`References::problems`] に入れる。
 
 use crate::{
@@ -13,21 +13,38 @@ use encoding_rs::{Encoding, SHIFT_JIS, WINDOWS_1252};
 use regex::Regex;
 use rust_i18n::t;
 use serde_json::Value;
-use std::{collections::HashMap, sync::LazyLock};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
 use unicode_normalization::UnicodeNormalization;
 
 /// 読み込めるファイルの拡張子。形式は中身で見分けるので、選ぶときの目安にだけ使う。
 pub const EXTENSIONS: [&str; 5] = ["bib", "bibtex", "ris", "json", "txt"];
 
 #[derive(Debug, Default)]
+pub struct Item {
+    pub biblio: Biblio,
+    /// コレクション（フォルダ）。`親/子` の形。
+    pub groups: Vec<String>,
+    pub pdfs: Vec<Link>,
+}
+
+/// PDFの場所。書き方がソフトによって違い、どれが場所かは中身だけでは決まらないので、
+/// 候補を確からしい順に並べる。
+pub type Link = Vec<String>;
+
+#[derive(Debug, Default)]
 pub struct References {
-    pub items: Vec<Biblio>,
+    pub items: Vec<Item>,
     /// 読めなかった文献の説明。
     pub problems: Vec<String>,
 }
 
 impl References {
-    fn push(&mut self, name: &str, mut b: Biblio) {
+    fn push(&mut self, name: &str, mut item: Item) {
+        let b = &mut item.biblio;
         b.title = plain_text(&b.title);
         for v in [
             &mut b.container_title,
@@ -47,7 +64,7 @@ impl References {
             self.problems
                 .push(t!("references.no_title", name = name).into_owned());
         } else {
-            self.items.push(b);
+            self.items.push(item);
         }
     }
 }
@@ -134,8 +151,12 @@ fn doi_from_url(url: &str) -> Option<String> {
     if !url.contains("doi.org/") {
         return None;
     }
+    doi(&percent_decode(url))
+}
+
+fn percent_decode(s: &str) -> String {
     let mut bytes = vec![];
-    let mut rest = url.as_bytes();
+    let mut rest = s.as_bytes();
     while let Some((&b, tail)) = rest.split_first() {
         let hex = (b == b'%')
             .then(|| std::str::from_utf8(tail.get(..2)?).ok())
@@ -144,7 +165,47 @@ fn doi_from_url(url: &str) -> Option<String> {
         bytes.push(hex.unwrap_or(b));
         rest = if hex.is_some() { &tail[2..] } else { tail };
     }
-    doi(&String::from_utf8_lossy(&bytes))
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn is_pdf(path: &str) -> bool {
+    let end = path.len().checked_sub(4).and_then(|i| path.get(i..));
+    end.is_some_and(|e| e.eq_ignore_ascii_case(".pdf"))
+}
+
+/// 文献ファイルのあるフォルダ `folder` から、`link` のPDFを探す。
+pub fn find_pdf(folder: &Path, link: &Link) -> Option<PathBuf> {
+    link.iter().find_map(|s| {
+        // EndNoteは、ライブラリと同じ名前の `.Data` フォルダにPDFを入れる
+        if let Some(name) = s.strip_prefix("internal-pdf://") {
+            let dirs = std::fs::read_dir(folder).ok()?.flatten().map(|e| e.path());
+            let mut data = dirs.filter(|p| p.extension().is_some_and(|e| e == "Data"));
+            let names = [name.to_owned(), percent_decode(name)];
+            return data.find_map(|d| {
+                let mut paths = names.iter().map(|n| d.join("PDF").join(n));
+                paths.find(|p| p.is_file())
+            });
+        }
+        let mut path = match s.strip_prefix("file://") {
+            Some(rest) => {
+                let rest = percent_decode(rest.strip_prefix("localhost").unwrap_or(rest));
+                // `/C:/Users/…`
+                let drive = rest.strip_prefix('/').filter(|r| r.get(1..2) == Some(":"));
+                drive.map(str::to_owned).unwrap_or(rest)
+            }
+            None => s.clone(),
+        };
+        if cfg!(not(windows)) {
+            path = path.replace('\\', "/");
+        }
+        // 他人から受け取ったファイルを開いただけで、知らないサーバーに接続しないようにする
+        if path.starts_with(['/', '\\']) && path[1..].starts_with(['/', '\\']) {
+            return None;
+        }
+        // Mendeleyは、先頭の `/` を省く
+        let paths = [folder.join(&path), Path::new("/").join(&path)];
+        paths.into_iter().find(|p| p.is_file())
+    })
 }
 
 fn pmid(s: &str) -> Option<String> {
@@ -234,7 +295,11 @@ fn csl_json(text: &str) -> Result<References> {
             abstract_text: text("abstract"),
             extra: Default::default(),
         };
-        out.push(&name, b);
+        let item = Item {
+            biblio: b,
+            ..Default::default()
+        };
+        out.push(&name, item);
     }
     Ok(out)
 }
@@ -281,7 +346,12 @@ fn ris(text: &str) -> References {
     let mut finish = |fields: &mut Vec<(String, String)>| {
         if !fields.is_empty() {
             count += 1;
-            out.push(&count.to_string(), ris_biblio(fields));
+            let item = Item {
+                biblio: ris_biblio(fields),
+                pdfs: ris_pdfs(fields),
+                ..Default::default()
+            };
+            out.push(&count.to_string(), item);
             fields.clear();
         }
     };
@@ -313,6 +383,24 @@ fn ris(text: &str) -> References {
         }
     }
     finish(&mut fields);
+    out
+}
+
+fn ris_pdfs(fields: &[(String, String)]) -> Vec<Link> {
+    const ENDNOTE: &str = "internal-pdf://";
+    let mut out = vec![];
+    for (_, v) in fields.iter().filter(|(tag, _)| tag == "L1") {
+        // EndNoteは、1つの項目に続けて書く
+        let several = v.starts_with(ENDNOTE);
+        for s in v.split(ENDNOTE).map(str::trim).filter(|s| is_pdf(s)) {
+            let web = s.contains("://") && !s.starts_with("file://");
+            if several {
+                out.push(vec![format!("{ENDNOTE}{s}")]);
+            } else if !web {
+                out.push(vec![s.to_owned()]);
+            }
+        }
+    }
     out
 }
 
@@ -419,7 +507,12 @@ fn bibtex(text: &str) -> References {
             "comment" | "preamble" => p.group().map(drop),
             "string" => p.fields().map(|f| p.strings.extend(f)),
             _ => p.entry(&mut key).map(|f| {
-                out.push(key, bib_biblio(&kind, &f));
+                let item = Item {
+                    biblio: bib_biblio(&kind, &f),
+                    groups: bib_groups(&f),
+                    pdfs: f.get("file").map(|s| bib_pdfs(s)).unwrap_or_default(),
+                };
+                out.push(key, item);
             }),
         };
         if done.is_none() {
@@ -554,6 +647,59 @@ impl<'a> Bib<'a> {
             self.next();
         }
     }
+}
+
+/// MendeleyとJabRefのコレクション。
+fn bib_groups(f: &Fields) -> Vec<String> {
+    let names = ["mendeley-groups", "groups"]
+        .iter()
+        .filter_map(|n| f.get(*n));
+    let names = names.flat_map(|s| split(s, false));
+    names.filter_map(|s| some(detex(s))).collect()
+}
+
+/// `file` の項目。`説明:場所:種類` を `;` でつないだもの（Zotero、Mendeley、JabRef）か、
+/// 場所だけを並べたもの（Better BibTeX）。
+fn bib_pdfs(value: &str) -> Vec<Link> {
+    let value = value
+        .replace(r"$\backslash$", r"\")
+        .replace(r"{\textbackslash}", r"\")
+        .replace(['{', '}'], "");
+    let mut out = vec![];
+    // エスケープを外しながら、`;` と `:` で分ける
+    let (mut parts, mut part) = (vec![], String::new());
+    let mut chars = value.chars().chain([';']).peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                let known = chars.next_if(|c| r"\:;_&%#$ ".contains(*c));
+                part.push(known.unwrap_or('\\'));
+            }
+            ':' => parts.push(std::mem::take(&mut part)),
+            ';' => {
+                parts.push(std::mem::take(&mut part));
+                let mut link = Link::new();
+                for (i, s) in parts.iter().enumerate().rev() {
+                    let s = s.trim();
+                    if !is_pdf(s) || s.starts_with("//") {
+                        continue;
+                    }
+                    // `C:` の `:` がエスケープされていないとき
+                    let drive = i.checked_sub(1).map(|i| parts[i].trim());
+                    if let Some(d) = drive.filter(|d| d.len() == 1 && s.starts_with(['/', '\\'])) {
+                        link.push(format!("{d}:{s}"));
+                    }
+                    link.push(s.to_owned());
+                }
+                parts.clear();
+                if !link.is_empty() {
+                    out.push(link);
+                }
+            }
+            c => part.push(c),
+        }
+    }
+    out
 }
 
 fn bib_biblio(kind: &str, f: &Fields) -> Biblio {
@@ -975,6 +1121,75 @@ mod tests {
             (r"C:{\textbackslash}x \unknown{kept}", r"C:\x kept"),
         ] {
             assert_eq!(detex(tex), plain, "{tex}");
+        }
+    }
+
+    #[test]
+    fn places_of_pdfs() {
+        for (value, expected) in [
+            // Zotero
+            (
+                "Full Text PDF:files/12/Ono - 2020 - A.pdf:application/pdf;Snapshot:files/13/a.html:text/html",
+                &["files/12/Ono - 2020 - A.pdf"][..],
+            ),
+            (
+                r"a.pdf:C\:\\Users\\me\\Zotero\\a b.pdf:application/pdf",
+                &[r"C:\Users\me\Zotero\a b.pdf"],
+            ),
+            // Better BibTeX
+            (
+                r"/home/me/a.pdf;/home/me/b\;c.PDF",
+                &["/home/me/a.pdf", "/home/me/b;c.PDF"],
+            ),
+            // Mendeley
+            (
+                r":C$\backslash$:/Users/me/a{\_}b.pdf:pdf",
+                &["C:/Users/me/a_b.pdf"],
+            ),
+            (":home/me/a.pdf:pdf", &["home/me/a.pdf"]),
+            // エスケープされていないもの
+            (r"C:\Users\me\a.pdf", &[r"C:\Users\me\a.pdf"]),
+            ("https://example.com/a.pdf", &[]),
+            ("", &[]),
+        ] {
+            let found = bib_pdfs(value);
+            let first: Vec<_> = found.iter().map(|l| l[0].as_str()).collect();
+            assert_eq!(first, expected, "{value}");
+        }
+        let ris = |v: &str| ris_pdfs(&[("L1".into(), v.into())]);
+        assert_eq!(ris("files/1/a.pdf"), [["files/1/a.pdf"]]);
+        assert_eq!(
+            ris("internal-pdf://12/a.pdf internal-pdf://34/b.pdf"),
+            [["internal-pdf://12/a.pdf"], ["internal-pdf://34/b.pdf"]]
+        );
+        assert!(ris("https://example.com/a.pdf").is_empty());
+    }
+
+    #[test]
+    fn pdfs_are_found_from_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for p in ["files/1/a b.pdf", "My.Data/PDF/12/c.pdf"] {
+            let p = root.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"%PDF").unwrap();
+        }
+        let find = |s: &str| find_pdf(root, &vec![s.to_owned()]);
+        assert!(find("files/1/a b.pdf").is_some());
+        assert!(find("internal-pdf://12/c.pdf").is_some());
+        let absolute = root
+            .join("files/1/a b.pdf")
+            .to_string_lossy()
+            .replace('\\', "/");
+        assert!(find(&absolute).is_some());
+        let url = absolute.trim_start_matches('/').replace(' ', "%20");
+        assert!(find(&format!("file:///{url}")).is_some());
+        assert_eq!(find("files/1/none.pdf"), None);
+        assert_eq!(find("files/1"), None);
+        // ネットワークの場所は、あっても開かない
+        if cfg!(windows) {
+            let unc = format!(r"\\localhost\{}", absolute.replacen(':', "$", 1));
+            assert_eq!(find(&unc), None);
         }
     }
 

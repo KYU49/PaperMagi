@@ -37,7 +37,7 @@ use gpui_component::{
 use papermagi_core::{
     cache::{Counts, ListQuery, PaperRow, Scope, SortKey},
     identifiers,
-    library::{ImportAction, ImportCandidate, KnownReference},
+    library::{ImportAction, ImportCandidate, KnownReference, LinkedPdf},
     model::{AnnotationSet, LabelSet, MarkSet, Paper, PaperFile},
     references,
 };
@@ -120,6 +120,8 @@ struct Imported {
     problems: Vec<String>,
     duplicates: Vec<ImportCandidate>,
     fillable: Vec<KnownReference>,
+    /// 文献ファイルに書かれていたPDF。
+    pdfs: Vec<LinkedPdf>,
 }
 
 /// PDFではなく、文献ファイルとして読むもの。
@@ -750,11 +752,12 @@ impl Workspace {
                     let result = async {
                         let data = std::fs::read(&p).map_err(|e| e.to_string())?;
                         if is_reference_file(&p) {
-                            let r = s.library.import_references(&data).await;
+                            let r = s.library.import_references(&data, p.parent()).await;
                             let r = r.map_err(|e| e.to_string())?;
                             out.added += r.added;
                             out.known += r.known;
                             out.fillable.extend(r.fillable);
+                            out.pdfs.extend(r.pdfs);
                             let problems = r.problems.into_iter();
                             out.problems
                                 .extend(problems.map(|t| format!("{name}: {t}")));
@@ -788,14 +791,61 @@ impl Workspace {
                 out
             },
             |this, r, cx| {
-                this.report_added(r.added, r.known, r.problems, cx);
                 this.translate_added(r.papers, cx);
+                let (added, known, mut problems) = (r.added, r.known, r.problems);
+                let report = move |this: &mut Self, more, cx: &mut Context<Self>| {
+                    problems.extend(more);
+                    this.report_added(added, known, problems, cx);
+                };
+                this.attach_pdfs(r.pdfs, report, cx);
                 if !r.duplicates.is_empty() {
                     // 書き足すかどうかは、同じファイルを入れ直せばもう一度選べる
                     this.modal = Some(Modal::Duplicates(r.duplicates));
                 } else if !r.fillable.is_empty() {
                     this.modal = Some(Modal::KnownReferences(r.fillable));
                 }
+                this.reload(cx);
+            },
+            cx,
+        );
+    }
+
+    /// 文献ファイルに書かれていたPDFを、論文に追加する。終わったら、失敗したものの説明を `then` に渡す。
+    /// 途中の表示で消えないように、取り込みの結果は `then` で知らせる。
+    fn attach_pdfs(
+        &mut self,
+        pdfs: Vec<LinkedPdf>,
+        then: impl FnOnce(&mut Self, Vec<String>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self.session.clone().filter(|_| !pdfs.is_empty()) else {
+            return then(self, vec![], cx);
+        };
+        let n = pdfs.len();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        cx.spawn(async move |this, cx| {
+            while let Some(i) = rx.recv().await {
+                let text = tr!("references.pdf_running", i = i, n = n);
+                let _ = this.update(cx, |this, cx| this.say(text, cx));
+            }
+        })
+        .detach();
+        self.run(
+            async move {
+                let (mut papers, mut problems) = (vec![], vec![]);
+                for (i, p) in pdfs.iter().enumerate() {
+                    let _ = tx.send(i + 1);
+                    match s.library.attach_pdf(p).await {
+                        Ok(()) => papers.push(p.paper_id),
+                        Err(e) => problems.push(e.to_string()),
+                    }
+                }
+                (papers, problems)
+            },
+            |this, (mut papers, problems), cx| {
+                then(this, problems, cx);
+                papers.dedup();
+                this.translate_added(papers, cx);
                 this.reload(cx);
             },
             cx,
@@ -809,11 +859,26 @@ impl Workspace {
         let Some(s) = self.session.clone() else {
             return;
         };
+        let pdfs = list.iter().flat_map(|k| k.pdfs.clone()).collect();
         self.run(
             async move { s.library.fill_references(list).await },
             |this, result, cx| {
                 match result {
-                    Ok(n) => this.say(tr!("references.done", n = n), cx),
+                    Ok(n) => {
+                        let report =
+                            move |this: &mut Self,
+                                  problems: Vec<String>,
+                                  cx: &mut Context<Self>| {
+                                match problems.first() {
+                                    None => this.say(tr!("references.done", n = n), cx),
+                                    Some(p) => {
+                                        let n = problems.len();
+                                        this.fail(tr!("import.failed", n = n, detail = p), cx);
+                                    }
+                                }
+                            };
+                        this.attach_pdfs(pdfs, report, cx);
+                    }
                     Err(e) => this.fail(e, cx),
                 }
                 this.reload(cx);

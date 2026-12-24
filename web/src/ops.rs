@@ -579,7 +579,7 @@ impl App {
         let extension = name.rsplit_once('.').map_or("", |(_, e)| e);
         let mut known = references::EXTENSIONS.iter();
         if known.any(|x| extension.eq_ignore_ascii_case(x)) {
-            let r = self.library.import_references(&data).await?;
+            let r = self.library.import_references(&data, None).await?;
             let item = |k: &papermagi_core::library::KnownReference| {
                 let fields = k.fields.join(&t!("references.separator"));
                 json!({ "title": k.title, "fields": fields })

@@ -112,6 +112,9 @@ async fn labels_made_at_the_same_time_are_all_kept() {
 async fn references_imported_twice_at_once_are_not_doubled() {
     let lib = library().await;
     let bib = b"@article{a, title={One paper}, author={Yamada, T.}, year={2020}, doi={10.1/a}}";
-    let (a, b) = tokio::join!(lib.import_references(bib), lib.import_references(bib));
+    let (a, b) = tokio::join!(
+        lib.import_references(bib, None),
+        lib.import_references(bib, None)
+    );
     assert_eq!(a.unwrap().added + b.unwrap().added, 1);
 }

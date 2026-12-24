@@ -159,6 +159,8 @@ more = "ほか%{n}件"
 skip = "追加しない"
 add = "追加する"
 done = "%{n}件の論文に情報を追加しました"
+pdf_missing = "%{n}件のPDFが見つかりません"
+pdf_running = "PDFを追加中… %{i}/%{n}"
 
 [purge]
 title = "%{n}件の論文を完全に削除しますか？"

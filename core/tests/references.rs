@@ -15,7 +15,7 @@ use uuid::Uuid;
 fn parse(text: &str) -> Vec<Biblio> {
     let r = references::parse(text.as_bytes()).unwrap();
     assert!(r.problems.is_empty(), "{:?}", r.problems);
-    r.items
+    r.items.into_iter().map(|i| i.biblio).collect()
 }
 
 fn names(b: &Biblio) -> Vec<String> {
@@ -183,7 +183,7 @@ fn broken_entries_are_reported() {
             .as_bytes(),
     )
     .unwrap();
-    let titles: Vec<_> = r.items.iter().map(|b| b.title.as_str()).collect();
+    let titles: Vec<_> = r.items.iter().map(|i| i.biblio.title.as_str()).collect();
     assert_eq!(titles, ["First", "Third"]);
     assert_eq!(r.problems.len(), 2, "{:?}", r.problems);
     assert!(r.problems[0].contains('2') && r.problems[0].contains('b'));
@@ -260,13 +260,13 @@ fn other_encodings() {
         .collect();
     for data in [&sjis[..], &utf16] {
         let r = references::parse(data).unwrap();
-        assert_eq!(r.items[0].title, "核酸医薬のはなし");
-        assert_eq!(names(&r.items[0]), ["久我|太郎"]);
+        assert_eq!(r.items[0].biblio.title, "核酸医薬のはなし");
+        assert_eq!(names(&r.items[0].biblio), ["久我|太郎"]);
     }
     let latin = "@article{a, title={Etude}, author={Lef\u{e8}vre, Ren\u{e9}e}}";
     let latin: Vec<u8> = latin.chars().map(|c| c as u8).collect();
     let r = references::parse(&latin).unwrap();
-    assert_eq!(names(&r.items[0]), ["Lefèvre|Renée"]);
+    assert_eq!(names(&r.items[0].biblio), ["Lefèvre|Renée"]);
 }
 
 async fn library() -> Library {
@@ -296,25 +296,25 @@ async fn importing_twice_adds_nothing() {
         @article{d, title={Editorial}, author={Ono, Yui}, year=2020}
         @article{e, title={Editorial}, author={Sato, Ken}, year=2020}
         @article{f, title={Editorial}, author={Ono, Yui}, year=2021}"#;
-    let r = lib.import_references(file).await.unwrap();
+    let r = lib.import_references(file, None).await.unwrap();
     assert_eq!((r.added, r.known, r.fillable.len()), (5, 1, 0));
     assert_eq!(list(&lib, ""), 5);
     assert_eq!(list(&lib, "old book"), 1);
-    let r = lib.import_references(file).await.unwrap();
+    let r = lib.import_references(file, None).await.unwrap();
     assert_eq!((r.added, r.known), (0, 6));
     assert_eq!(list(&lib, ""), 5);
     // 同じ題名でも、DOIが違えば別の論文
     let other = b"@article{x, title={With DOI}, doi={10.1234/b}, author={Ono, Yui}, year=2020}";
-    assert_eq!(lib.import_references(other).await.unwrap().added, 1);
+    assert_eq!(lib.import_references(other, None).await.unwrap().added, 1);
 }
 
 #[tokio::test]
 async fn known_papers_are_filled_only_on_request() {
     let lib = library().await;
     let first = b"@article{a, title={My title}, author={Ono, Yui}, year=2020}";
-    lib.import_references(first).await.unwrap();
+    lib.import_references(first, None).await.unwrap();
     let more = b"TY  - JOUR\nTI  - My Title\nAU  - Ono, Y.\nPY  - 2020\nVL  - 5\nDO  - 10.1234/a\nER  - \n";
-    let r = lib.import_references(more).await.unwrap();
+    let r = lib.import_references(more, None).await.unwrap();
     assert_eq!((r.added, r.known, r.fillable.len()), (0, 1, 1));
     // 言語を変えるテストは別のファイルにあるので、ここでは件数だけを見る
     assert_eq!(r.fillable[0].fields.len(), 2);
@@ -338,11 +338,61 @@ async fn known_papers_are_filled_only_on_request() {
     // ゴミ箱の論文は、登録し直さず、変えもしない
     lib.trash(id).await.unwrap();
     let again = b"@article{a, title={My title}, doi={10.1234/a}, publisher={New}}";
-    let r = lib.import_references(again).await.unwrap();
+    let r = lib.import_references(again, None).await.unwrap();
     assert_eq!((r.added, r.known, r.fillable.len()), (0, 1, 0));
     let q = ListQuery {
         scope: Scope::Trash,
         ..Default::default()
     };
     assert_eq!(lib.list(&q).unwrap().len(), 1);
+}
+
+/// PDFとコレクションを、新しい論文には自動で、登録済みの論文には望んだときだけ付ける。
+#[tokio::test]
+async fn pdfs_and_groups_come_with_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str| std::fs::write(dir.path().join(name), format!("%PDF-1.4 {name}"));
+    write("a.pdf").unwrap();
+    write("si.pdf").unwrap();
+    let lib = library().await;
+    let known = b"@article{k, title={Known}}";
+    lib.import_references(known, None).await.unwrap();
+
+    let file = br#"
+        @article{a, title={New paper}, year=2020, mendeley-groups={RNA/siRNA,Delivery},
+            file={Main:a.pdf:application/pdf;SI:si.pdf:application/pdf;:gone.pdf:PDF}}
+        @article{b, title={Another}, year=2021, mendeley-groups={RNA/siRNA}}
+        @article{c, title={Known}, mendeley-groups={Other}, file={:a.pdf:PDF}}"#;
+    let r = lib.import_references(file, Some(dir.path())).await.unwrap();
+    assert_eq!((r.added, r.known, r.problems.len()), (2, 1, 1));
+    assert_eq!((r.pdfs.len(), r.fillable.len()), (2, 1));
+    assert_eq!(r.fillable[0].fields, ["PDF"]);
+
+    for p in &r.pdfs {
+        lib.attach_pdf(p).await.unwrap();
+    }
+    let paper = lib.repository().paper(r.pdfs[0].paper_id).await.unwrap();
+    let roles: Vec<_> = paper.active_files().map(|f| f.role).collect();
+    assert_eq!(roles, [FileRole::Main, FileRole::Supporting]);
+    assert_eq!(paper.biblio.title, "New paper");
+    let labels = lib.repository().labels().await.unwrap();
+    let paths: Vec<_> = paper.label_ids.iter().map(|l| labels.path(*l)).collect();
+    assert_eq!(paths, [Some("RNA/siRNA".into()), Some("Delivery".into())]);
+    // 登録済みの論文のコレクションは、ラベルにしない
+    assert_eq!(labels.labels.len(), 3);
+
+    let known = &r.fillable[0];
+    assert_eq!(
+        lib.repository()
+            .paper(known.paper_id)
+            .await
+            .unwrap()
+            .files
+            .len(),
+        0
+    );
+    lib.attach_pdf(&known.pdfs[0]).await.unwrap();
+    // もう一度読んでも、PDFは増えない
+    let r = lib.import_references(file, Some(dir.path())).await.unwrap();
+    assert_eq!((r.added, r.pdfs.len(), r.fillable.len()), (0, 0, 0));
 }

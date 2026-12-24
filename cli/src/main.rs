@@ -218,18 +218,26 @@ async fn run(cli: Cli) -> Result<()> {
         Command::AddFile { files, fill } => {
             for file in files {
                 let data = read(&file)?;
-                let r = lib.import_references(&data).await?;
+                let r = lib.import_references(&data, file.parent()).await?;
+                let mut pdfs = r.pdfs;
                 for p in &r.problems {
                     eprintln!("警告: {p}");
                 }
                 println!("追加 {} / 登録済み {}", r.added, r.known);
                 if fill {
+                    pdfs.extend(r.fillable.iter().flat_map(|k| k.pdfs.clone()));
                     let n = lib.fill_references(r.fillable).await?;
                     println!("{n}件の論文に情報を追加しました");
                 } else if !r.fillable.is_empty() {
                     println!("ファイルには、登録済みの論文にない情報があります（--fill で追加）:");
                     for k in &r.fillable {
                         println!("  {}: {}", k.title, k.fields.join("、"));
+                    }
+                }
+                for p in &pdfs {
+                    match lib.attach_pdf(p).await {
+                        Ok(()) => println!("PDFを追加: {}", p.path.display()),
+                        Err(e) => eprintln!("警告: {e}"),
                     }
                 }
             }

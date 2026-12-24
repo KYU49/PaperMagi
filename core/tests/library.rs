@@ -701,7 +701,10 @@ async fn attached_pdf_becomes_main_only_once() {
     let lib = device(&s).await;
     let ris = "TY  - JOUR\nTI  - PDFのない論文\nDO  - 10.1234/papermagi.2026.001\nER  - \n";
     assert_eq!(
-        lib.import_references(ris.as_bytes()).await.unwrap().added,
+        lib.import_references(ris.as_bytes(), None)
+            .await
+            .unwrap()
+            .added,
         1
     );
 

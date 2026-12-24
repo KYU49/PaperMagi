@@ -23,6 +23,7 @@ use serde_json::Map;
 use std::{
     collections::{BTreeSet, HashMap},
     future::Future,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
 };
 use unicode_normalization::UnicodeNormalization;
@@ -98,8 +99,17 @@ pub struct ReferenceImport {
     /// 登録済みの論文のうち、まだ入っていない情報がファイルにあるもの。
     /// 利用者が望めば [`Library::fill_references`] に渡す。
     pub fillable: Vec<KnownReference>,
+    /// 追加した論文のPDF。[`Library::attach_pdf`] に渡す。時間がかかるので、論文の追加とは分けている。
+    pub pdfs: Vec<LinkedPdf>,
     /// 読めなかった文献の説明。
     pub problems: Vec<String>,
+}
+
+/// 文献ファイルに書かれていて、実際にあったPDF。
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkedPdf {
+    pub paper_id: Uuid,
+    pub path: PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -109,6 +119,8 @@ pub struct KnownReference {
     pub title: String,
     /// 書き足せる項目の名前（「DOI」「巻」など）。利用者が選ぶときに見せる。
     pub fields: Vec<String>,
+    /// 論文にPDFが1つもないときに、足せるPDF。書誌情報と違い、[`Library::attach_pdf`] で足す。
+    pub pdfs: Vec<LinkedPdf>,
     biblio: Biblio,
 }
 
@@ -972,7 +984,13 @@ impl Library {
     }
 
     /// 文献ファイル（BibTeX / RIS / CSL-JSON）の論文を登録する。登録済みの論文は変えない。
-    pub async fn import_references(&self, data: &[u8]) -> Result<ReferenceImport> {
+    ///
+    /// `folder` は文献ファイルのあるフォルダ。ファイルに書かれたPDFを探すのに使う。
+    pub async fn import_references(
+        &self,
+        data: &[u8],
+        folder: Option<&Path>,
+    ) -> Result<ReferenceImport> {
         let _editing = self.editing.lock().await;
         /// まとめて反映する数。1件ずつより速く、途中で止まっても失うものが少ない。
         const CHUNK: usize = 64;
@@ -983,17 +1001,44 @@ impl Library {
         };
         let mut known = self.known_papers()?;
         let mut written = vec![];
-        for biblio in parsed.items {
+        let mut missing = 0;
+        let mut labels = None;
+        for references::Item {
+            biblio,
+            groups,
+            pdfs,
+        } in parsed.items
+        {
+            let mut found = vec![];
+            for link in &pdfs {
+                match folder.map(|f| references::find_pdf(f, link)) {
+                    Some(Some(path)) => found.push(path),
+                    Some(None) => missing += 1,
+                    None => {}
+                }
+            }
+            let linked = |paper_id| {
+                let list = found.iter().cloned();
+                list.map(move |path| LinkedPdf { paper_id, path })
+            };
             if let Some(id) = known.find(&biblio) {
                 match self.repo.paper(id).await {
                     Ok(p) => {
                         out.known += 1;
-                        let fields = missing_fields(&p.biblio, &biblio);
+                        let mut fields = missing_fields(&p.biblio, &biblio);
+                        let mut pdfs = vec![];
+                        if p.active_files().next().is_none() {
+                            pdfs.extend(linked(id));
+                        }
+                        if !pdfs.is_empty() {
+                            fields.push("PDF".into());
+                        }
                         if !fields.is_empty() && p.deleted_at.is_none() {
                             out.fillable.push(KnownReference {
                                 paper_id: id,
                                 title: p.biblio.title,
                                 fields,
+                                pdfs,
                                 biblio,
                             });
                         }
@@ -1004,7 +1049,23 @@ impl Library {
                     Err(e) => return Err(e),
                 }
             }
-            let paper = Paper::new(biblio);
+            let mut paper = Paper::new(biblio);
+            if !groups.is_empty() {
+                let set = match &mut labels {
+                    Some(set) => set,
+                    None => labels.insert(self.repo.labels().await?),
+                };
+                let count = set.labels.len();
+                for id in groups.iter().filter_map(|g| set.ensure_path(g)) {
+                    if !paper.label_ids.contains(&id) {
+                        paper.label_ids.push(id);
+                    }
+                }
+                if set.labels.len() != count {
+                    written.push(self.repo.write_json(&layout::labels(), set).await?);
+                }
+            }
+            out.pdfs.extend(linked(paper.id));
             let b = &paper.biblio;
             let authors: Vec<String> = b.authors.iter().map(Author::display).collect();
             let entry = KnownPaper {
@@ -1023,10 +1084,36 @@ impl Library {
             }
         }
         self.reflect(written, vec![]).await?;
+        if missing > 0 {
+            let text = t!("references.pdf_missing", n = missing);
+            out.problems.push(text.into_owned());
+        }
         Ok(out)
     }
 
-    /// 登録済みの論文に、文献ファイルにあった情報を書き足す。今ある内容は変えない。変えた数を返す。
+    /// 文献ファイルに書かれていたPDFを、論文に追加する。書誌情報は変えない。
+    /// 本文のPDFがなければ本文、あれば補足資料にする。
+    pub async fn attach_pdf(&self, pdf: &LinkedPdf) -> Result<()> {
+        let name = pdf.path.file_name().unwrap_or_default().to_string_lossy();
+        let data = std::fs::read(&pdf.path).map_err(|e| Error::Io {
+            path: pdf.path.display().to_string(),
+            message: e.to_string(),
+        })?;
+        let c = self.prepare_import(data, &name, None).await?;
+        let paper_id = pdf.paper_id;
+        let paper = self.repo.paper(paper_id).await?;
+        let has_main = paper.active_files().any(|f| f.role == FileRole::Main);
+        let role = if has_main {
+            FileRole::Supporting
+        } else {
+            FileRole::Main
+        };
+        self.commit_import(c, ImportAction::AttachTo { paper_id, role })
+            .await
+            .map(drop)
+    }
+
+    /// 登録済みの論文に、文献ファイルにあった書誌情報を書き足す。今ある内容は変えない。変えた数を返す。
     pub async fn fill_references(&self, list: Vec<KnownReference>) -> Result<usize> {
         let mut changed = BTreeSet::new();
         for k in list {

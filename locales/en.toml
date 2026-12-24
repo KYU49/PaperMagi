@@ -158,6 +158,8 @@ more = "and %{n} more"
 skip = "Don't add"
 add = "Add"
 done = "Papers with added information: %{n}"
+pdf_missing = "PDFs not found: %{n}"
+pdf_running = "Adding PDFs… %{i}/%{n}"
 
 [purge]
 title = "Delete permanently? (%{n})"

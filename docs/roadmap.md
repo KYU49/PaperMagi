@@ -44,7 +44,8 @@
 - [x] 引用のコピー（CSL、13種類の書式と `.csl` の追加）、BibTeX / RIS / CSL-JSONの書き出し（`decisions/0010-citation.md`）
 - [x] BibTeX / RIS / CSL-JSONの取り込み（`decisions/0011-reference-import.md`）
 - [ ] 取り込みの確認: Zotero、Mendeley、EndNoteから実際に書き出したファイル
-- [ ] 文献ファイルのキーワード、メモ、コレクション、PDFの取り込み
+- [x] 文献ファイルに書かれたPDFと、Mendeley・JabRefのコレクションの取り込み
+- [ ] 文献ファイルのキーワードとメモの取り込み（メモは、論文全体に付ける場所が先にいる）
 - [x] MCPサーバー（`decisions/0014-mcp-server.md`）
 - [x] 論文ごとのAIチャット（`decisions/0015-ai-chat.md`）
 - [ ] AIチャットの確認: 実際のモデル（llama-server、LM Studio、Ollama、OpenAI）との接続。模擬のサーバーでは確認済み
