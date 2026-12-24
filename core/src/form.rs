@@ -6,6 +6,7 @@ use crate::{
     model::{Author, Biblio, IssuedDate},
 };
 use rust_i18n::t;
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 
 /// 選べる種類。CSLの名前。
@@ -18,7 +19,8 @@ pub const TYPES: [&str; 6] = [
     "thesis",
 ];
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Form {
     pub csl_type: String,
     pub title: String,

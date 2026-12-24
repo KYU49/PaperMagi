@@ -22,7 +22,7 @@
 
 * **Desktop (Windows / Linux / macOS):** Rust + **GPUI**
 
-* **Web (PCブラウザ):** TypeScript / SPA + Rust `core` (**WebAssembly**) + **File System Access API**
+* **Web (PCブラウザ):** TypeScript / SPA + Rust `core` (**WebAssembly**) + **File System Access API**。PC版のChromeとEdgeが対象。AIチャットと翻訳の実行は含めない（`decisions/0017-web.md`）
 
 * **Android (将来構想 / Phase 4以降):** 初期リリースではスコープ外とするが、将来的に Kotlin (Jetpack Compose) + Rust `core` (**UniFFI**) で展開できるよう、コア層のアーキテクチャを疎結合に保つ。
 

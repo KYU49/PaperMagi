@@ -1,0 +1,350 @@
+// Workerとの通信と、受け渡しするデータの形。
+//
+// 操作の名前と引数は、`web/src/ops.rs` の `Op` に合わせる。
+
+export type Id = string;
+
+export type Scope =
+  | {
+      type: "all" | "read_later" | "recently_read" | "unsorted" | "metadata_only" | "trash";
+    }
+  | { type: "label" | "mark"; value: Id };
+
+export type SortKey =
+  | "added_at"
+  | "title"
+  | "authors"
+  | "year"
+  | "container_title"
+  | "last_read_at"
+  | "relevance";
+
+export interface ListQuery {
+  scope: Scope;
+  search: string;
+  sort: SortKey;
+  ascending: boolean;
+  limit?: number;
+}
+
+export interface Row {
+  id: Id;
+  title: string;
+  authors: string;
+  year: number | null;
+  container_title: string | null;
+  mark_ids: Id[];
+  is_read_later: boolean;
+  has_pdf: boolean;
+  last_read_at: string | null;
+}
+
+export interface Counts {
+  all: number;
+  read_later: number;
+  recently_read: number;
+  unsorted: number;
+  metadata_only: number;
+  trash: number;
+  labels: Record<Id, number>;
+  marks: Record<Id, number>;
+}
+
+export interface Label {
+  id: Id;
+  name: string;
+  parent: Id | null;
+  depth: number;
+  path: string;
+  descendants: Id[];
+}
+
+export interface Mark {
+  id: Id;
+  name: string;
+  shape: string;
+  color: string;
+}
+
+export interface PaperFile {
+  id: Id;
+  role: "main" | "supporting";
+  path: string;
+  deleted_at?: string;
+}
+
+export interface Author {
+  family?: string;
+  given?: string;
+  literal?: string;
+}
+
+export interface Paper {
+  id: Id;
+  biblio: {
+    title: string;
+    authors: Author[];
+    container_title?: string;
+    issued?: { year: number; month?: number; day?: number };
+    volume?: string;
+    issue?: string;
+    page?: string;
+    doi?: string;
+    pmid?: string;
+    abstract?: string;
+  };
+  label_ids: Id[];
+  mark_ids?: Id[];
+  is_read_later?: boolean;
+  files: PaperFile[];
+}
+
+/** PDFの座標（左下が原点、pt）。 */
+export interface PdfRect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export type NoteKind =
+  | { type: "highlight"; quads: PdfRect[]; text: string }
+  | { type: "area"; rect: PdfRect }
+  | { type: "pin"; x: number; y: number };
+
+export interface Annotation {
+  id: string;
+  file_id: Id;
+  page: number;
+  kind: NoteKind;
+  color: string;
+  note?: string;
+  storage: "pdf" | "overlay";
+  created_at: string;
+  updated_at: string;
+  deleted_at?: string;
+}
+
+/** 表示用の座標（左上が原点、pt）の `[x, y, 幅, 高さ]`。 */
+export type Box = [number, number, number, number];
+/** `[幅, 高さ, a, b, c, d, e, f]`。PDFの (x, y) は、表示では (ax + by + c, dx + ey + f)。 */
+export type PageSize = [number, number, number, number, number, number, number, number];
+
+export interface OpenedPdf {
+  doc: number;
+  /** pdfiumが付けた番号。描画に使う。 */
+  handle: number;
+  pages: PageSize[];
+  digest: string;
+  notes: Annotation[];
+  /** PDFに書き込んである注釈の色。 */
+  drawn: Record<string, string>;
+  /** 前に書き込めなかった注釈がある。 */
+  pending: boolean;
+  position?: { page: number; y: number; zoom: number } | null;
+}
+
+export interface OutlineItem {
+  title: string;
+  page: number | null;
+  depth: number;
+}
+
+export interface Selected {
+  text: string;
+  rects: Box[];
+}
+
+export interface TranslationText {
+  file: Id;
+  paragraphs: {
+    size: number;
+    source: string;
+    text: string;
+    parts: { page: number; rect: PdfRect; text: string }[];
+  }[];
+}
+
+export interface Duplicate {
+  token: number;
+  file: string;
+  paper: Id;
+  title: string;
+  in_trash: boolean;
+  has_main: boolean;
+}
+
+export interface Fillable {
+  token: number;
+  items: { title: string; fields: string }[];
+}
+
+export interface Imported {
+  added: number;
+  known: number;
+  problems: string[];
+  duplicate?: Duplicate;
+  fillable?: Fillable | null;
+}
+
+export interface Form {
+  csl_type: string;
+  title: string;
+  authors: string;
+  container_title: string;
+  container_title_short: string;
+  issued: string;
+  volume: string;
+  issue: string;
+  page: string;
+  publisher: string;
+  doi: string;
+  pmid: string;
+  abstract_text: string;
+}
+
+export interface Copyable {
+  plain: string;
+  html: string;
+  markdown: string;
+}
+
+export interface Citation {
+  numeric: boolean;
+  citation: Copyable;
+  references: Copyable;
+}
+
+export interface Style {
+  id: string;
+  title: string;
+}
+
+export interface MarkRow {
+  id: Id | null;
+  name: string | null;
+  shape: string;
+  color: string;
+  deleted: boolean;
+}
+
+/** 操作ごとの `[引数, 結果]`。 */
+export interface Ops {
+  sync: [{}, { changed: boolean; error: string | null }];
+  state: [{}, { counts: Counts; labels: Label[]; marks: Mark[] }];
+  list: [ListQuery, Row[]];
+  paper: [{ id: Id }, { paper: Paper; notes: Annotation[] }];
+  set_mark: [{ ids: Id[]; mark: Id; on: boolean }, null];
+  set_read_later: [{ ids: Id[]; on: boolean }, null];
+  add_label: [{ ids: Id[]; path: string }, null];
+  remove_label: [{ id: Id; label: Id }, null];
+  trash: [{ ids: Id[] }, null];
+  restore: [{ ids: Id[] }, null];
+  purge: [{ ids: Id[] }, null];
+  delete_file: [{ id: Id; file: Id }, null];
+  create_label: [{ parent: Id | null; name: string }, unknown];
+  rename_label: [{ id: Id; name: string }, null];
+  delete_label: [{ id: Id }, null];
+  move_label: [{ id: Id; parent: Id | null; before: Id | null }, null];
+  update_marks: [{ rows: MarkRow[] }, null];
+  resolve_duplicate: [
+    { token: number; choice: { type: "new" | "skip" } | { type: "merge"; paper: Id } },
+    boolean,
+  ];
+  fill_references: [{ token: number; fill: boolean }, number];
+  add_identifiers: [{ text: string }, Imported];
+  form: [{ id: Id }, Form];
+  save_form: [{ id: Id; form: Form }, null];
+  fetch_form: [{ form: Form; pmid: boolean }, Form];
+  styles: [{}, Style[]];
+  cite: [{ ids: Id[]; style: string }, Citation];
+  export: [{ ids: Id[]; format: string }, { text: string; extension: string }];
+  settings: [{}, { template: string; presets: string[] }];
+  check_template: [{ template: string; paper: Id | null }, { error?: string; name?: string | null }];
+  set_template: [
+    { template: string; rename: boolean },
+    { done: number; failed: number; error: string | null } | null,
+  ];
+  open_pdf: [{ paper: Id; file: Id }, OpenedPdf];
+  close_pdf: [{ doc: number }, null];
+  check_pdf: [
+    { doc: number; digest: string; revision: string | null },
+    { revision: string; opened?: OpenedPdf } | null,
+  ];
+  put_note: [{ paper: Id; note: Annotation }, Annotation[]];
+  write_notes: [
+    { paper: Id; file: Id; reopen: boolean },
+    OpenedPdf | { refused: string } | null,
+  ];
+  save_position: [{ paper: Id; file: Id; page: number; y: number; zoom: number }, null];
+  lines: [{ doc: number; page: number }, Box[]];
+  caret: [{ doc: number; page: number; x: number; y: number }, number | null];
+  select: [{ doc: number; page: number; anchor: number; x: number; y: number }, Selected | null];
+  word: [{ doc: number; page: number; x: number; y: number }, Selected | null];
+  search: [
+    { doc: number; page: number; query: string; case_sensitive: boolean; regex: boolean },
+    Box[][],
+  ];
+  translation: [{ paper: Id }, TranslationText | null];
+}
+
+interface Waiting {
+  resolve: (value: never) => void;
+  reject: (reason: Error) => void;
+}
+
+let worker: Worker | undefined;
+let waiting = new Map<number, Waiting>();
+let next = 0;
+let onCrash: (detail: string) => void = () => {};
+
+/** Workerが止まったときに呼ぶ処理。止まったWorkerは捨ててあり、次の呼び出しで作り直す。 */
+export function whenCrashed(f: (detail: string) => void) {
+  onCrash = f;
+}
+
+function crashed(detail: string) {
+  worker?.terminate();
+  worker = undefined;
+  const all = [...waiting.values()];
+  waiting = new Map();
+  for (const w of all) w.reject(new Error(detail));
+  onCrash(detail);
+}
+
+function connect(): Worker {
+  if (worker) return worker;
+  worker = new Worker(new URL("./worker/index.ts", import.meta.url), { type: "module" });
+  worker.onmessage = ({ data }) => {
+    if ("crash" in data) return crashed(data.crash);
+    const w = waiting.get(data.id);
+    waiting.delete(data.id);
+    if ("error" in data) w?.reject(new Error(data.error));
+    else w?.resolve(data.result as never);
+  };
+  worker.onerror = (e) => crashed(e.message);
+  return worker;
+}
+
+function call<T>(method: string, args: unknown[], transfer: Transferable[] = []): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const id = next++;
+    const target = connect();
+    waiting.set(id, { resolve, reject });
+    target.postMessage({ id, method, args }, transfer);
+  });
+}
+
+export const api = {
+  open: (root: FileSystemDirectoryHandle, device: string) => call<void>("open", [root, device]),
+  language: (name: string) => call<void>("language", [name]),
+  import: (name: string, data: ArrayBuffer) => call<Imported>("import", [name, data], [data]),
+  addStyle: (data: ArrayBuffer) => call<Style>("addStyle", [data], [data]),
+  render: (handle: number, page: number, width: number) =>
+    call<ImageBitmap>("render", [handle, page, width]),
+  outline: (handle: number) => call<OutlineItem[]>("outline", [handle]),
+};
+
+/** Rustの操作を1つ行う。 */
+export const run = <K extends keyof Ops>(op: K, args: Ops[K][0]): Promise<Ops[K][1]> =>
+  call("run", [JSON.stringify({ op, ...args })]);

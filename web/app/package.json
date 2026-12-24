@@ -1,0 +1,24 @@
+{
+  "name": "papermagi-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "check": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@embedpdf/pdfium": "2.15.1",
+    "@fontsource/zen-kaku-gothic-new": "5.3.2",
+    "@preact/signals": "2.12.0",
+    "lucide-static": "1.96.0",
+    "preact": "11.3.0"
+  },
+  "devDependencies": {
+    "@types/wicg-file-system-access": "2023.10.7",
+    "smol-toml": "1.9.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}

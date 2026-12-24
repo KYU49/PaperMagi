@@ -12,3 +12,8 @@
 
 # tools/fetch_pdfium.py で取得する
 /vendor/
+
+# Web版。tools/build_web.py が作る
+node_modules/
+/web/app/dist/
+/web/app/src/worker/pkg/

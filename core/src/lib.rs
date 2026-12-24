@@ -3,8 +3,8 @@
 //! 層の関係（上から下へだけ依存する）:
 //!
 //! ```text
-//! library     : UIから呼ぶ操作の窓口（nativeのみ）
-//!   ├ cache   : 端末ローカルのSQLite。壊れても作り直せる（nativeのみ）
+//! library     : UIから呼ぶ操作の窓口
+//!   ├ cache   : 端末ローカルのSQLite。壊れても作り直せる
 //!   ├ sync    : 変更検知と競合の統合（SyncCoordinator）
 //!   └ repository : 同期フォルダ内のJSONの読み書き
 //!        └ storage : ファイルI/O（StorageBackend）
@@ -33,9 +33,9 @@ pub mod sync;
 pub mod text_index;
 pub mod translate;
 
-#[cfg(feature = "native")]
+#[cfg(feature = "library")]
 pub mod cache;
-#[cfg(feature = "native")]
+#[cfg(feature = "library")]
 pub mod library;
 #[cfg(feature = "native")]
 pub mod paths;

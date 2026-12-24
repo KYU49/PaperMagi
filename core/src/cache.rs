@@ -7,6 +7,7 @@ use crate::{
     Error, Result, model::*, storage::FileMeta, storage::RelPath, sync::KnownFiles, text_index,
 };
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value as Sql};
+use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::Path};
 use uuid::Uuid;
 
@@ -50,7 +51,8 @@ pub struct Cache {
 }
 
 /// 左ペインで選べる範囲。
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum Scope {
     #[default]
     All,
@@ -69,7 +71,7 @@ pub enum Scope {
 }
 
 /// 分類ごとの論文の数。
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Counts {
     pub all: usize,
     pub read_later: usize,
@@ -82,7 +84,8 @@ pub struct Counts {
     pub marks: HashMap<Uuid, usize>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SortKey {
     #[default]
     AddedAt,
@@ -95,7 +98,8 @@ pub enum SortKey {
     Relevance,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ListQuery {
     pub scope: Scope,
     pub search: String,
@@ -104,7 +108,7 @@ pub struct ListQuery {
     pub limit: Option<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PaperRow {
     pub id: Uuid,
     pub title: String,
@@ -162,6 +166,16 @@ impl Cache {
         } else {
             Self::open(path)
         }
+    }
+
+    /// ブラウザの保存領域に開く。`std::fs` がないので、版が違うときは中身だけを消す。
+    /// 保存先（VFS）は、呼ぶ側が先に用意する。
+    #[cfg(target_arch = "wasm32")]
+    pub fn open_in_browser(name: &str) -> Result<Self> {
+        let connect = || Self::connect(Path::new(name));
+        connect()
+            .and_then(Self::init)
+            .or_else(|_| connect().and_then(Self::reset))
     }
 
     fn reset(db: Connection) -> Result<Self> {

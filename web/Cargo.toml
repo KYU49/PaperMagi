@@ -1,0 +1,23 @@
+[package]
+name = "papermagi-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+# ブラウザ（wasm32）専用。他の環境では空のクレートになる
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+papermagi-core = { path = "../core", default-features = false, features = ["library"] }
+papermagi-pdf = { path = "../pdf", default-features = false }
+async-trait = "0.1"
+js-sys = "0.3"
+rust-i18n = "4.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlite-wasm-rs = { version = "0.7", features = ["wasm-bindgen"] }
+sqlite-wasm-vfs = { version = "0.3.1", features = ["sahpool"] }
+uuid = "1"
+wasm-bindgen = "=0.2.130" # tools/build_web.py の wasm-bindgen-cli と同じ版にする
+wasm-bindgen-futures = "0.4"

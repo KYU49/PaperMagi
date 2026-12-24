@@ -343,3 +343,7 @@ save = "Save"
 working = "Working…"
 failed = "Something went wrong: %{detail}"
 add = "Add"
+
+[web]
+reopen = "Reopen “%{name}”"
+unsupported = "This browser is not supported. Open this page in Chrome or Edge on a computer."

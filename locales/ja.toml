@@ -344,3 +344,7 @@ save = "保存"
 working = "処理中…"
 failed = "処理に失敗しました: %{detail}"
 add = "追加"
+
+[web]
+reopen = "前回の「%{name}」を開く"
+unsupported = "このブラウザでは使用できません。パソコン版のChromeかEdgeで開いてください。"

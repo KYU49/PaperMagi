@@ -1,0 +1,530 @@
+// 画面の状態と、それを変える操作。
+
+import { batch, computed, effect, signal } from "@preact/signals";
+import {
+  api,
+  run,
+  whenCrashed,
+  type Annotation,
+  type Counts,
+  type Duplicate,
+  type Fillable,
+  type Id,
+  type Imported,
+  type Label,
+  type Mark,
+  type Ops,
+  type Paper,
+  type PaperFile,
+  type Row,
+  type Scope,
+  type SortKey,
+} from "./api";
+import { lastFolder, rememberFolder, save, stored } from "./config";
+import { language, tr } from "./i18n";
+import { Reader } from "./reader/reader";
+
+/** 他の端末での変更を確かめる間隔（ミリ秒）。 */
+const SYNC_INTERVAL = 30_000;
+/** Workerがこの時間（ミリ秒）のうちに再び止まったら、同じ原因とみなして作り直さない。 */
+const CRASH_INTERVAL = 20_000;
+/** 成功の知らせを出しておく時間（ミリ秒）。 */
+const STATUS_TIME = 6_000;
+
+export interface Sort {
+  key: SortKey;
+  ascending: boolean;
+}
+
+/** 並べ替えの初期状態（追加した日の新しい順）。 */
+const DEFAULT_SORT: Sort = { key: "added_at", ascending: false };
+
+export type SettingsForm = Ops["settings"][1];
+
+export type Modal =
+  | { type: "duplicates"; list: Duplicate[]; fillable: Fillable[] }
+  | { type: "references"; list: Fillable[] }
+  | { type: "identifiers" }
+  | { type: "purge"; ids: Id[] }
+  | { type: "remove_label"; paper: Id; label: Label }
+  | { type: "delete_label"; label: Label }
+  | { type: "trash_file"; paper: Id; file: PaperFile }
+  | { type: "delete_note"; reader: Reader; id: string }
+  | { type: "cite"; ids: Id[] }
+  | { type: "edit"; id: Id }
+  | { type: "marks" }
+  | { type: "settings"; form: SettingsForm };
+
+/** 押した位置に開くメニュー。 */
+export type Menu = { x: number; y: number } & (
+  | { type: "marks"; ids: Id[] }
+  | { type: "label"; label: Label }
+  | { type: "file"; paper: Id; file: PaperFile }
+  | { type: "import" }
+);
+
+export const folder = signal<FileSystemDirectoryHandle | null>(null);
+/** 前に開いたが、使う許可をまだもらっていないフォルダ。 */
+export const previous = signal<FileSystemDirectoryHandle | null>(null);
+export const opening = signal(false);
+
+const NO_COUNTS: Counts = {
+  all: 0,
+  read_later: 0,
+  recently_read: 0,
+  unsorted: 0,
+  metadata_only: 0,
+  trash: 0,
+  labels: {},
+  marks: {},
+};
+export const counts = signal<Counts>(NO_COUNTS);
+export const labels = signal<Label[]>([]);
+export const marks = signal<Mark[]>([]);
+
+export const scope = signal<Scope>({ type: "all" });
+export const search = signal("");
+/** 検索のとき、開いている分類ではなく全体から探す。 */
+export const searchAll = signal(false);
+export const sort = signal<Sort>(DEFAULT_SORT);
+export const rows = signal<Row[]>([]);
+export const selected = signal<Id[]>([]);
+export const detail = signal<{ paper: Paper; notes: Annotation[] } | null>(null);
+
+export const tabs = signal<Reader[]>([]);
+/** 開いているPDF。`null` は論文リスト。 */
+export const active = signal<Reader | null>(null);
+export const spread = signal(stored.spread ?? false);
+export const side = signal<"notes" | "info">("notes");
+
+export const modal = signal<Modal | null>(null);
+export const menu = signal<Menu | null>(null);
+export const palette = signal(false);
+export const status = signal<{ text: string; error: boolean } | null>(null);
+
+export const searching = computed(() => search.value.trim() !== "");
+/** 選んでいるか、開いている論文。一覧に出ている順。 */
+export const chosen = computed<Id[]>(() => {
+  if (active.value) return [active.value.paper];
+  const ids = new Set(selected.value);
+  return rows.value.filter((r) => ids.has(r.id)).map((r) => r.id);
+});
+
+export const sameScope = (a: Scope, b: Scope) => JSON.stringify(a) === JSON.stringify(b);
+
+// ---- 知らせ ----
+
+let statusTimer = 0;
+
+export function say(text: string) {
+  clearTimeout(statusTimer);
+  status.value = { text, error: false };
+  statusTimer = window.setTimeout(() => (status.value = null), STATUS_TIME);
+}
+
+export const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** 失敗は、閉じるまで出しておく。 */
+export function fail(e: unknown) {
+  clearTimeout(statusTimer);
+  status.value = { text: reason(e), error: true };
+}
+
+/** 失敗したら知らせる。成功したら `true`。 */
+export async function attempt(f: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await f();
+    return true;
+  } catch (e) {
+    fail(e);
+    return false;
+  }
+}
+
+// ---- フォルダ ----
+
+/** このブラウザで、手元のフォルダを読み書きできるか。 */
+export const supported = "showDirectoryPicker" in window;
+
+export async function chooseFolder() {
+  let handle: FileSystemDirectoryHandle;
+  try {
+    handle = await showDirectoryPicker({ id: "library", mode: "readwrite" });
+  } catch (e) {
+    // 選ばずに閉じたとき
+    if (e instanceof DOMException && e.name === "AbortError") return;
+    return fail(tr("folder.open_failed", { detail: reason(e) }));
+  }
+  await openFolder(handle);
+}
+
+/** 押したときの処理の中で呼ぶ。許可を求める画面が出ることがある。 */
+export async function openFolder(handle: FileSystemDirectoryHandle) {
+  await attempt(async () => {
+    const granted = await handle.requestPermission({ mode: "readwrite" });
+    if (granted === "granted") await load(handle);
+  });
+}
+
+async function load(handle: FileSystemDirectoryHandle) {
+  await closeAllTabs();
+  opening.value = true;
+  try {
+    await api.language(language.value);
+    await api.open(handle, stored.device);
+    batch(() => {
+      folder.value = handle;
+      previous.value = null;
+      scope.value = { type: "all" };
+      search.value = "";
+      sort.value = DEFAULT_SORT;
+      selected.value = [];
+      detail.value = null;
+      modal.value = null;
+      status.value = null;
+    });
+    await reload();
+    await rememberFolder(handle).catch(() => {});
+  } catch (e) {
+    fail(tr("folder.open_failed", { detail: reason(e) }));
+  } finally {
+    opening.value = false;
+  }
+}
+
+/** 起動したとき。前のフォルダを、許可が残っていればそのまま開く。 */
+export async function start() {
+  if (import.meta.env.DEV && location.search.includes("opfs")) {
+    // 画面の確認用。ブラウザの中の領域を、同期フォルダの代わりにする
+    const root = await navigator.storage.getDirectory();
+    return load(await root.getDirectoryHandle("test-library", { create: true }));
+  }
+  const handle = supported ? await lastFolder() : undefined;
+  if (!handle) return;
+  const granted = await handle.queryPermission({ mode: "readwrite" });
+  if (granted === "granted") await load(handle);
+  else previous.value = handle;
+}
+
+let lastCrash = 0;
+
+whenCrashed(async (detail) => {
+  const handle = folder.value;
+  const now = Date.now();
+  const again = now - lastCrash < CRASH_INTERVAL;
+  lastCrash = now;
+  console.error(detail);
+  batch(() => {
+    // 開いていたPDFの番号は、作り直したWorkerでは使えない
+    tabs.value = [];
+    active.value = null;
+    modal.value = null;
+  });
+  if (handle && !again) {
+    await load(handle);
+  } else {
+    folder.value = null;
+    previous.value = handle;
+  }
+  fail(tr("common.failed", { detail }));
+});
+
+effect(() => {
+  document.documentElement.lang = language.value;
+  if (folder.peek()) void api.language(language.value).then(refreshState);
+});
+
+// ---- 更新 ----
+
+let syncing = false;
+
+/** 他の端末での変更を取り込む。 */
+export async function sync() {
+  if (!folder.value || syncing) return;
+  syncing = true;
+  try {
+    for (const t of tabs.value) void t.checkFile();
+    const r = await run("sync", {});
+    if (r.error) fail(tr("folder.unreadable", { detail: r.error }));
+    if (r.changed) await reload();
+  } catch (e) {
+    fail(tr("folder.check_failed", { detail: reason(e) }));
+  } finally {
+    syncing = false;
+  }
+}
+
+const syncIfVisible = () => {
+  if (document.visibilityState === "visible") void sync();
+};
+setInterval(syncIfVisible, SYNC_INTERVAL);
+document.addEventListener("visibilitychange", syncIfVisible);
+
+export async function refreshState() {
+  const s = await run("state", {});
+  batch(() => {
+    counts.value = s.counts;
+    labels.value = s.labels;
+    marks.value = s.marks;
+  });
+}
+
+let listing = 0;
+
+/** 一覧を読み直す。続けて呼ばれたら、最後の結果だけを使う。 */
+export async function refresh() {
+  const number = ++listing;
+  const everywhere = searching.value && searchAll.value;
+  const result = await run("list", {
+    scope: everywhere ? { type: "all" } : scope.value,
+    search: search.value,
+    sort: sort.value.key,
+    ascending: sort.value.ascending,
+  });
+  if (number === listing) rows.value = result;
+}
+
+let loading = 0;
+
+export async function loadDetail() {
+  const number = ++loading;
+  const id = active.value?.paper ?? selected.value.at(-1);
+  // 消えた論文を選んでいたときは、右の欄を閉じる
+  const found = id ? await run("paper", { id }).catch(() => null) : null;
+  if (number !== loading) return;
+  detail.value = found;
+  if (found) tabs.value.find((t) => t.paper === found.paper.id)?.mergeNotes(found.notes);
+}
+
+export async function reload() {
+  await attempt(() => Promise.all([refreshState(), refresh(), loadDetail()]));
+  const { labels: l, marks: m } = counts.value;
+  const s = scope.value;
+  // 見ていたラベルやマークを、他の端末で消したとき
+  const gone =
+    (s.type === "label" && !(s.value in l) && !labels.value.some((x) => x.id === s.value)) ||
+    (s.type === "mark" && !(s.value in m) && !marks.value.some((x) => x.id === s.value));
+  if (gone) selectScope({ type: "all" });
+}
+
+/** 論文を変更して、表示を更新する。 */
+export async function change<K extends keyof Ops>(op: K, args: Ops[K][0]) {
+  await attempt(() => run(op, args));
+  await reload();
+}
+
+// ---- 一覧 ----
+
+export function selectScope(to: Scope) {
+  batch(() => {
+    activate(null);
+    scope.value = to;
+    searchAll.value = false;
+    selected.value = [];
+    detail.value = null;
+  });
+  void attempt(refresh);
+}
+
+export function setSearch(text: string) {
+  batch(() => {
+    if (!text.trim()) searchAll.value = false;
+    search.value = text;
+  });
+  void attempt(refresh);
+}
+
+/** 順、逆順、初期状態の3つを切り替える。 */
+export function sortBy(key: SortKey) {
+  // 日付と年は新しい順、文字は昇順から始める
+  const first = key !== "last_read_at" && key !== "year";
+  const now = sort.value;
+  if (now.key !== key) sort.value = { key, ascending: first };
+  else if (now.ascending === first) sort.value = { key, ascending: !first };
+  else sort.value = DEFAULT_SORT;
+  void attempt(refresh);
+}
+
+let anchor: Id | undefined;
+
+export function clickRow(row: Row, e: MouseEvent) {
+  const ids = rows.value.map((r) => r.id);
+  const [from, to] = [anchor ? ids.indexOf(anchor) : -1, ids.indexOf(row.id)];
+  if (e.shiftKey && from >= 0) {
+    selected.value = ids.slice(Math.min(from, to), Math.max(from, to) + 1);
+  } else {
+    const now = selected.value;
+    if (!(e.ctrlKey || e.metaKey)) selected.value = [row.id];
+    else if (now.includes(row.id)) selected.value = now.filter((id) => id !== row.id);
+    else selected.value = [...now, row.id];
+    anchor = row.id;
+  }
+  void loadDetail();
+}
+
+/** 一覧で1つの論文を選ぶ。 */
+export function showInList(id: Id) {
+  selectScope({ type: "all" });
+  selected.value = [id];
+  void loadDetail();
+}
+
+export async function toTrash(ids: Id[]) {
+  selected.value = [];
+  await change("trash", { ids });
+}
+
+// ---- 取り込み ----
+
+export function chooseFiles() {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.multiple = true;
+  input.accept = ".pdf,.bib,.bibtex,.ris,.json,.txt";
+  input.onchange = () => void importFiles([...(input.files ?? [])]);
+  input.click();
+}
+
+export async function importFiles(files: File[]) {
+  if (!folder.value || files.length === 0) return;
+  say(tr("import.running", { n: files.length }));
+  let [added, known] = [0, 0];
+  const problems: string[] = [];
+  const duplicates: Duplicate[] = [];
+  const fillable: Fillable[] = [];
+  for (const f of files) {
+    try {
+      const r = await api.import(f.name, await f.arrayBuffer());
+      added += r.added;
+      known += r.known;
+      // 論文のPDFの知らせには、ファイル名が入っている
+      const pdf = f.name.toLowerCase().endsWith(".pdf");
+      problems.push(...r.problems.map((p) => (pdf ? p : `${f.name}: ${p}`)));
+      if (r.duplicate) duplicates.push(r.duplicate);
+      if (r.fillable) fillable.push(r.fillable);
+    } catch (e) {
+      problems.push(`${f.name}: ${reason(e)}`);
+    }
+  }
+  reportAdded({ added, known, problems });
+  if (duplicates.length) modal.value = { type: "duplicates", list: duplicates, fillable };
+  else if (fillable.length) modal.value = { type: "references", list: fillable };
+  await reload();
+}
+
+export function reportAdded({ added, known, problems }: Imported) {
+  const parts: string[] = [];
+  if (added > 0 || (known === 0 && problems.length === 0)) {
+    parts.push(tr("import.added", { n: added }));
+  }
+  if (known > 0) parts.push(tr("import.known", { n: known }));
+  if (problems.length === 1) parts.push(problems[0]);
+  else if (problems.length) {
+    parts.push(tr("import.failed", { n: problems.length, detail: problems[0] }));
+  }
+  const text = parts.join(" / ");
+  if (problems.length) fail(text);
+  else say(text);
+}
+
+// ---- タブ ----
+
+export const activeFiles = (p: Paper) => p.files.filter((f) => !f.deleted_at);
+
+export function activate(reader: Reader | null) {
+  menu.value = null;
+  if (active.value === reader) return;
+  active.value = reader;
+  void loadDetail();
+}
+
+/** `file` は表示するPDF。なければ、開いているときはそのまま、開いていなければ本文。 */
+export async function openPaper(id: Id, file?: Id) {
+  const open = tabs.value.find((t) => t.paper === id);
+  if (open) {
+    if (file) open.showFile(file);
+    return activate(open);
+  }
+  await attempt(async () => {
+    const { paper } = await run("paper", { id });
+    // 読み込みを待つ間に、もう一度開かれたとき
+    if (tabs.value.some((t) => t.paper === id)) return;
+    if (activeFiles(paper).length === 0) return say(tr("reader.no_pdf"));
+    const reader = new Reader(paper, activeFiles(paper), file);
+    tabs.value = [...tabs.value, reader];
+    activate(reader);
+  });
+}
+
+export async function closeTab(reader: Reader) {
+  const i = tabs.value.indexOf(reader);
+  tabs.value = tabs.value.filter((t) => t !== reader);
+  if (active.value === reader) activate(tabs.value[i - 1] ?? null);
+  await reader.close();
+  // 開いた日などが変わっている
+  if (!active.value) await attempt(() => Promise.all([refresh(), refreshState()]));
+}
+
+async function closeAllTabs() {
+  const all = tabs.value;
+  batch(() => {
+    tabs.value = [];
+    active.value = null;
+  });
+  await Promise.all(all.map((t) => t.close()));
+}
+
+export function toggleSpread() {
+  spread.value = !spread.value;
+  save({ spread: spread.value });
+}
+
+/** PDFをゴミ箱に移す。開いていれば、表示もやめる。 */
+export async function trashFile(paper: Id, file: Id) {
+  const reader = tabs.value.find((t) => t.paper === paper);
+  if (reader) {
+    if (reader.files.value.length > 1) await reader.forgetFile(file);
+    else await closeTab(reader);
+  }
+  await change("delete_file", { id: paper, file });
+}
+
+// ---- コピー ----
+
+/** `html` があれば、Wordなどに貼り付けたときに斜体や太字が残る。 */
+export async function copy(plain: string, html?: string) {
+  await attempt(async () => {
+    if (!html) return navigator.clipboard.writeText(plain);
+    const blob = (text: string, type: string) => new Blob([text], { type });
+    await navigator.clipboard.write([
+      new ClipboardItem({
+        "text/plain": blob(plain, "text/plain"),
+        "text/html": blob(html, "text/html"),
+      }),
+    ]);
+  });
+}
+
+export const citationStyle = signal(stored.citationStyle ?? "american-chemical-society");
+
+export function chooseStyle(id: string) {
+  citationStyle.value = id;
+  save({ citationStyle: id });
+}
+
+/** 参考文献を、選んである書式ですぐにコピーする。 */
+export async function copyReferences() {
+  const ids = chosen.value;
+  if (ids.length === 0) return;
+  await attempt(async () => {
+    const c = await run("cite", { ids, style: citationStyle.value });
+    await copy(c.references.plain, c.references.html);
+    say(tr("cite.copied"));
+  });
+}
+
+export async function openSettings() {
+  await attempt(async () => {
+    modal.value = { type: "settings", form: await run("settings", {}) };
+  });
+}

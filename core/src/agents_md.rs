@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 pub static CONTENT: LazyLock<String> =
     LazyLock::new(|| include_str!("agents_template.md").replace("{{SCHEMA}}", SCHEMA.trim()));
 
-#[cfg(feature = "native")]
+#[cfg(feature = "library")]
 use crate::cache::SCHEMA;
-#[cfg(not(feature = "native"))]
-const SCHEMA: &str = "-- cache.sqliteはデスクトップ版にだけあります";
+#[cfg(not(feature = "library"))]
+const SCHEMA: &str = "";

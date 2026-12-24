@@ -4,11 +4,16 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["engine"]
+# pdfiumを読み込んで動かす部分。Web版では使わない。
+engine = ["dep:async-trait", "dep:futures-channel", "dep:pdfium-render"]
+
 [dependencies]
-papermagi-core = { path = "../core" }
-async-trait = "0.1"
-futures-channel = "0.3"
-pdfium-render = { version = "0.9.8", default-features = false, features = ["pdfium_latest", "thread_safe"] }
+papermagi-core = { path = "../core", default-features = false }
+async-trait = { version = "0.1", optional = true }
+futures-channel = { version = "0.3", optional = true }
+pdfium-render = { version = "0.9.8", default-features = false, features = ["pdfium_latest", "thread_safe"], optional = true }
 regex = "1"
 rust-i18n = "4.2"
 thiserror = "2"

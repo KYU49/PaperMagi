@@ -7,7 +7,8 @@
 
 - 最初に `python tools/fetch_pdfium.py` を実行する（`papermagi-pdf` のテストに必要）
 - デスクトップ版: `cargo run -p papermagi-desktop -- <試験用フォルダ>`。Rust 1.100以降が必要。`cargo test` の対象には入らないので、変更したら `cargo clippy -p papermagi-desktop -- -D warnings` も実行し、画面で確かめる
-- Web版向けの確認: `cargo check -p papermagi-core --no-default-features --target wasm32-unknown-unknown`
+- Web版: `python tools/build_web.py --dev` でRustの部分を作り、`cd web/app && npm run dev` で開く（http://127.0.0.1:5180/ 。`?opfs` を付けると、フォルダの代わりにブラウザの中の `test-library` を使う）。wasm32に対応したclangが必要（Android NDKのものを自動で探す）
+- Web版向けの確認: `cargo check -p papermagi-core --no-default-features --target wasm32-unknown-unknown`、`cd web/app && npm run check`。`core`、`pdf`、`web` を変えたら `build_web.py` も通す
 - **GitHub Actionsを使わない。** 使用量を節約するため、テストは手元で実行する。`.github/workflows` を追加しない。
 - 書誌取得の確認には、DOI `10.1038/nature12373` を使う。
 
@@ -28,5 +29,5 @@
 - 「正本」という語は使わない（多義的なため）。「元データ」などと書く。
 - 仕様に関わる決定をしたら `docs/decisions/` に追加する。
 - UIのスレッドで時間のかかる処理をしない。`Workspace::run` か `Session::spawn` で別のスレッドに渡す。
-- **同じ機能のUI部品は共通化する。** 新しい部品を作る前に `desktop/src/ui.rs` を確認し、同じ役割のもの（ボタン、一覧の行、タブ、入力欄、ダイアログなど）があれば使うか広げる。色は `desktop/src/theme.rs`、寸法は `ui.rs` で定義し、画面ごとに書かない。
-- **画面とエラーの文言をコードに直接書かない。** `locales/ja.toml` と `en.toml` の両方に足し、画面では `tr!`、それ以外では `t!` を使う（揃っていなければ `cargo test` が失敗する）。CLIとログは日本語のままでよい。ほかの言語は `tools/translate_locales.py` で訳す（`docs/decisions/0008-languages.md`）。
+- **同じ機能のUI部品は共通化する。** 新しい部品を作る前に `desktop/src/ui.rs` を確認し、同じ役割のもの（ボタン、一覧の行、タブ、入力欄、ダイアログなど）があれば使うか広げる。色は `desktop/src/theme.rs`、寸法は `ui.rs` で定義し、画面ごとに書かない。Web版は `web/app/src/ui.tsx` と `styles.css`。画面を変えるときは、両方を合わせる。
+- **画面とエラーの文言をコードに直接書かない。** `locales/ja.toml` と `en.toml` の両方に足し、画面では `tr!`（Web版は `tr`）、それ以外では `t!` を使う（揃っていなければ `cargo test` が失敗する）。CLIとログは日本語のままでよい。ほかの言語は `tools/translate_locales.py` で訳す（`docs/decisions/0008-languages.md`）。

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "pdf", "cli", "mcp", "desktop"]
+members = ["core", "pdf", "cli", "mcp", "desktop", "web"]
 # Rust 1.99以前やGUIのない環境でも、coreとcliだけを普通にビルドできるようにする
 default-members = ["core", "pdf", "cli", "mcp"]
 

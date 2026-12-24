@@ -52,3 +52,9 @@
 - [x] 本文の翻訳、翻訳モデルのダウンロード、llama-serverの起動（`decisions/0016-translation.md`）
 - [ ] 翻訳の確認: いろいろな雑誌の論文での段落の切り出し、macOSとLinux、2Bと8Bのモデル
 - [ ] AIチャットに使うモデルのダウンロードと起動
+
+## Phase 4: Web版
+
+- [x] PC版のChromeとEdgeで動くWeb版（`decisions/0017-web.md`）。論文の整理、検索、PDFの表示、注釈、引用、取り込み、訳文の表示
+- [ ] Web版の確認: 実際の同期フォルダ、EdgeとmacOSのChrome
+- [ ] Android版

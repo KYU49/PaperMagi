@@ -11,6 +11,7 @@ use citeprocx::{
     StyleFile, Weight,
 };
 use rust_i18n::t;
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use unicode_normalization::UnicodeNormalization;
@@ -61,7 +62,7 @@ const LOCALES: [&[u8]; 7] = [
     include_bytes!("../assets/csl/fr-FR.xml"),
 ];
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct StyleInfo {
     /// 設定に保存する名前。
     pub id: String,

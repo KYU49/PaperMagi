@@ -2,13 +2,19 @@
 //!
 //! pdfiumはスレッドをまたいで使えないので、専用の1スレッドに閉じ込め、[`PdfEngine`] から
 //! メッセージで依頼する。UIのスレッドを止めない。
+//!
+//! Web版では、pdfiumをJavaScriptから動かすので `engine` を無効にし、検索や選択だけを使う。
 
+#[cfg(feature = "engine")]
 mod engine;
+mod page;
 pub mod paragraphs;
 pub mod search;
 pub mod select;
 
-pub use engine::{Bitmap, DocumentInfo, OpenDocument, OutlineItem, PageSize, PdfEngine};
+#[cfg(feature = "engine")]
+pub use engine::{Bitmap, DocumentInfo, OpenDocument, PdfEngine};
+pub use page::{OutlineItem, PageSize, plain_text};
 
 use rust_i18n::t;
 use thiserror::Error;

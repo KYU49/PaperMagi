@@ -19,6 +19,20 @@ Linuxでは、`libxkbcommon-dev` `libxkbcommon-x11-dev` `libwayland-dev` `libfon
 
 [llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b13368)（b13368で確認）をダウンロードして展開し、設定の「翻訳」で `llama-server` の場所を選びます。翻訳モデル（PLaMo 3 Translate）は同じ画面からダウンロードできます。自分で用意したGGUFファイルを使うときは、入っているフォルダを「モデルの保存先」に指定します。
 
+## Web版を動かす
+
+デスクトップ版と同じ同期フォルダを、PC版のChromeかEdgeで開けます。AIチャットと翻訳の実行はできません（デスクトップ版で作った訳文は表示できます）。
+
+ビルドには、Rust、Python、Node.jsと、wasm32に対応したclang（LLVMかAndroid NDK）が必要です。
+
+```sh
+rustup target add wasm32-unknown-unknown
+python tools/build_web.py --out papermagi-web
+python papermagi-web/serve_web.py    # 自分のPCの中だけで配り、ブラウザで開く
+```
+
+`papermagi-web/files` は静的なファイルだけなので、HTTPSのWebサイトに置いても動きます。論文のデータがそのサイトに送られることはありません。
+
 ## コマンドで試す
 
 Rust 1.94以降で動きます。

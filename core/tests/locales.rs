@@ -52,19 +52,29 @@ fn every_language_matches_japanese() {
 #[test]
 fn every_key_in_code_exists() {
     let ja = &load()["ja"];
-    let key = regex::Regex::new(r#"\btr?!\(\s*"([a-z_]+\.[a-z_]+)""#).unwrap();
+    let key = regex::Regex::new(r#"\b(?:tr?!|tr)\(\s*"([a-z_]+\.[a-z_]+)""#).unwrap();
     let mut used = BTreeSet::new();
-    let mut dirs: Vec<std::path::PathBuf> = ["core/src", "pdf/src", "desktop/src"]
-        .iter()
-        .map(|d| concat!(env!("CARGO_MANIFEST_DIR"), "/../").to_owned() + d)
-        .map(Into::into)
-        .collect();
+    let mut dirs: Vec<std::path::PathBuf> = [
+        "core/src",
+        "pdf/src",
+        "desktop/src",
+        "web/src",
+        "web/app/src",
+    ]
+    .iter()
+    .map(|d| concat!(env!("CARGO_MANIFEST_DIR"), "/../").to_owned() + d)
+    .map(Into::into)
+    .collect();
     while let Some(dir) = dirs.pop() {
         for e in std::fs::read_dir(dir).unwrap() {
             let path = e.unwrap().path();
-            if path.is_dir() {
+            // `web/app/src/worker/pkg` は、ビルドで作られるもの
+            if path.is_dir() && !path.ends_with("worker/pkg") {
                 dirs.push(path);
-            } else if path.extension().is_some_and(|e| e == "rs") {
+            } else if path
+                .extension()
+                .is_some_and(|e| e == "rs" || e == "ts" || e == "tsx")
+            {
                 let code = std::fs::read_to_string(&path).unwrap();
                 used.extend(key.captures_iter(&code).map(|c| c[1].to_owned()));
             }

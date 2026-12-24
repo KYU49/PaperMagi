@@ -6,9 +6,11 @@ rust-version.workspace = true
 
 [features]
 default = ["native"]
-# Desktop向け: ローカルFS、SQLiteキャッシュ、HTTP通信。
-# Web (wasm32) では無効にし、同じTraitの別実装を差し込む。
-native = ["dep:rusqlite", "dep:reqwest", "dep:dirs", "dep:trash"]
+# Desktop向け: ローカルFS、HTTP通信、OSのゴミ箱。
+# Web (wasm32) では無効にし、同じTraitの別実装（`web/`）を差し込む。
+native = ["library", "dep:reqwest", "dep:dirs", "dep:trash"]
+# 一覧・検索・取り込みなどの操作（`library`）。Web版でも使う。
+library = ["dep:rusqlite"]
 
 [dependencies]
 async-lock = "3"

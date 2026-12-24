@@ -59,7 +59,7 @@ impl fmt::Display for Error {
     }
 }
 
-#[cfg(feature = "native")]
+#[cfg(feature = "library")]
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
         Error::Cache(e.to_string())
