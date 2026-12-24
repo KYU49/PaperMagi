@@ -1,0 +1,303 @@
+//! 書誌情報からPDFのファイル名を作る。
+//!
+//! 書式は `{title}` などの項目と、`[...]` で囲んだ省略できる部分からなる。`[...]` の中の項目が
+//! 1つでも空なら、その部分を丸ごと省く（例: `[{year}_]{title}` は、年が不明なら `題名` だけになる）。
+//!
+//! ファイル名は見やすさのためのもので、PDFの識別には使わない。識別には `PaperFile::id` を使う。
+
+use crate::{
+    Error, Result,
+    model::{Biblio, FileRole},
+};
+use unicode_normalization::UnicodeNormalization;
+use uuid::Uuid;
+
+pub const PRESETS: &[(&str, &str)] = &[
+    ("year-journal-title", "[{year}_][{journal}_]{title}"),
+    ("title-year-journal", "{title}[_{year}][_{journal}]"),
+    ("author-year-title", "[{author}_][{year}_]{title}"),
+    (
+        "author-year-journal-title",
+        "[{author}_][{year}_][{journal}_]{title}",
+    ),
+];
+
+pub const DEFAULT_TEMPLATE: &str = PRESETS[0].1;
+
+/// 名前の長さの上限。Windowsのパス全体の制限（260文字）と、Linuxのファイル名の制限（255バイト）に、
+/// フォルダ名や拡張子、重複を避ける文字列が加わっても収まる値にする。
+const MAX_CHARS: usize = 120;
+const MAX_BYTES: usize = 200;
+
+const FIELDS: &[&str] = &[
+    "title", "year", "journal", "author", "authors", "volume", "issue", "page", "doi", "pmid",
+];
+
+/// プリセット名なら書式に置き換え、書式として正しいか確かめる。
+pub fn resolve_template(input: &str) -> Result<String> {
+    let t = PRESETS
+        .iter()
+        .find(|(name, _)| *name == input)
+        .map_or(input, |(_, t)| t);
+    parse(t)?;
+    Ok(t.to_owned())
+}
+
+enum Part {
+    Text(String),
+    Field(String),
+    Optional(Vec<Part>),
+}
+
+fn parse(template: &str) -> Result<Vec<Part>> {
+    let bad = |m: String| Error::Invalid(format!("ファイル名の書式が正しくありません: {m}"));
+    let mut out = vec![];
+    let mut group: Option<Vec<Part>> = None;
+    let mut chars = template.chars();
+    let mut has_field = false;
+    while let Some(c) = chars.next() {
+        let part = match c {
+            '{' => {
+                let name: String = chars.by_ref().take_while(|c| *c != '}').collect();
+                if !FIELDS.contains(&name.as_str()) {
+                    return Err(bad(format!(
+                        "{{{name}}} は使えません（使える項目: {}）",
+                        FIELDS.join(", ")
+                    )));
+                }
+                has_field = true;
+                Part::Field(name)
+            }
+            '[' if group.is_none() => {
+                group = Some(vec![]);
+                continue;
+            }
+            ']' if group.is_some() => Part::Optional(group.take().unwrap_or_default()),
+            '[' | ']' | '}' => return Err(bad(format!("{c} の対応が取れていません"))),
+            c => Part::Text(c.to_string()),
+        };
+        group.as_mut().unwrap_or(&mut out).push(part);
+    }
+    if group.is_some() {
+        return Err(bad("[ が閉じられていません".into()));
+    }
+    if !has_field {
+        return Err(bad("{title} などの項目を1つ以上入れてください".into()));
+    }
+    Ok(out)
+}
+
+fn field(name: &str, b: &Biblio, title_chars: usize) -> String {
+    let opt = |s: &Option<String>| s.clone().unwrap_or_default();
+    let family = |a: &crate::model::Author| a.family.clone().unwrap_or_else(|| a.display());
+    let raw = match name {
+        "title" => b.title.clone(),
+        "year" => b.issued.map(|d| d.year.to_string()).unwrap_or_default(),
+        "journal" => opt(&b.container_title),
+        "author" => b.authors.first().map(family).unwrap_or_default(),
+        "authors" => match b.authors.as_slice() {
+            [] => String::new(),
+            [a] => family(a),
+            [a, b] => format!("{}, {}", family(a), family(b)),
+            [a, ..] => format!("{} et al", family(a)),
+        },
+        "volume" => opt(&b.volume),
+        "issue" => opt(&b.issue),
+        "page" => opt(&b.page),
+        "doi" => opt(&b.doi),
+        _ => opt(&b.pmid),
+    };
+    let s = sanitize(&raw);
+    if name == "title" {
+        cut(&s, title_chars)
+    } else {
+        cut(&s, 60)
+    }
+}
+
+/// WindowsやクラウドのフォルダでOSごとに使えない文字を置き換え、空白をそろえる。
+fn sanitize(s: &str) -> String {
+    let s: String = s
+        .nfc()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect();
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn cut(s: &str, max: usize) -> String {
+    s.chars()
+        .take(max)
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
+}
+
+fn render(parts: &[Part], b: &Biblio, title_chars: usize) -> (String, bool) {
+    let mut out = String::new();
+    let mut complete = true;
+    for p in parts {
+        match p {
+            Part::Text(t) => out.push_str(t),
+            Part::Field(name) => {
+                let v = field(name, b, title_chars);
+                complete &= !v.is_empty();
+                out.push_str(&v);
+            }
+            Part::Optional(inner) => {
+                if let (s, true) = render(inner, b, title_chars) {
+                    out.push_str(&s);
+                }
+            }
+        }
+    }
+    (out, complete)
+}
+
+/// 拡張子を除いたファイル名。長すぎるときは、年や誌名が消えないように題名を縮める。
+pub fn stem(template: &str, biblio: &Biblio, role: FileRole) -> Result<String> {
+    let parts = parse(template)?;
+    let suffix = if role == FileRole::Supporting {
+        "_SI"
+    } else {
+        ""
+    };
+    let fits = |s: &str| {
+        s.chars().count() + suffix.len() <= MAX_CHARS && s.len() + suffix.len() <= MAX_BYTES
+    };
+    let mut title_chars = MAX_CHARS;
+    let mut name = render(&parts, biblio, title_chars).0;
+    while !fits(&name) && title_chars > 10 {
+        title_chars -= 1;
+        name = render(&parts, biblio, title_chars).0;
+    }
+    while !fits(&name) {
+        name.pop();
+    }
+    // 書式に直接書かれた文字も含めて、もう一度確かめる。先頭の「.」は隠しファイルになる
+    let name = sanitize(&name);
+    let name = name
+        .trim_start_matches(['.', ' ', '_'])
+        .trim_end_matches(['.', ' ', '_']);
+    let name = if name.is_empty() { "untitled" } else { name };
+    let base = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_uppercase();
+    let reserved = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (base.len() == 4
+            && (base.starts_with("COM") || base.starts_with("LPT"))
+            && base.ends_with(|c: char| c.is_ascii_digit()));
+    Ok(format!("{}{name}{suffix}", if reserved { "_" } else { "" }))
+}
+
+/// 同じ名前のPDFがあるときの名前。連番だと端末ごとに違う結果になりうるので、IDの一部を付ける。
+pub fn disambiguated(stem: &str, file_id: Uuid) -> String {
+    format!("{stem}_{}", &file_id.simple().to_string()[24..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Author, IssuedDate};
+
+    fn biblio() -> Biblio {
+        Biblio {
+            title: "siRNA: what's next?".into(),
+            authors: vec![Author {
+                family: Some("山田".into()),
+                ..Default::default()
+            }],
+            container_title: Some("Nature".into()),
+            issued: Some(IssuedDate {
+                year: 2024,
+                month: None,
+                day: None,
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn name(template: &str, b: &Biblio) -> String {
+        stem(&resolve_template(template).unwrap(), b, FileRole::Main).unwrap()
+    }
+
+    #[test]
+    fn renders_presets() {
+        let b = biblio();
+        assert_eq!(
+            name("year-journal-title", &b),
+            "2024_Nature_siRNA- what's next-"
+        );
+        assert_eq!(
+            name("title-year-journal", &b),
+            "siRNA- what's next-_2024_Nature"
+        );
+        assert_eq!(
+            name("author-year-title", &b),
+            "山田_2024_siRNA- what's next-"
+        );
+        assert_eq!(
+            stem("{title}", &b, FileRole::Supporting).unwrap(),
+            "siRNA- what's next-_SI"
+        );
+    }
+
+    #[test]
+    fn omits_missing_parts() {
+        let b = Biblio {
+            title: "T".into(),
+            ..Default::default()
+        };
+        for (preset, _) in PRESETS {
+            assert_eq!(name(preset, &b), "T", "{preset}");
+        }
+        assert_eq!(name("{doi}", &b), "untitled");
+    }
+
+    #[test]
+    fn shortens_title_but_keeps_the_rest() {
+        for title in ["very long title ".repeat(30), "とても長い題名".repeat(30)] {
+            let n = name("title-year-journal", &Biblio { title, ..biblio() });
+            assert!(n.ends_with("_2024_Nature"), "{n}");
+            assert!(n.chars().count() <= MAX_CHARS && n.len() <= MAX_BYTES);
+        }
+    }
+
+    #[test]
+    fn avoids_names_windows_rejects() {
+        let t = |s: &str| {
+            name(
+                "{title}",
+                &Biblio {
+                    title: s.into(),
+                    ..Default::default()
+                },
+            )
+        };
+        assert_eq!(t("CON"), "_CON");
+        assert_eq!(t("../etc/passwd"), "-etc-passwd");
+        assert_eq!(t("End of story..."), "End of story");
+    }
+
+    #[test]
+    fn rejects_bad_templates() {
+        for t in [
+            "{foo}",
+            "[{title}",
+            "{title}]",
+            "[[{title}]]",
+            "fixed",
+            "",
+            "{title",
+        ] {
+            // 閉じていない `{title` は、末尾までを項目名として読めるので許す
+            assert_eq!(resolve_template(t).is_ok(), t == "{title", "{t}");
+        }
+    }
+}

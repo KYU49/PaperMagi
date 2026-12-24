@@ -15,6 +15,7 @@
 
 pub mod agents_md;
 pub mod error;
+pub mod filename;
 pub mod identifiers;
 pub mod metadata;
 pub mod model;

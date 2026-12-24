@@ -17,6 +17,9 @@ $papermagi import paper.pdf             # PDFを取り込む
 $papermagi add 10.1038/nature12373      # DOIかPMIDで登録する
 $papermagi list "siRNA 送達"            # 一覧と全文検索
 $papermagi label <論文のID> RNA/siRNA   # ラベルを付ける
+$papermagi filename                     # PDFの名前の書式とプリセットを見る
+$papermagi filename title-year-journal  # 書式を変える
+$papermagi rename-pdfs                  # 既存のPDFの変更予定を見る（--apply で実行）
 ```
 
 ## 開発

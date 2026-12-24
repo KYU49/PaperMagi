@@ -187,13 +187,14 @@ pub enum FileRole {
 
 /// 論文に紐付くPDF。
 ///
-/// PDFには注釈を書き込むので、内容のハッシュは変わっていく。ファイル名には変わらない `id` を使い、
-/// ハッシュは重複検知にだけ使う（`docs/decisions/0003-pdf-identity.md`）。
+/// PDFには注釈を書き込むので、内容のハッシュは変わっていく。参照には変わらない `id` を使い、
+/// ハッシュは重複検知と、名前が変わったPDFを探すことにだけ使う（`docs/decisions/0003-pdf-identity.md`）。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PaperFile {
     pub id: Uuid,
     pub role: FileRole,
-    /// 同期フォルダ内のパス（`pdfs/<id>.pdf`）。
+    /// 同期フォルダ内のパス。名前は書誌情報から作るので、変わることがある。
+    /// 名前の変更だけが先に同期されることもあるので、読むときは `Library::locate_pdf` を通す。
     pub path: String,
     pub original_name: String,
     /// **取り込んだ時点**のSHA-256。注釈を書き込んでも更新しない。
@@ -409,6 +410,19 @@ pub struct ReadingPosition {
     pub y: f32,
     pub zoom: f32,
     pub updated_at: Timestamp,
+}
+
+/// 全端末で共有する設定（`settings.json`）。
+///
+/// PDFの名前の書式を端末ごとに変えられると、端末どうしで名前を付け替え合うので、同期する。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SharedSettings {
+    #[serde(default = "schema_version")]
+    pub schema_version: u32,
+    pub pdf_filename_template: String,
+    pub updated_at: Timestamp,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 /// 同期フォルダそのものの情報（`library.json`）。

@@ -19,9 +19,10 @@
 | `annotations/<paper_id>.json` | ハイライトとメモ |
 | `translations/<paper_id>.ja.txt` | 日本語訳（翻訳した論文だけ） |
 | `labels.json` | ラベルの階層。`papers` の `label_ids` から参照する |
-| `pdfs/<file_id>.pdf` | PDF本体。`papers` の `files[].path` から参照する |
+| `pdfs/*.pdf` | PDF本体。名前は書誌情報から作るので変わる。`papers` の `files[].path` から参照する |
 | `state/<device_id>/<paper_id>.json` | 端末ごとの閲覧位置 |
 | `library.json` | ライブラリのID |
+| `settings.json` | 全端末で共有する設定（PDFの名前の書式など） |
 | `conflicts/` | 統合済みの競合ファイルの控え。無視してよい |
 
 `paper_id` と `file_id` はUUIDです。

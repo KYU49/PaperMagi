@@ -140,6 +140,19 @@ impl StorageBackend for LocalFsBackend {
         }
     }
 
+    async fn rename(&self, from: &RelPath, to: &RelPath) -> Result<()> {
+        // WindowsとmacOSは大文字と小文字を区別しないので、その違いだけの変更では「すでにある」と
+        // 判定されてしまう。同じファイルなので許す
+        let case_only = from.as_str().to_lowercase() == to.as_str().to_lowercase();
+        if !case_only && self.abs(to).exists() {
+            return Err(Error::Io {
+                path: to.to_string(),
+                message: "同じ名前のファイルがあります".into(),
+            });
+        }
+        fs::rename(self.abs(from), self.abs(to)).map_err(|e| io(from, e))
+    }
+
     async fn remove(&self, path: &RelPath) -> Result<()> {
         match fs::remove_file(self.abs(path)) {
             Err(e) if e.kind() != ErrorKind::NotFound => Err(io(path, e)),

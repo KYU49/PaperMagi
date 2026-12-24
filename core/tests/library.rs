@@ -365,3 +365,160 @@ async fn corrupted_cache_is_rebuilt() {
             .is_empty()
     );
 }
+
+fn pdf_names(s: &[papermagi_core::storage::FileMeta]) -> Vec<String> {
+    let mut v: Vec<String> = s.iter().map(|m| m.path.file_name().to_owned()).collect();
+    v.sort();
+    v
+}
+
+async fn names(s: &Arc<dyn StorageBackend>) -> Vec<String> {
+    pdf_names(&s.list_files(&layout::dir(layout::PDFS)).await.unwrap())
+}
+
+async fn set_biblio(lib: &Library, id: Uuid, title: &str, year: i32) -> Paper {
+    lib.update_paper(id, |p| {
+        p.biblio.title = title.into();
+        p.biblio.container_title = Some("Nature".into());
+        p.biblio.issued = Some(IssuedDate {
+            year,
+            month: None,
+            day: None,
+        });
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn pdf_name_follows_biblio_and_template() {
+    let s = memory();
+    let lib = device(&s).await;
+    let p = import(&lib, "paper.pdf").await;
+    assert_eq!(names(&s).await, ["paper.pdf"]);
+    // 書誌情報を直すと、名前も変わる
+    let p = set_biblio(&lib, p.id, "Delivery: a review", 2024).await;
+    assert_eq!(names(&s).await, ["2024_Nature_Delivery- a review.pdf"]);
+    assert_eq!(
+        lib.read_pdf(&p.files[0]).await.unwrap().1,
+        PdfChange::Unmodified
+    );
+
+    // 書式を変えても、適用するまで既存の名前は変わらない
+    assert!(lib.set_filename_template("{nothing}").await.is_err());
+    lib.set_filename_template("title-year-journal")
+        .await
+        .unwrap();
+    assert_eq!(lib.rename_all_pdfs(true).await.unwrap().0.len(), 1);
+    assert_eq!(names(&s).await, ["2024_Nature_Delivery- a review.pdf"]);
+    lib.rename_all_pdfs(false).await.unwrap();
+    assert_eq!(names(&s).await, ["Delivery- a review_2024_Nature.pdf"]);
+    assert!(lib.rename_all_pdfs(false).await.unwrap().0.is_empty());
+    // 別の端末でも、同じ書式を使い、同じPDFを開ける
+    let b = device(&s).await;
+    assert!(b.rename_all_pdfs(true).await.unwrap().0.is_empty());
+    let q = b.repository().paper(p.id).await.unwrap();
+    b.read_pdf(&q.files[0]).await.unwrap();
+}
+
+#[tokio::test]
+async fn same_names_do_not_overwrite() {
+    let s = memory();
+    let lib = device(&s).await;
+    let a = import(&lib, "scan_red.pdf").await;
+    let b = import(&lib, "scan_blue.pdf").await;
+    let a = set_biblio(&lib, a.id, "Same", 2024).await;
+    let b = set_biblio(&lib, b.id, "SAME", 2024).await;
+    assert_eq!(names(&s).await.len(), 2);
+    for p in [&a, &b] {
+        assert_eq!(
+            lib.read_pdf(&p.files[0]).await.unwrap().1,
+            PdfChange::Unmodified
+        );
+    }
+    // 保存を繰り返しても、名前を付け替え合わない
+    let before = names(&s).await;
+    for p in [&a, &b, &a] {
+        lib.set_favorite(p.id, true).await.unwrap();
+        lib.set_favorite(p.id, false).await.unwrap();
+    }
+    assert_eq!(names(&s).await, before);
+    // 1つの論文にある複数のSupportingも重ならない
+    let c = lib
+        .prepare_import(fixture("paper.pdf"), "x.pdf", None)
+        .await
+        .unwrap();
+    let d = lib
+        .prepare_import(fixture("japanese.pdf"), "y.pdf", None)
+        .await
+        .unwrap();
+    for x in [c, d] {
+        let to = ImportAction::AttachTo {
+            paper_id: a.id,
+            role: FileRole::Supporting,
+        };
+        lib.commit_import(x, to).await.unwrap();
+    }
+    assert_eq!(names(&s).await.len(), 4);
+    lib.set_filename_template("{year}").await.unwrap();
+    assert!(lib.rename_all_pdfs(false).await.unwrap().1.is_empty());
+    assert_eq!(names(&s).await.len(), 4);
+    let a = lib.repository().paper(a.id).await.unwrap();
+    for f in &a.files {
+        assert_eq!(lib.read_pdf(f).await.unwrap().1, PdfChange::Unmodified);
+    }
+}
+
+#[tokio::test]
+async fn finds_pdf_renamed_outside_the_app() {
+    let s = memory();
+    let lib = device(&s).await;
+    let p = import(&lib, "paper.pdf").await;
+    import(&lib, "scan_red.pdf").await;
+    // 利用者がフォルダ上で名前を変え、さらに他のアプリで注釈も付けた
+    let moved = RelPath::new("pdfs/my favorite.pdf").unwrap();
+    s.remove(&RelPath::new(p.files[0].path.clone()).unwrap())
+        .await
+        .unwrap();
+    s.write_atomic(&moved, &fixture("annotated_mupdf.pdf"))
+        .await
+        .unwrap();
+    assert_eq!(
+        lib.read_pdf(&p.files[0]).await.unwrap().1,
+        PdfChange::AnnotationsOnly
+    );
+    lib.rename_all_pdfs(false).await.unwrap();
+    assert_eq!(names(&s).await, ["paper.pdf", "scan_red.pdf"]);
+}
+
+#[tokio::test]
+async fn merged_papers_share_renamed_pdf() {
+    let s = memory();
+    let lib = device(&s).await;
+    let a = import(&lib, "paper.pdf").await;
+    let b = import(&lib, "scan_red.pdf").await;
+    lib.merge_papers(a.id, b.id).await.unwrap();
+    set_biblio(&lib, a.id, "Renamed", 2024).await;
+    // 統合元を戻しても、名前が変わったPDFを開ける
+    let b = lib.restore(b.id).await.unwrap();
+    assert_eq!(
+        lib.read_pdf(&b.files[0]).await.unwrap().1,
+        PdfChange::Unmodified
+    );
+    lib.trash(b.id).await.unwrap();
+    lib.purge(b.id).await.unwrap();
+    assert_eq!(names(&s).await.len(), 2);
+}
+
+#[tokio::test]
+async fn local_rename_does_not_overwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = LocalFsBackend::new(dir.path()).unwrap();
+    let p = |n: &str| RelPath::new(n).unwrap();
+    s.write_atomic(&p("a"), b"1").await.unwrap();
+    s.write_atomic(&p("b"), b"2").await.unwrap();
+    assert!(s.rename(&p("a"), &p("b")).await.is_err());
+    s.rename(&p("a"), &p("A")).await.unwrap();
+    assert_eq!(s.read(&p("A")).await.unwrap(), b"1");
+    assert_eq!(s.read(&p("b")).await.unwrap(), b"2");
+}

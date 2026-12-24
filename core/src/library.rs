@@ -6,6 +6,7 @@
 use crate::{
     Error, Result, agents_md,
     cache::{Cache, DuplicateReason, ListQuery, PaperRow},
+    filename,
     identifiers::{self, Identifier},
     metadata::{self, HttpClient},
     model::*,
@@ -80,6 +81,15 @@ pub enum PdfChange {
     AnnotationsOnly,
     /// ページの内容が変わっている。別のPDFに差し替えられた可能性がある。
     ContentChanged,
+}
+
+/// PDFの名前の変更（予定または結果）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rename {
+    pub paper_id: Uuid,
+    pub file_id: Uuid,
+    pub from: RelPath,
+    pub to: RelPath,
 }
 
 impl Library {
@@ -322,12 +332,159 @@ impl Library {
     }
 
     async fn save_paper(&self, paper: &mut Paper) -> Result<()> {
+        // 他のアプリでPDFを開いていると、Windowsでは名前を変えられない。書誌情報の保存まで
+        // 失敗させず、古い名前のまま保存する。次に保存するときか `rename_all_pdfs` で再び試す
+        let _ = self.rename_pdfs(paper).await;
+        self.write_paper(paper).await
+    }
+
+    async fn write_paper(&self, paper: &mut Paper) -> Result<()> {
         paper.updated_at = touch(paper.updated_at);
         let meta = self
             .repo
             .write_json(&layout::paper(paper.id), paper)
             .await?;
         self.reflect(vec![meta], vec![]).await
+    }
+
+    // ---- PDFの名前 ----
+
+    /// 書誌情報に合う、他のPDFと重ならない名前を決める。`current` が条件を満たせばそのまま返す。
+    async fn choose_name(
+        &self,
+        template: &str,
+        paper: &Paper,
+        role: FileRole,
+        file_id: Uuid,
+        current: Option<&RelPath>,
+    ) -> Result<RelPath> {
+        let stem = filename::stem(template, &paper.biblio, role)?;
+        let plain = layout::pdf(&stem)?;
+        let unique = layout::pdf(&filename::disambiguated(&stem, file_id))?;
+        if let Some(c) = current.filter(|c| **c == plain || **c == unique) {
+            return Ok(c.clone());
+        }
+        // 大文字と小文字だけが違う名前も、WindowsとmacOSでは同じファイルになる
+        let same = |p: &str| p.to_lowercase() == plain.as_str().to_lowercase();
+        let registered = self.cache().pdf_paths()?;
+        let taken = registered.iter().any(|(id, _, path)| *id != file_id && same(path))
+            // 同じ論文の、名前を決めたばかりでまだ保存していないPDF
+            || paper.active_files().any(|f| f.id != file_id && same(&f.path))
+            // 他の端末から届いたばかりで、まだ登録されていないPDF
+            || (!current.is_some_and(|c| same(c.as_str()))
+                && self.repo.storage().metadata(&plain).await?.is_some());
+        Ok(if taken { unique } else { plain })
+    }
+
+    /// 論文のPDFの名前を書誌情報に合わせ、`paper` にも反映する。JSONはまだ書かない。
+    async fn rename_pdfs(&self, paper: &mut Paper) -> Result<Vec<Rename>> {
+        self.plan_renames(paper, false).await
+    }
+
+    async fn plan_renames(&self, paper: &mut Paper, dry_run: bool) -> Result<Vec<Rename>> {
+        let mut plan = vec![];
+        // 統合済みの論文は統合先とPDFを共有しているので、名前は統合先に合わせる
+        if paper.merged_into.is_some() || paper.active_files().next().is_none() {
+            return Ok(plan);
+        }
+        let template = self.repo.settings().await?.pdf_filename_template;
+        for i in 0..paper.files.len() {
+            let f = paper.files[i].clone();
+            if f.deleted_at.is_some() {
+                continue;
+            }
+            let Some(from) = self.locate_pdf(&f).await? else {
+                continue;
+            };
+            let to = self
+                .choose_name(&template, paper, f.role, f.id, Some(&from))
+                .await?;
+            if from != to && !dry_run {
+                self.repo.storage().rename(&from, &to).await?;
+            }
+            // 場所は正しくてもJSONに古い名前が残っていることがあるので、比べるのは記録のほう
+            if f.path != to.as_str() {
+                paper.files[i].path = to.to_string();
+                plan.push(Rename {
+                    paper_id: paper.id,
+                    file_id: f.id,
+                    from,
+                    to,
+                });
+            }
+        }
+        Ok(plan)
+    }
+
+    /// PDFの名前の書式を変える（プリセット名か書式）。既存のPDFには [`Self::rename_all_pdfs`] で適用する。
+    pub async fn set_filename_template(&self, template: &str) -> Result<SharedSettings> {
+        let template = filename::resolve_template(template)?;
+        let mut settings = self.repo.settings().await?;
+        if settings.pdf_filename_template != template {
+            settings.pdf_filename_template = template;
+            settings.updated_at = touch(settings.updated_at);
+            self.repo.write_json(&layout::settings(), &settings).await?;
+        }
+        Ok(settings)
+    }
+
+    /// 今の書式に合わないPDFの名前をすべて変える。`dry_run` なら予定だけを返す。
+    /// 変えられなかったPDF（他のアプリで開いているなど）はエラーとして返し、残りを続ける。
+    pub async fn rename_all_pdfs(&self, dry_run: bool) -> Result<(Vec<Rename>, Vec<Error>)> {
+        let ids: BTreeSet<Uuid> = self
+            .cache()
+            .pdf_paths()?
+            .into_iter()
+            .map(|(_, paper, _)| paper)
+            .collect();
+        let (mut done, mut errors) = (vec![], vec![]);
+        for id in ids {
+            let result = async {
+                let mut paper = self.repo.paper(id).await?;
+                let renamed = self.plan_renames(&mut paper, dry_run).await?;
+                if !dry_run && !renamed.is_empty() {
+                    self.write_paper(&mut paper).await?;
+                }
+                Ok(renamed)
+            };
+            match result.await {
+                Ok(r) => done.extend(r),
+                Err(e) => errors.push(e),
+            }
+        }
+        Ok((done, errors))
+    }
+
+    /// PDFの今の場所を探す。見つからなければ `None`。
+    ///
+    /// PDFの名前とJSONは別々に同期されるので、片方だけが新しいことがある。利用者がフォルダを
+    /// 直接開いて名前を変えることもある。その場合は、どの論文にも登録されていないPDFの中から、
+    /// 内容が同じものを探す。
+    pub async fn locate_pdf(&self, file: &PaperFile) -> Result<Option<RelPath>> {
+        let storage = self.repo.storage();
+        let recorded = RelPath::new(file.path.clone())?;
+        if storage.metadata(&recorded).await?.is_some() {
+            return Ok(Some(recorded));
+        }
+        let registered = self.cache().pdf_paths()?;
+        for (_, _, path) in registered.iter().filter(|(id, _, _)| *id == file.id) {
+            let path = RelPath::new(path.clone())?;
+            if storage.metadata(&path).await?.is_some() {
+                return Ok(Some(path));
+            }
+        }
+        let known: BTreeSet<&str> = registered.iter().map(|(_, _, p)| p.as_str()).collect();
+        for meta in storage.list_files(&layout::dir(layout::PDFS)).await? {
+            if known.contains(meta.path.as_str()) {
+                continue;
+            }
+            self.sync.ensure_local(&meta.path).await?;
+            let data = storage.read(&meta.path).await?;
+            if pdf_change(file, &data) != PdfChange::ContentChanged {
+                return Ok(Some(meta.path));
+            }
+        }
+        Ok(None)
     }
 
     // ---- 取り込み ----
@@ -443,7 +600,8 @@ impl Library {
         let mut written = vec![];
         if !already {
             let id = Uuid::now_v7();
-            let path = layout::pdf(id);
+            let template = self.repo.settings().await?.pdf_filename_template;
+            let path = self.choose_name(&template, &paper, role, id, None).await?;
             // PDFを先に書く。JSONを先に書くと、途中で止まったときに存在しないPDFを指してしまう
             self.repo.storage().write_atomic(&path, &c.data).await?;
             if !a.pages.is_empty() {
@@ -627,13 +785,14 @@ impl Library {
                 "ゴミ箱に入っていない論文は完全削除できません".into(),
             ));
         }
-        // 統合したときは、PDFを統合先と共有している
-        let mut shared = BTreeSet::new();
-        if let Some(to) = paper.merged_into
-            && let Some(p) = self.repo.read_json_opt::<Paper>(&layout::paper(to)).await?
-        {
-            shared.extend(p.files.iter().map(|f| f.id));
-        }
+        // 統合した論文どうしはPDFを共有している。他の論文が使っているPDFは消さない
+        let shared: BTreeSet<Uuid> = self
+            .cache()
+            .pdf_paths()?
+            .into_iter()
+            .filter(|(_, p, _)| *p != id)
+            .map(|(f, _, _)| f)
+            .collect();
         let mut paths = vec![
             layout::annotations(id),
             layout::text(id),
@@ -641,8 +800,10 @@ impl Library {
         ];
         for f in &paper.files {
             paths.push(layout::supporting_text(id, f.id));
-            if !shared.contains(&f.id) {
-                paths.push(RelPath::new(f.path.clone())?);
+            if !shared.contains(&f.id)
+                && let Some(path) = self.locate_pdf(f).await?
+            {
+                paths.push(path);
             }
         }
         for dir in self
@@ -706,19 +867,26 @@ impl Library {
     }
 
     pub async fn read_pdf(&self, file: &PaperFile) -> Result<(Vec<u8>, PdfChange)> {
-        let path = RelPath::new(file.path.clone())?;
+        let path = self
+            .locate_pdf(file)
+            .await?
+            .ok_or_else(|| Error::NotFound(file.path.clone()))?;
         self.sync.ensure_local(&path).await?;
         let data = self.repo.storage().read(&path).await?;
-        let change = if pdf::sha256_hex(&data) == file.original_sha256 {
-            PdfChange::Unmodified
-        } else if file.content_fingerprint.is_some()
-            && pdf::content_fingerprint(&data) == file.content_fingerprint
-        {
-            PdfChange::AnnotationsOnly
-        } else {
-            PdfChange::ContentChanged
-        };
+        let change = pdf_change(file, &data);
         Ok((data, change))
+    }
+}
+
+fn pdf_change(file: &PaperFile, data: &[u8]) -> PdfChange {
+    if pdf::sha256_hex(data) == file.original_sha256 {
+        PdfChange::Unmodified
+    } else if file.content_fingerprint.is_some()
+        && pdf::content_fingerprint(data) == file.content_fingerprint
+    {
+        PdfChange::AnnotationsOnly
+    } else {
+        PdfChange::ContentChanged
     }
 }
 

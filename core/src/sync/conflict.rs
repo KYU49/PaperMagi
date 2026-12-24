@@ -35,16 +35,22 @@ pub fn classify(path: &RelPath) -> PathKind {
     let parent = path.parent();
     let dir = parent.as_str();
     match dir {
-        "" => match name
-            .strip_suffix(".json")
-            .and_then(|s| s.strip_prefix("labels"))
-        {
-            Some("") => PathKind::Data,
-            Some(_) => PathKind::ConflictCopy {
-                original: layout::labels(),
-            },
-            None => PathKind::Other,
-        },
+        "" => {
+            let Some(stem) = name.strip_suffix(".json") else {
+                return PathKind::Other;
+            };
+            match (stem.strip_prefix("labels"), stem.strip_prefix("settings")) {
+                (Some(""), _) => PathKind::Data,
+                (Some(_), _) => PathKind::ConflictCopy {
+                    original: layout::labels(),
+                },
+                // 設定はキャッシュに入れず、使うときに読む
+                (_, Some(rest)) if !rest.is_empty() => PathKind::ConflictCopy {
+                    original: layout::settings(),
+                },
+                _ => PathKind::Other,
+            }
+        }
         layout::PAPERS | layout::ANNOTATIONS => {
             match name.strip_suffix(".json").and_then(leading_uuid) {
                 Some((_, "")) => PathKind::Data,
@@ -110,14 +116,20 @@ fn union<T: serde::Serialize, K: Ord>(
 /// 項目は新しい方を採用する。紐付きPDFは、片方で追加したものが失われないように両方残す。
 pub fn merge_papers(a: Paper, b: Paper) -> Paper {
     let (mut win, lose) = newer(a, b, |p| p.updated_at);
-    let files = std::mem::take(&mut win.files);
-    win.files = union(
-        files,
-        lose.files,
-        |f| f.id,
-        |f| f.deleted_at.unwrap_or(f.added_at),
-    );
+    let at = |f: &PaperFile| f.deleted_at.unwrap_or(f.added_at);
+    for f in lose.files {
+        match win.files.iter_mut().find(|w| w.id == f.id) {
+            Some(w) if at(w) < at(&f) => *w = f,
+            // 同じPDFなら、名前（path）も新しい方の論文に合わせる
+            Some(_) => {}
+            None => win.files.push(f),
+        }
+    }
     win
+}
+
+pub fn merge_settings(a: SharedSettings, b: SharedSettings) -> SharedSettings {
+    newer(a, b, |s| s.updated_at).0
 }
 
 /// 注釈ごとに新しい方を採用する。
@@ -146,6 +158,7 @@ pub async fn resolve(repo: &Repository, c: &ConflictCopy) -> Result<()> {
     match c.original.parent().as_str() {
         layout::PAPERS => merge_into(repo, c, merge_papers).await?,
         layout::ANNOTATIONS => merge_into(repo, c, merge_annotations).await?,
+        _ if c.original == layout::settings() => merge_into(repo, c, merge_settings).await?,
         _ => merge_into(repo, c, merge_labels).await?,
     }
     let raw = repo.storage().read(&c.copy).await?;

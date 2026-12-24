@@ -121,6 +121,8 @@ pub trait StorageBackend: MaybeSendSync {
     async fn list_dirs(&self, dir: &RelPath) -> Result<Vec<RelPath>>;
     /// なければ `None`。
     async fn metadata(&self, path: &RelPath) -> Result<Option<FileMeta>>;
+    /// 内容を転送し直さずに名前を変える。`to` がすでにあればエラーにし、上書きしない。
+    async fn rename(&self, from: &RelPath, to: &RelPath) -> Result<()>;
     /// すでになくても成功とする。
     async fn remove(&self, path: &RelPath) -> Result<()>;
 }

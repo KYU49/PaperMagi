@@ -11,7 +11,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 /// テーブル定義を変えたら上げる。古いキャッシュは捨てて作り直す。
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 
 /// 外部のAIエージェントも読むので、変更したら `agents_md` の説明も直す。
 pub const SCHEMA: &str = "
@@ -29,8 +29,8 @@ CREATE TABLE labels (id TEXT PRIMARY KEY, name TEXT NOT NULL, parent_id TEXT, pa
 CREATE TABLE paper_labels (paper_id TEXT NOT NULL, label_id TEXT NOT NULL, PRIMARY KEY (paper_id, label_id)) WITHOUT ROWID;
 CREATE INDEX paper_labels_label ON paper_labels(label_id);
 CREATE TABLE files (
-  id TEXT PRIMARY KEY, paper_id TEXT NOT NULL, role TEXT NOT NULL, path TEXT NOT NULL,
-  original_sha256 TEXT NOT NULL, content_fingerprint TEXT
+  id TEXT NOT NULL, paper_id TEXT NOT NULL, role TEXT NOT NULL, path TEXT NOT NULL,
+  original_sha256 TEXT NOT NULL, content_fingerprint TEXT, PRIMARY KEY (id, paper_id)
 );
 CREATE INDEX files_paper ON files(paper_id);
 CREATE INDEX files_hash ON files(original_sha256);
@@ -384,6 +384,21 @@ impl Cache {
             }
         }
         Ok(out)
+    }
+
+    /// 登録されているPDFの（ファイルID、論文ID、パス）。統合した論文どうしは同じPDFを共有する。
+    pub fn pdf_paths(&self) -> Result<Vec<(Uuid, Uuid, String)>> {
+        let mut s = self
+            .db
+            .prepare_cached("SELECT id, paper_id, path FROM files")?;
+        let rows = s.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get(2)?))
+        })?;
+        rows.map(|row| {
+            let (file, paper, path) = row?;
+            Ok((parse_id(&file)?, parse_id(&paper)?, path))
+        })
+        .collect()
     }
 
     pub fn list(&self, q: &ListQuery) -> Result<Vec<PaperRow>> {

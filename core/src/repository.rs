@@ -33,6 +33,9 @@ pub mod layout {
     pub fn labels() -> RelPath {
         path("labels.json".into())
     }
+    pub fn settings() -> RelPath {
+        path("settings.json".into())
+    }
     pub fn agents() -> RelPath {
         path("AGENTS.md".into())
     }
@@ -55,8 +58,8 @@ pub mod layout {
     pub fn translation(id: Uuid) -> RelPath {
         path(format!("{TRANSLATIONS}/{id}.ja.txt"))
     }
-    pub fn pdf(file: Uuid) -> RelPath {
-        path(format!("{PDFS}/{file}.pdf"))
+    pub fn pdf(stem: &str) -> crate::Result<RelPath> {
+        RelPath::new(format!("{PDFS}/{stem}.pdf"))
     }
     pub fn state(device: Uuid, paper: Uuid) -> RelPath {
         path(format!("{STATE}/{device}/{paper}.json"))
@@ -140,6 +143,18 @@ impl Repository {
             .read_json_opt(&layout::labels())
             .await?
             .unwrap_or_default())
+    }
+
+    pub async fn settings(&self) -> Result<SharedSettings> {
+        Ok(self
+            .read_json_opt(&layout::settings())
+            .await?
+            .unwrap_or_else(|| SharedSettings {
+                schema_version: SCHEMA_VERSION,
+                pdf_filename_template: crate::filename::DEFAULT_TEMPLATE.to_owned(),
+                updated_at: Timestamp::UNIX_EPOCH,
+                extra: Map::new(),
+            }))
     }
 
     pub async fn annotations(&self, id: Uuid) -> Result<AnnotationSet> {

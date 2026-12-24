@@ -4,7 +4,7 @@ use clap::{Parser, Subcommand};
 use papermagi_core::{
     Error, Result,
     cache::{Cache, ListQuery, Scope},
-    identifiers,
+    filename, identifiers,
     library::{ImportAction, Library, SyncReport},
     metadata::ReqwestClient,
     model::FileRole,
@@ -66,6 +66,13 @@ enum Command {
     Trash { id: Uuid },
     /// ゴミ箱から戻す
     Restore { id: Uuid },
+    /// PDFの名前の書式を表示・変更する（プリセット名か、[{year}_]{title} のような書式）
+    Filename { template: Option<String> },
+    /// 既存のPDFの名前を、今の書式に合わせる。--apply がなければ予定を表示するだけ
+    RenamePdfs {
+        #[arg(long)]
+        apply: bool,
+    },
     /// 同期フォルダの変更を取り込む
     Sync,
     /// キャッシュDBの場所を表示する
@@ -198,6 +205,34 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Label { id, path } => drop(lib.add_label(id, &path).await?),
         Command::Trash { id } => drop(lib.trash(id).await?),
         Command::Restore { id } => drop(lib.restore(id).await?),
+        Command::Filename { template } => {
+            let s = match template {
+                Some(t) => lib.set_filename_template(&t).await?,
+                None => lib.repository().settings().await?,
+            };
+            println!("現在の書式: {}\n\nプリセット:", s.pdf_filename_template);
+            for (name, t) in filename::PRESETS {
+                println!("  {name:<26} {t}");
+            }
+        }
+        Command::RenamePdfs { apply } => {
+            let (list, errors) = lib.rename_all_pdfs(!apply).await?;
+            for r in &list {
+                println!("{} -> {}", r.from.file_name(), r.to.file_name());
+            }
+            for e in errors {
+                eprintln!("警告: {e}");
+            }
+            println!(
+                "{}件{}",
+                list.len(),
+                if apply {
+                    "の名前を変えました"
+                } else {
+                    "が対象です（--apply で実行）"
+                }
+            );
+        }
         Command::Sync => print_report(&report),
         Command::CachePath => println!("{}", cache_path.display()),
     }

@@ -76,6 +76,21 @@ impl StorageBackend for MemoryBackend {
         Ok(g.1.get(path.as_str()).map(|v| meta(path.clone(), v)))
     }
 
+    async fn rename(&self, from: &RelPath, to: &RelPath) -> Result<()> {
+        let mut g = self.inner.lock().unwrap();
+        if g.1.contains_key(to.as_str()) {
+            return Err(Error::Io {
+                path: to.to_string(),
+                message: "同じ名前のファイルがあります".into(),
+            });
+        }
+        let v =
+            g.1.remove(from.as_str())
+                .ok_or_else(|| Error::NotFound(from.to_string()))?;
+        g.1.insert(to.as_str().to_owned(), v);
+        Ok(())
+    }
+
     async fn remove(&self, path: &RelPath) -> Result<()> {
         self.inner.lock().unwrap().1.remove(path.as_str());
         Ok(())
