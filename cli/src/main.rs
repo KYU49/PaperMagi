@@ -4,6 +4,7 @@ use clap::{Parser, Subcommand};
 use papermagi_core::{
     Error, Result,
     cache::{Cache, ListQuery, Scope},
+    citation::{self, ExportFormat},
     filename, identifiers,
     library::{ImportAction, Library, SyncReport},
     metadata::ReqwestClient,
@@ -63,6 +64,15 @@ enum Command {
     Show { id: Uuid },
     /// ラベルを付ける（例: RNA/siRNA）
     Label { id: Uuid, path: String },
+    /// 参考文献を整形して表示する
+    Cite {
+        ids: Vec<Uuid>,
+        /// 書式の名前（省略時はACS）
+        #[arg(long, default_value = citation::DEFAULT_STYLE)]
+        style: String,
+    },
+    /// 文献ファイルの形で表示する（bib / ris / json）
+    Export { format: String, ids: Vec<Uuid> },
     /// ゴミ箱に入れる
     Trash { id: Uuid },
     /// ゴミ箱から戻す
@@ -215,6 +225,21 @@ async fn run(cli: Cli) -> Result<()> {
             );
         }
         Command::Label { id, path } => drop(lib.add_label(id, &path).await?),
+        Command::Cite { ids, style } => {
+            let papers = lib.papers(&ids).await?;
+            print!("{}", lib.cite(&papers, &style).await?.entries_plain());
+        }
+        Command::Export { format, ids } => {
+            let format = ExportFormat::ALL
+                .into_iter()
+                .find(|f| f.extension() == format)
+                .ok_or_else(|| Error::Invalid(format!("使えない形式です: {format}")))?;
+            let papers = lib.papers(&ids).await?;
+            print!(
+                "{}",
+                citation::export(&papers.iter().collect::<Vec<_>>(), format)
+            );
+        }
         Command::Trash { id } => drop(lib.trash(id).await?),
         Command::Restore { id } => drop(lib.restore(id).await?),
         Command::Filename { template } => {

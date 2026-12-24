@@ -21,6 +21,7 @@
 | `marks.json` | 論文に付けるマーク（星など）の種類。`papers` の `mark_ids` から参照する。種類を変えるまでファイルはない |
 | `labels.json` | ラベルの階層。`papers` の `label_ids` から参照する |
 | `pdfs/*.pdf` | PDF本体。名前は書誌情報から作るので変わる。`papers` の `files[].path` から参照する |
+| `styles/*.csl` | 利用者が追加した引用の書式 |
 | `state/<device_id>/<paper_id>.json` | 端末ごとの閲覧位置 |
 | `library.json` | ライブラリのID |
 | `settings.json` | 全端末で共有する設定（PDFの名前の書式など） |

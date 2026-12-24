@@ -13,6 +13,7 @@ native = ["dep:rusqlite", "dep:reqwest", "dep:dirs"]
 [dependencies]
 async-lock = "3"
 async-trait = "0.1"
+citeprocx = "0.2" # 引用の整形。版が上がるとAPIが変わることがある
 chrono = { version = "0.4", features = ["serde"] }
 lopdf = "0.42" # pdf-extractが使う版にそろえる
 pdf-extract = "0.12"

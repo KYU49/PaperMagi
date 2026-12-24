@@ -13,6 +13,8 @@ pub struct Config {
     pub library: Option<PathBuf>,
     /// 表示する言語（`ja` など）。`None` はOSに合わせる。
     pub language: Option<String>,
+    /// 引用の書式。
+    pub citation_style: Option<String>,
     /// PDF内検索の履歴。新しい順。
     pub search_history: Vec<String>,
 }

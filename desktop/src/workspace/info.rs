@@ -97,14 +97,27 @@ impl Workspace {
                 );
             }
         }
-        if !reading && p.active_files().next().is_some() {
-            out = out.child(
-                div().flex().pt_4().child(
-                    button("open-pdf", tr!("paper.open_pdf"), Kind::Primary)
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_paper(id, cx))),
-                ),
-            );
-        }
+        let paper = p.clone();
+        out = out.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .pt_4()
+                .when(!reading && p.active_files().next().is_some(), |d| {
+                    d.child(
+                        button("open-pdf", tr!("paper.open_pdf"), Kind::Primary)
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_paper(id, cx))),
+                    )
+                })
+                .child(
+                    button("cite", tr!("cite.title"), Kind::Quiet)
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_cite(vec![id], cx))),
+                )
+                .child(button("edit", tr!("paper.edit"), Kind::Quiet).on_click(
+                    cx.listener(move |this, _, window, cx| this.open_editor(&paper, window, cx)),
+                )),
+        );
 
         out = out.child(ui::field_title(tr!("label.title")));
         for l in &p.label_ids {

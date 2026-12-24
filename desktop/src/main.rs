@@ -16,7 +16,7 @@ use gpui_component::Root;
 use papermagi_pdf::PdfEngine;
 use pdf_view::{ClearSelection, CopySelection, Undo};
 use std::path::PathBuf;
-use workspace::{CloseTab, FocusSearch, Workspace};
+use workspace::{CloseTab, CopyReferences, FocusSearch, Workspace};
 
 rust_i18n::i18n!("../locales", fallback = "en");
 
@@ -49,6 +49,11 @@ fn main() {
                     Some("PdfView"),
                 ),
                 KeyBinding::new(if mac { "cmd-z" } else { "ctrl-z" }, Undo, Some("PdfView")),
+                KeyBinding::new(
+                    if mac { "cmd-shift-c" } else { "ctrl-shift-c" },
+                    CopyReferences,
+                    None,
+                ),
                 KeyBinding::new("escape", ClearSelection, Some("PdfView")),
             ]);
             cx.on_window_closed(|cx, _| {

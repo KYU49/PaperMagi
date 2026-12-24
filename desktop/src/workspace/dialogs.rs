@@ -3,6 +3,7 @@
 use super::*;
 use gpui_component::{
     Disableable, Sizable,
+    button::Button,
     input::{Input, Textarea},
 };
 use papermagi_core::{filename, model::FileRole, repository::layout};
@@ -75,14 +76,7 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let (muted, danger, overlay) = (theme.muted_foreground, theme.danger, theme.overlay);
-        let cancel = |cx: &Context<Self>| {
-            button("cancel", tr!("common.cancel"), Kind::Quiet).on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.modal = None;
-                    cx.notify();
-                },
-            ))
-        };
+        let cancel = |cx: &Context<Self>| self.close_button(tr!("common.cancel"), cx);
         let buttons = div().flex().flex_wrap().justify_end().gap_2().pt_3();
         let heading = |s: SharedString| {
             div()
@@ -91,8 +85,13 @@ impl Workspace {
                 .font_weight(FontWeight::BOLD)
                 .child(s)
         };
+        let width = match modal {
+            Modal::Cite(_) => 900.,
+            Modal::Edit(_) => 720.,
+            _ => 560.,
+        };
         let mut card = div()
-            .w(px(560.))
+            .w(px(width))
             .p_6()
             .flex()
             .flex_col()
@@ -178,6 +177,12 @@ impl Workspace {
                         )),
                     ))
             }
+            Modal::Cite(d) => card
+                .child(heading(tr!("cite.title")))
+                .child(self.render_cite(d, cx)),
+            Modal::Edit(e) => card
+                .child(heading(tr!("edit.title")))
+                .child(self.render_editor(e, cx)),
             Modal::Marks(editor) => card
                 .child(heading(tr!("mark.edit")))
                 .child(self.render_mark_editor(editor, cx))
@@ -256,6 +261,14 @@ impl Workspace {
             .justify_center()
             .bg(overlay)
             .child(card)
+    }
+
+    /// ダイアログを閉じるボタン。
+    pub(super) fn close_button(&self, label: SharedString, cx: &Context<Self>) -> Button {
+        button("cancel", label, Kind::Quiet).on_click(cx.listener(|this, _, _, cx| {
+            this.modal = None;
+            cx.notify();
+        }))
     }
 
     pub(super) fn render_languages(&self, cx: &mut Context<Self>) -> Div {

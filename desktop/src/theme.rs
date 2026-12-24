@@ -86,6 +86,17 @@ pub fn init(cx: &mut App) {
     t.radius = px(4.);
 }
 
+/// 引用の見本に使う書体。画面の書体には斜体がないので、斜体のある書体にする。
+pub fn preview_font() -> &'static str {
+    if cfg!(windows) {
+        "Segoe UI"
+    } else if cfg!(target_os = "macos") {
+        "Helvetica Neue"
+    } else {
+        "Liberation Sans"
+    }
+}
+
 /// 言語に合う書体にする。日本語の漢字が中国語の字形で出るようなことを防ぐ。
 pub fn set_language(locale: &str, cx: &mut App) {
     let pick = |windows, macos, linux| {

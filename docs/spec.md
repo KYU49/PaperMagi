@@ -268,7 +268,7 @@ MendeleyやZoteroのカスタム書式を含め、主要なジャーナル書式
 
 * **フォーマット生成基盤:**
 
-  * 内部の書誌データを **CSL-JSON** 形式へ変換し、CSLプロセッサ（Rustクレートの `hayagriva` や `citeproc` 互換実装など）を用いてフォーマットする。
+  * 内部の書誌データを **CSL-JSON** 形式へ変換し、CSLプロセッサ（`citeprocx`。選んだ理由は `decisions/0010-citation.md`）を用いてフォーマットする。
 
 * **スタイル管理:**
 

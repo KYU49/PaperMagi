@@ -6,6 +6,7 @@
 use crate::{
     Error, Result, agents_md, annotations,
     cache::{Cache, Counts, DuplicateReason, ListQuery, PaperRow},
+    citation::{self, Formatted, StyleInfo},
     filename,
     identifiers::{self, Identifier},
     metadata::{self, HttpClient},
@@ -1004,6 +1005,97 @@ impl Library {
             .ok_or_else(|| Error::NotFound(entry.path.clone()))?;
         self.repo.storage().write_atomic(&path, &out).await?;
         Ok(Some((out, set)))
+    }
+
+    // ---- 引用 ----
+
+    /// 使える書式。利用者が追加したものを先に出す。
+    pub async fn styles(&self) -> Result<Vec<StyleInfo>> {
+        let mut out = vec![];
+        for f in self
+            .repo
+            .storage()
+            .list_files(&layout::dir(layout::STYLES))
+            .await?
+        {
+            let Some(id) = f.path.file_name().strip_suffix(".csl") else {
+                continue;
+            };
+            let data = self.repo.storage().read(&f.path).await?;
+            // 読めない書式は、ほかの書式まで使えなくしないように飛ばす
+            if let Ok(h) = citation::inspect_style(&data) {
+                out.push(StyleInfo {
+                    id: id.to_owned(),
+                    title: h.title,
+                    custom: true,
+                });
+            }
+        }
+        out.sort_by_key(|s| s.title.to_lowercase());
+        out.extend(citation::builtin_styles());
+        Ok(out)
+    }
+
+    async fn style_file(&self, id: &str) -> Result<Vec<u8>> {
+        match self.repo.storage().read(&layout::style(id)?).await {
+            Err(Error::NotFound(_)) => citation::builtin_style(id)
+                .map(<[u8]>::to_vec)
+                .ok_or_else(|| Error::NotFound(format!("{id}.csl"))),
+            r => r,
+        }
+    }
+
+    /// 書式の本体。別の書式を指しているだけなら、たどる。
+    async fn resolve_style(&self, id: &str) -> Result<Vec<u8>> {
+        let mut id = id.to_owned();
+        for _ in 0..4 {
+            let data = self.style_file(&id).await?;
+            match citation::inspect_style(&data)?.parent {
+                Some(parent) => id = parent,
+                None => return Ok(data),
+            }
+        }
+        Err(Error::NotFound(format!("{id}.csl")))
+    }
+
+    /// `.csl` ファイルを追加する。別の書式を指しているだけのファイルなら、その書式も取得する。
+    pub async fn add_style(&self, csl: &[u8], http: Option<&dyn HttpClient>) -> Result<StyleInfo> {
+        let header = citation::inspect_style(csl)?;
+        if let Some(parent) = &header.parent
+            && matches!(self.style_file(parent).await, Err(Error::NotFound(_)))
+        {
+            let http = http.ok_or_else(|| Error::NotFound(format!("{parent}.csl")))?;
+            let url = format!("https://www.zotero.org/styles/{parent}");
+            let body = http.get(&url).await?;
+            if citation::inspect_style(body.as_bytes())?.parent.is_some() {
+                return Err(Error::NotFound(format!("{parent}.csl")));
+            }
+            let path = layout::style(parent)?;
+            self.repo
+                .storage()
+                .write_atomic(&path, body.as_bytes())
+                .await?;
+        }
+        let path = layout::style(&header.id)?;
+        self.repo.storage().write_atomic(&path, csl).await?;
+        Ok(StyleInfo {
+            id: header.id,
+            title: header.title,
+            custom: true,
+        })
+    }
+
+    pub async fn papers(&self, ids: &[Uuid]) -> Result<Vec<Paper>> {
+        let mut out = vec![];
+        for id in ids {
+            out.push(self.repo.paper(*id).await?);
+        }
+        Ok(out)
+    }
+
+    pub async fn cite(&self, papers: &[Paper], style: &str) -> Result<Formatted> {
+        let csl = self.resolve_style(style).await?;
+        citation::format(&papers.iter().collect::<Vec<_>>(), &csl)
     }
 
     // ---- 閲覧 ----

@@ -3,7 +3,9 @@
 //! いちばん左に固定した「論文リスト」と、開いた論文をタブで切り替える。論文を開いている間は
 //! 一覧を出さず、PDFを広く表示する。
 
+mod cite;
 mod dialogs;
+mod edit;
 mod info;
 mod list;
 mod marks;
@@ -36,7 +38,7 @@ use std::{collections::HashSet, future::Future, path::PathBuf, sync::Arc, time::
 use tokio::runtime::Handle;
 use uuid::Uuid;
 
-actions!(papermagi, [FocusSearch, CloseTab]);
+actions!(papermagi, [FocusSearch, CloseTab, CopyReferences]);
 
 struct Tab {
     paper_id: Uuid,
@@ -74,6 +76,8 @@ enum Modal {
         template: String,
     },
     Marks(marks::MarkEditor),
+    Cite(cite::CiteDialog),
+    Edit(Box<edit::BiblioEditor>),
 }
 
 /// 一覧からラベルへドラッグしている論文。
@@ -124,6 +128,8 @@ pub struct Workspace {
     /// マークを選ぶメニューの対象と、出す位置。
     mark_menu: Option<(Vec<Uuid>, Point<Pixels>)>,
     modal: Option<Modal>,
+    /// 書式付きのコピーに使う。Linuxでは、これを捨てるとコピーした内容も消える。
+    clipboard: Option<arboard::Clipboard>,
     status: Option<Status>,
     status_timer: Option<Task<()>>,
     busy: usize,
@@ -241,6 +247,7 @@ impl Workspace {
             reader_side: ReaderSide::Notes,
             mark_menu: None,
             modal: None,
+            clipboard: None,
             status: None,
             status_timer: None,
             busy: 0,
@@ -984,6 +991,7 @@ impl Render for Workspace {
                 };
                 input.update(cx, |i, cx| i.focus(window, cx));
             }))
+            .on_action(cx.listener(|this, _: &CopyReferences, _, cx| this.copy_references(cx)))
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
                 if let Some(i) = this.active {
                     this.close_tab(i, cx);

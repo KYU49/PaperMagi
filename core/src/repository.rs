@@ -21,6 +21,7 @@ pub mod layout {
     pub const TEXTS: &str = "texts";
     pub const TRANSLATIONS: &str = "translations";
     pub const PDFS: &str = "pdfs";
+    pub const STYLES: &str = "styles";
     pub const STATE: &str = "state";
     pub const CONFLICTS: &str = "conflicts";
 
@@ -63,6 +64,10 @@ pub mod layout {
     }
     pub fn pdf(stem: &str) -> crate::Result<RelPath> {
         RelPath::new(format!("{PDFS}/{stem}.pdf"))
+    }
+    /// 利用者が追加した引用の書式。`id` は `citation::StyleHeader::id`。
+    pub fn style(id: &str) -> crate::Result<RelPath> {
+        RelPath::new(format!("{STYLES}/{id}.csl"))
     }
     pub fn state(device: Uuid, paper: Uuid) -> RelPath {
         path(format!("{STATE}/{device}/{paper}.json"))

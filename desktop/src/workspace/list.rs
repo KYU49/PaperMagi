@@ -243,6 +243,14 @@ impl Workspace {
                 );
         } else if n > 0 {
             bar = bar.child(
+                button("cite-list", tr!("cite.title"), Kind::Quiet).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        let ids = this.chosen();
+                        this.open_cite(ids, cx);
+                    },
+                )),
+            );
+            bar = bar.child(
                 button("trash", tr!("list.to_trash", n = n), Kind::Quiet).on_click(cx.listener(
                     |this, _, _, cx| {
                         let ids = std::mem::take(&mut this.selected);
