@@ -11,7 +11,7 @@ use unicode_normalization::UnicodeNormalization;
 
 pub const INDEX_VERSION: u32 = 1;
 
-fn is_cjk(c: char) -> bool {
+pub(crate) fn is_cjk(c: char) -> bool {
     matches!(c as u32,
         0x3005..=0x3007 | 0x3040..=0x30ff | 0x31f0..=0x31ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff
         | 0xac00..=0xd7af | 0xf900..=0xfaff | 0x20000..=0x323af)

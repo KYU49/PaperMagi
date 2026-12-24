@@ -37,8 +37,15 @@ pub const DEFAULT_TEMPLATE: &str = PRESETS[0].1;
 const MAX_CHARS: usize = 120;
 const MAX_BYTES: usize = 200;
 
+/// `{title}` に使う題名の長さ。見分けがつけばよいので、冒頭の数語だけにする。
+const SHORT_TITLE_WORDS: usize = 6;
+const SHORT_TITLE_CHARS: usize = 50;
+/// 日本語などは語に分けられず、1文字の情報量も多いので、文字数で区切る。
+const SHORT_TITLE_CJK_CHARS: usize = 25;
+
 const FIELDS: &[&str] = &[
     "title",
+    "title_full",
     "year",
     "journal",
     "journal_short",
@@ -109,7 +116,7 @@ fn field(name: &str, b: &Biblio, title_chars: usize) -> String {
     let opt = |s: &Option<String>| s.clone().unwrap_or_default();
     let family = |a: &crate::model::Author| a.family.clone().unwrap_or_else(|| a.display());
     let raw = match name {
-        "title" => b.title.clone(),
+        "title" | "title_full" => b.title.clone(),
         "year" => b.issued.map(|d| d.year.to_string()).unwrap_or_default(),
         "journal" => opt(&b.container_title),
         // 略誌名が分からなければ、正式な誌名を使う
@@ -131,10 +138,10 @@ fn field(name: &str, b: &Biblio, title_chars: usize) -> String {
         _ => opt(&b.pmid),
     };
     let s = sanitize(&raw);
-    if name == "title" {
-        cut_title(&s, title_chars)
-    } else {
-        cut(&s, 60)
+    match name {
+        "title" => cut_title(&short_title(&s), title_chars),
+        "title_full" => cut_title(&s, title_chars),
+        _ => cut(&s, 60),
     }
 }
 
@@ -157,6 +164,32 @@ fn cut(s: &str, max: usize) -> String {
         .collect::<String>()
         .trim_end()
         .to_owned()
+}
+
+/// 題名の冒頭の数語。「… with」のように、前置詞などで終わらないようにする。
+fn short_title(s: &str) -> String {
+    const DANGLING: &[&str] = &[
+        "a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "is", "of", "on", "or",
+        "the", "their", "to", "using", "via", "with",
+    ];
+    let cjk = s.chars().filter(|c| crate::text_index::is_cjk(*c)).count();
+    if cjk * 3 > s.chars().count() {
+        return cut_title(s, SHORT_TITLE_CJK_CHARS);
+    }
+    let words: Vec<&str> = s.split(' ').collect();
+    let head = words[..words.len().min(SHORT_TITLE_WORDS)].join(" ");
+    let head = cut_title(&head, SHORT_TITLE_CHARS);
+    if head.len() == s.len() {
+        return head;
+    }
+    let mut out = head.as_str();
+    while let Some((rest, last)) = out.rsplit_once(' ') {
+        if !DANGLING.contains(&last.to_lowercase().as_str()) {
+            break;
+        }
+        out = rest;
+    }
+    out.trim_end_matches([' ', '-', ',']).to_owned()
 }
 
 /// 題名を縮める。英単語の途中では切らない。日本語は空白で区切られないので、文字数だけで切る。
@@ -323,10 +356,40 @@ mod tests {
     #[test]
     fn shortens_title_but_keeps_the_rest() {
         for title in ["very long title ".repeat(30), "とても長い題名".repeat(30)] {
-            let n = name("title-year-journal", &Biblio { title, ..biblio() });
+            let n = name(
+                "{title_full}_{year}_{journal}",
+                &Biblio { title, ..biblio() },
+            );
             assert!(n.ends_with("_2024_Nature"), "{n}");
             assert!(n.chars().count() <= MAX_CHARS && n.len() <= MAX_BYTES);
         }
+    }
+
+    #[test]
+    fn title_is_only_the_first_few_words() {
+        let t = |s: &str| {
+            name(
+                "{title}",
+                &Biblio {
+                    title: s.into(),
+                    ..Default::default()
+                },
+            )
+        };
+        assert_eq!(
+            t("Effects of X on the stability of Y in cells"),
+            "Effects of X on the stability"
+        );
+        assert_eq!(
+            t("Synthesis and properties of modified DNA with RNA"),
+            "Synthesis and properties of modified DNA"
+        );
+        assert_eq!(
+            t("One two three four five of the seven"),
+            "One two three four five"
+        );
+        assert_eq!(t("What is it for"), "What is it for");
+        assert_eq!(t(&"遺伝子の解析".repeat(10)).chars().count(), 25);
     }
 
     #[test]

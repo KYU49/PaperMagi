@@ -5,7 +5,8 @@
 ## 決定
 
 - 名前の書式をプリセットか自作の書式で選ぶ。既定は `[{year}_][{journal}_]{title}`。`[...]` の中の項目が空なら、その部分を省く。
-- 使える項目: `title` `year` `journal` `journal_short`（略誌名。なければ正式な誌名） `author`（筆頭著者の姓） `authors` `volume` `issue` `page` `doi` `pmid`
+- `title` は題名の冒頭の数語だけ（6語・50文字まで、日本語は25文字まで）。全体を使いたいときは `title_full`。
+- 使える項目: `title` `title_full` `year` `journal` `journal_short`（略誌名。なければ正式な誌名） `author`（筆頭著者の姓） `authors` `volume` `issue` `page` `doi` `pmid`
 - 書式は `settings.json` に置き、全端末で共有する。端末ごとに違うと、名前を付け替え合ってしまう。
 - 名前が変わるのは、取り込み時、論文の情報を保存したとき、`rename_all_pdfs` を実行したとき。書式を変えただけでは既存のPDFを一斉に変えない（件数が多いと、同期の負担が大きいため）。
 - OSで使えない文字は `-` に置き換える。長すぎるときは題名だけを縮め、年や誌名は残す。
