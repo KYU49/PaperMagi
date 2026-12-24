@@ -5,7 +5,7 @@
 
 use crate::{
     Error, Result, agents_md,
-    cache::{Cache, DuplicateReason, ListQuery, PaperRow},
+    cache::{Cache, Counts, DuplicateReason, ListQuery, PaperRow},
     filename,
     identifiers::{self, Identifier},
     metadata::{self, HttpClient},
@@ -15,6 +15,7 @@ use crate::{
     storage::{FileMeta, RelPath, StorageBackend},
     sync::{SyncCoordinator, conflict},
 };
+use rust_i18n::t;
 use serde_json::Map;
 use std::{
     collections::BTreeSet,
@@ -167,7 +168,7 @@ impl Library {
         report: &mut SyncReport,
     ) -> Result<()> {
         let mut papers = vec![];
-        let mut labels = None;
+        let (mut labels, mut marks) = (None, None);
         let (mut notes, mut bodies, mut states) =
             (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         let mut gone = vec![];
@@ -191,6 +192,9 @@ impl Library {
         if removed.contains(&layout::labels()) {
             labels = Some(LabelSet::default());
         }
+        if removed.contains(&layout::marks()) {
+            marks = Some(MarkSet::default());
+        }
         for meta in changed {
             let path = &meta.path;
             let result = match (area(path), paper_id(path)) {
@@ -211,6 +215,7 @@ impl Library {
                     states.insert(id);
                     Ok(())
                 }
+                _ if *path == layout::marks() => self.repo.marks().await.map(|m| marks = Some(m)),
                 _ => self.repo.labels().await.map(|l| labels = Some(l)),
             };
             match result {
@@ -231,6 +236,9 @@ impl Library {
             }
             if let Some(l) = &labels {
                 c.set_labels(l)?;
+            }
+            if let Some(m) = &marks {
+                c.set_marks(m)?;
             }
             Ok(())
         })?;
@@ -322,6 +330,10 @@ impl Library {
         let mut report = SyncReport::default();
         self.apply(changed, removed, &mut report).await?;
         report.errors.into_iter().next().map_or(Ok(()), Err)
+    }
+
+    pub fn counts(&self) -> Result<Counts> {
+        self.cache().counts()
     }
 
     pub fn list(&self, query: &ListQuery) -> Result<Vec<PaperRow>> {
@@ -505,7 +517,9 @@ impl Library {
         http: Option<&dyn HttpClient>,
     ) -> Result<ImportCandidate> {
         if !pdf::looks_like_pdf(&data) {
-            return Err(Error::Pdf(format!("{file_name} はPDFではありません")));
+            return Err(Error::Pdf(
+                t!("error.not_pdf", file = file_name).into_owned(),
+            ));
         }
         let mut analysis = pdf::analyze_structure(&data);
         analysis.pages =
@@ -722,16 +736,20 @@ impl Library {
     /// `other` を `keep` に統合する。`other` はゴミ箱に移り、完全削除するまで元に戻せる。
     pub async fn merge_papers(&self, keep: Uuid, other: Uuid) -> Result<Paper> {
         if keep == other {
-            return Err(Error::Invalid("同じ論文どうしは統合できません".into()));
+            return Err(Error::Invalid(t!("error.merge_same").into_owned()));
         }
         let source = self.repo.paper(other).await?;
         let mut target = self.repo.paper(keep).await?;
         target.biblio.fill_from(&source.biblio);
-        target.is_favorite |= source.is_favorite;
         target.is_read_later |= source.is_read_later;
         for l in &source.label_ids {
             if !target.label_ids.contains(l) {
                 target.label_ids.push(*l);
+            }
+        }
+        for m in &source.mark_ids {
+            if !target.mark_ids.contains(m) {
+                target.mark_ids.push(*m);
             }
         }
         let mut has_main = target.active_files().any(|f| f.role == FileRole::Main);
@@ -782,8 +800,27 @@ impl Library {
 
     // ---- 整理 ----
 
-    pub async fn set_favorite(&self, id: Uuid, value: bool) -> Result<Paper> {
-        self.update_paper(id, |p| p.is_favorite = value).await
+    pub async fn set_mark(&self, id: Uuid, mark: Uuid, on: bool) -> Result<Paper> {
+        self.update_paper(id, |p| {
+            if !on {
+                p.mark_ids.retain(|m| *m != mark);
+            } else if !p.mark_ids.contains(&mark) {
+                p.mark_ids.push(mark);
+            }
+        })
+        .await
+    }
+
+    /// マークの種類を変える（追加、名前・形・色の変更、削除）。
+    pub async fn update_marks(&self, f: impl FnOnce(&mut MarkSet)) -> Result<MarkSet> {
+        let mut set = self.repo.marks().await?;
+        let before = set.clone();
+        f(&mut set);
+        if set != before {
+            let meta = self.repo.write_json(&layout::marks(), &set).await?;
+            self.reflect(vec![meta], vec![]).await?;
+        }
+        Ok(set)
     }
 
     pub async fn set_read_later(&self, id: Uuid, value: bool) -> Result<Paper> {
@@ -796,7 +833,7 @@ impl Library {
         let count = set.labels.len();
         let label = set
             .ensure_path(label_path)
-            .ok_or_else(|| Error::Invalid("ラベル名が空です".into()))?;
+            .ok_or_else(|| Error::Invalid(t!("error.empty_label").into_owned()))?;
         if set.labels.len() != count {
             let meta = self.repo.write_json(&layout::labels(), &set).await?;
             self.reflect(vec![meta], vec![]).await?;
@@ -832,9 +869,7 @@ impl Library {
     pub async fn purge(&self, id: Uuid) -> Result<()> {
         let paper = self.repo.paper(id).await?;
         if paper.deleted_at.is_none() {
-            return Err(Error::Invalid(
-                "ゴミ箱に入っていない論文は完全削除できません".into(),
-            ));
+            return Err(Error::Invalid(t!("error.purge_not_trashed").into_owned()));
         }
         // 統合した論文どうしはPDFを共有している。他の論文が使っているPDFは消さない
         let shared: BTreeSet<Uuid> = self

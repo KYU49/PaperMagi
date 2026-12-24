@@ -33,3 +33,21 @@ pub mod library;
 pub mod paths;
 
 pub use error::{Error, Result};
+
+// 文言は、どのクレートも同じ `locales/` を使う。
+rust_i18n::i18n!("../locales", fallback = "en");
+
+/// 表示する言語を選ぶ（`ja` など、`locales/` のファイル名）。`papermagi-pdf` と画面にも効く。
+pub fn set_locale(locale: &str) {
+    rust_i18n::set_locale(locale);
+}
+
+/// 使える言語。`locales/` にファイルを足すと増える。
+pub fn locales() -> Vec<String> {
+    let mut out: Vec<String> = rust_i18n::available_locales!()
+        .into_iter()
+        .map(|l| l.to_string())
+        .collect();
+    out.sort();
+    out
+}

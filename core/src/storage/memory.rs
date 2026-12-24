@@ -6,6 +6,7 @@
 use super::{FileMeta, RelPath, StorageBackend};
 use crate::{Error, Result};
 use async_trait::async_trait;
+use rust_i18n::t;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Mutex,
@@ -81,7 +82,7 @@ impl StorageBackend for MemoryBackend {
         if g.1.contains_key(to.as_str()) {
             return Err(Error::Io {
                 path: to.to_string(),
-                message: "同じ名前のファイルがあります".into(),
+                message: t!("error.file_exists").into_owned(),
             });
         }
         let v =

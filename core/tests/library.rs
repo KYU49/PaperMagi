@@ -168,7 +168,7 @@ async fn conflict_copies_are_merged_without_losing_files() {
     let p = import(&lib, "paper.pdf").await;
     // 別の端末で、後からお気に入りにし、PDFも追加した状態
     let mut other = p.clone();
-    other.is_favorite = true;
+    other.mark_ids = vec![important()];
     other.updated_at = touch(p.updated_at);
     other.files.push(PaperFile {
         id: Uuid::now_v7(),
@@ -189,7 +189,7 @@ async fn conflict_copies_are_merged_without_losing_files() {
             .len(),
         1
     );
-    assert_eq!(search(&lib, Scope::Favorites, ""), [p.id]);
+    assert_eq!(search(&lib, Scope::Mark(important()), ""), [p.id]);
     // 知らない項目は、その後の保存でも残る
     let m = lib.set_read_later(p.id, true).await.unwrap();
     assert_eq!((m.files.len(), &m.extra["future_field"]), (2, &1.into()));
@@ -206,7 +206,7 @@ async fn broken_json_is_reported_and_retried() {
     assert_eq!(lib.sync().await.unwrap().errors.len(), 1);
     // 壊れたファイルを上書きしない
     assert!(matches!(
-        lib.set_favorite(p.id, true).await,
+        lib.set_mark(p.id, important(), true).await,
         Err(Error::Json { .. })
     ));
     assert_eq!(s.read(&path).await.unwrap(), good[..20]);
@@ -439,8 +439,8 @@ async fn same_names_do_not_overwrite() {
     // 保存を繰り返しても、名前を付け替え合わない
     let before = names(&s).await;
     for p in [&a, &b, &a] {
-        lib.set_favorite(p.id, true).await.unwrap();
-        lib.set_favorite(p.id, false).await.unwrap();
+        lib.set_mark(p.id, important(), true).await.unwrap();
+        lib.set_mark(p.id, important(), false).await.unwrap();
     }
     assert_eq!(names(&s).await, before);
     // 1つの論文にある複数のSupportingも重ならない
@@ -521,4 +521,77 @@ async fn local_rename_does_not_overwrite() {
     s.rename(&p("a"), &p("A")).await.unwrap();
     assert_eq!(s.read(&p("A")).await.unwrap(), b"1");
     assert_eq!(s.read(&p("b")).await.unwrap(), b"2");
+}
+
+/// 最初から入っている「重要」。
+fn important() -> Uuid {
+    MarkSet::default().marks[0].id
+}
+
+#[tokio::test]
+async fn papers_can_have_several_marks() {
+    let s = memory();
+    let a = device(&s).await;
+    let p = import(&a, "paper.pdf").await;
+    let q = import(&a, "scan_red.pdf").await;
+    let defaults = a.repository().marks().await.unwrap();
+    let ids: Vec<Uuid> = defaults.active().iter().map(|m| m.id).collect();
+    // 変更するまでは、ファイルを作らない
+    assert!(s.read(&layout::marks()).await.is_err());
+
+    a.set_mark(p.id, ids[0], true).await.unwrap();
+    a.set_mark(p.id, ids[2], true).await.unwrap();
+    a.set_mark(q.id, ids[2], true).await.unwrap();
+    let rows = a
+        .list(&ListQuery {
+            scope: Scope::Mark(ids[0]),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].mark_ids.len(), 2);
+    let c = a.counts().unwrap();
+    assert_eq!((c.all, c.marks[&ids[0]], c.marks[&ids[2]]), (2, 1, 2));
+
+    // 別々の端末で、違うマークを変更する。どちらの変更も残る
+    let b = device(&s).await;
+    let mut theirs = b.repository().marks().await.unwrap();
+    theirs.edit(ids[1], |m| m.name = Some("Cite".into()));
+    let mut new = Uuid::nil();
+    a.update_marks(|m| {
+        m.edit(ids[3], |m| m.deleted_at = Some(now()));
+        new = m.add("図", "square", "#7A4FC0");
+    })
+    .await
+    .unwrap();
+    s.write_atomic(
+        &RelPath::new("marks (1).json").unwrap(),
+        &serde_json::to_vec(&theirs).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(b.sync().await.unwrap().conflicts_resolved, 1);
+    let set = b.repository().marks().await.unwrap();
+    let active: Vec<Uuid> = set.active().iter().map(|m| m.id).collect();
+    assert_eq!(active, [ids[0], ids[1], ids[2], new]);
+    assert_eq!(set.active()[1].name.as_deref(), Some("Cite"));
+
+    // ゴミ箱の論文は数えない
+    a.trash(q.id).await.unwrap();
+    let c = a.counts().unwrap();
+    assert_eq!((c.all, c.trash, c.marks[&ids[2]]), (1, 1, 1));
+}
+
+#[tokio::test]
+async fn label_counts_include_descendants() {
+    let s = memory();
+    let lib = device(&s).await;
+    let p = import(&lib, "paper.pdf").await;
+    let q = import(&lib, "scan_red.pdf").await;
+    let child = lib.add_label(p.id, "RNA/siRNA").await.unwrap();
+    let parent = lib.add_label(q.id, "RNA").await.unwrap();
+    lib.add_label(p.id, "RNA").await.unwrap();
+    let c = lib.counts().unwrap();
+    assert_eq!((c.labels[&parent], c.labels[&child]), (2, 1));
+    assert_eq!(c.unsorted, 0);
 }

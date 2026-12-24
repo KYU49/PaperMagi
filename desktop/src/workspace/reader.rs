@@ -1,0 +1,277 @@
+//! 論文を開いているときの画面。操作の帯、PDF、右側の注釈か書誌情報。
+
+use super::*;
+use gpui_component::{Sizable, input::Input};
+use papermagi_core::model::FileRole;
+
+impl Workspace {
+    fn show_side(&mut self, side: ReaderSide, cx: &mut Context<Self>) {
+        self.reader_side = side;
+        cx.notify();
+    }
+
+    pub(super) fn render_reader(
+        &self,
+        view: &Entity<PdfView>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let info = self.reader_side == ReaderSide::Info;
+        view.update(cx, |v, cx| v.set_show_notes(!info, cx));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.render_reader_toolbar(view, cx))
+            .children(self.render_pdf_search_bar(view, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(div().flex_1().min_w_0().h_full().child(view.clone()))
+                    .when(info, |d| {
+                        d.child(
+                            div()
+                                .w(px(ui::DETAIL_WIDTH))
+                                .flex_none()
+                                .h_full()
+                                .border_l_1()
+                                .border_color(cx.theme().border)
+                                .child(self.render_detail(cx)),
+                        )
+                    }),
+            )
+    }
+
+    fn render_reader_toolbar(
+        &self,
+        view: &Entity<PdfView>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let v = view.read(cx);
+        let paper = v.paper_id;
+        let muted = cx.theme().muted_foreground;
+        let foreground = cx.theme().foreground;
+        let (ids, later) = self.marks_of(paper);
+        let mut symbols = self.mark_icons(ids, usize::MAX);
+        if later {
+            symbols.push(ui::icon("bookmark", foreground).size(px(14.)));
+        }
+        if symbols.is_empty() {
+            symbols.push(ui::mark_icon(None));
+        }
+        let mut bar = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(ui::TOOLBAR_HEIGHT))
+            .px_3()
+            .child(
+                ui::symbol_button("reader-marks", self.mark_hint(), cx)
+                    .px(px(6.))
+                    .children(symbols)
+                    .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
+                        this.open_mark_menu(vec![paper], e.position(), cx);
+                    })),
+            );
+        if v.has_outline() {
+            let entity = view.clone();
+            bar = bar.child(
+                ui::switch("outline", tr!("reader.outline"), v.show_outline, cx).on_click(
+                    move |_, _, cx| {
+                        entity.update(cx, |v, cx| {
+                            v.show_outline ^= true;
+                            cx.notify();
+                        })
+                    },
+                ),
+            );
+        }
+        if v.files.len() > 1 {
+            let mut supporting = 0;
+            for (i, f) in v.files.iter().enumerate() {
+                let label = if f.role == FileRole::Main {
+                    tr!("paper.main")
+                } else {
+                    supporting += 1;
+                    format!("{}{supporting}", tr!("paper.supporting")).into()
+                };
+                let entity = view.clone();
+                bar = bar.child(ui::switch(("file", i), label, i == v.file, cx).on_click(
+                    move |_, _, cx| {
+                        entity.update(cx, |v, cx| v.select_file(i, cx));
+                    },
+                ));
+            }
+        }
+        let zoom = |id: &'static str, name, tip, f: fn(&mut PdfView, &mut Context<PdfView>)| {
+            let entity = view.clone();
+            icon_button(id, name, None, tip, cx).on_click(move |_, _, cx| entity.update(cx, f))
+        };
+        let (page, count) = v.page();
+        bar = bar
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(muted)
+                    .mr_2()
+                    .child(format!("{page} / {count}")),
+            )
+            .child(zoom(
+                "zoom-out",
+                "minus",
+                tr!("reader.zoom_out"),
+                |v, cx| v.set_zoom(v.zoom / 1.2, cx),
+            ))
+            .child(
+                div()
+                    .w(px(44.))
+                    .flex_none()
+                    .text_center()
+                    .text_color(muted)
+                    .child(format!("{:.0}%", v.zoom * 100.0)),
+            )
+            .child(zoom("zoom-in", "plus", tr!("reader.zoom_in"), |v, cx| {
+                v.set_zoom(v.zoom * 1.2, cx)
+            }))
+            .child(zoom(
+                "fit",
+                "move-horizontal",
+                tr!("reader.fit"),
+                |v, cx| v.fit_width(cx),
+            ));
+        bar.child(
+            div()
+                .w(px(190.))
+                .mx_3()
+                .child(Input::new(&self.pdf_search).small().cleanable(true)),
+        )
+        .children(
+            [
+                ("notes", tr!("reader.notes"), ReaderSide::Notes),
+                ("info", tr!("reader.info"), ReaderSide::Info),
+            ]
+            .map(|(id, label, side)| {
+                ui::switch(id, label, self.reader_side == side, cx)
+                    .flex_none()
+                    .on_click(cx.listener(move |this, _, _, cx| this.show_side(side, cx)))
+            }),
+        )
+    }
+
+    /// PDF内検索の結果と条件。検索しているときだけ出す。
+    fn render_pdf_search_bar(
+        &self,
+        view: &Entity<PdfView>,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let s = &view.read(cx).search;
+        let searching = !s.query.trim().is_empty();
+        if !searching && !self.show_history {
+            return None;
+        }
+        let (current, total) = s.counter();
+        let counter = (searching && s.error.is_none())
+            .then(|| format!("{current} / {total}{}", if s.running { "…" } else { "" }));
+        let error = s.error.clone();
+        let theme = cx.theme();
+        let history = (self.show_history && !self.config.search_history.is_empty()).then(|| {
+            ui::popup(cx)
+                .absolute()
+                .top(px(34.))
+                .right(px(200.))
+                .w(px(320.))
+                .child(
+                    div()
+                        .id("history")
+                        .max_h(px(260.))
+                        .overflow_y_scroll()
+                        .children(self.config.search_history.iter().enumerate().map(|(i, q)| {
+                            let query = q.clone();
+                            ui::choice_row(i, None, cx)
+                                .px_2()
+                                .child(div().truncate().child(q.clone()))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.show_history = false;
+                                    this.pdf_search
+                                        .update(cx, |i, cx| i.set_value(query.clone(), window, cx));
+                                    this.apply_pdf_search(cx);
+                                }))
+                        })),
+                )
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.show_history = false;
+                    cx.notify();
+                }))
+        });
+        let option = |id: &'static str, icon, tip, on: bool, cx: &App| {
+            icon_button(id, icon, on.then_some(cx.theme().foreground), tip, cx)
+                .when(on, |d| d.bg(theme::color(theme::PEN)))
+        };
+        Some(
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_end()
+                .gap_1()
+                .h(px(34.))
+                .px_3()
+                .border_t_1()
+                .border_color(theme.border)
+                .children(error.map(|e| div().text_color(theme.danger).child(e)))
+                .children(counter.map(|c| div().mr_1().child(c)))
+                .child(
+                    icon_button("prev", "chevron-up", None, tr!("reader.previous"), cx)
+                        .on_click(cx.listener(|this, _, _, cx| this.step_pdf_search(false, cx))),
+                )
+                .child(
+                    icon_button("next", "chevron-down", None, tr!("reader.next"), cx)
+                        .on_click(cx.listener(|this, _, _, cx| this.step_pdf_search(true, cx))),
+                )
+                .child(
+                    option(
+                        "case",
+                        "case-sensitive",
+                        tr!("reader.case"),
+                        self.search_options.case_sensitive,
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.search_options.case_sensitive ^= true;
+                        this.apply_pdf_search(cx);
+                    })),
+                )
+                .child(
+                    option(
+                        "regex",
+                        "regex",
+                        tr!("reader.regex"),
+                        self.search_options.regex,
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.search_options.regex ^= true;
+                        this.apply_pdf_search(cx);
+                    })),
+                )
+                .child(
+                    icon_button(
+                        "search-history",
+                        "rotate-ccw-clock",
+                        None,
+                        tr!("reader.history"),
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_history = !this.show_history;
+                        cx.notify();
+                    })),
+                )
+                // 後に描いた部品に隠れないようにする
+                .children(history.map(|h| deferred(h).with_priority(1))),
+        )
+    }
+}

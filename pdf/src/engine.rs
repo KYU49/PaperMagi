@@ -254,7 +254,7 @@ fn info(d: &PdfDocument) -> Result<DocumentInfo, PdfError> {
         })
         .collect::<Vec<_>>();
     if pages.is_empty() {
-        return Err(PdfError::Pdfium("ページがありません".into()));
+        return Err(PdfError::Pdfium("no pages".into()));
     }
     let mut outline = vec![];
     let mut stack: Vec<(PdfBookmark, usize)> =
@@ -294,7 +294,7 @@ fn render(p: &PdfPage, width: u32) -> Result<Bitmap, PdfError> {
     bgra.chunks_exact_mut(4).for_each(|px| px[3] = 255);
     let (width, height) = (b.width() as u32, b.height() as u32);
     if bgra.len() != (width * height * 4) as usize {
-        return Err(PdfError::Pdfium("想定外の画素形式です".into()));
+        return Err(PdfError::Pdfium("unexpected pixel format".into()));
     }
     Ok(Bitmap {
         width,

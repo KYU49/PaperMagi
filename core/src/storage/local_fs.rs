@@ -7,6 +7,7 @@
 use super::{FileMeta, RelPath, StorageBackend};
 use crate::{Error, Result};
 use async_trait::async_trait;
+use rust_i18n::t;
 use std::{
     fs,
     io::{ErrorKind, Write},
@@ -147,7 +148,7 @@ impl StorageBackend for LocalFsBackend {
         if !case_only && self.abs(to).exists() {
             return Err(Error::Io {
                 path: to.to_string(),
-                message: "同じ名前のファイルがあります".into(),
+                message: t!("error.file_exists").into_owned(),
             });
         }
         fs::rename(self.abs(from), self.abs(to)).map_err(|e| io(from, e))

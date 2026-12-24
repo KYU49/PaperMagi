@@ -33,6 +33,9 @@ pub mod layout {
     pub fn labels() -> RelPath {
         path("labels.json".into())
     }
+    pub fn marks() -> RelPath {
+        path("marks.json".into())
+    }
     pub fn settings() -> RelPath {
         path("settings.json".into())
     }
@@ -141,6 +144,14 @@ impl Repository {
     pub async fn labels(&self) -> Result<LabelSet> {
         Ok(self
             .read_json_opt(&layout::labels())
+            .await?
+            .unwrap_or_default())
+    }
+
+    /// 一度も変更していなければファイルはなく、最初から入っているマークになる。
+    pub async fn marks(&self) -> Result<MarkSet> {
+        Ok(self
+            .read_json_opt(&layout::marks())
             .await?
             .unwrap_or_default())
     }

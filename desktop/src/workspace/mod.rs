@@ -1,0 +1,983 @@
+//! ウィンドウ全体の状態と操作。画面の部品ごとの描画は、下のモジュールに分けている。
+//!
+//! いちばん左に固定した「論文リスト」と、開いた論文をタブで切り替える。論文を開いている間は
+//! 一覧を出さず、PDFを広く表示する。
+
+mod dialogs;
+mod info;
+mod list;
+mod marks;
+mod reader;
+mod sidebar;
+
+use crate::{
+    config::Config,
+    locale,
+    pdf_view::PdfView,
+    session::Session,
+    theme,
+    ui::{self, Kind, button, icon_button},
+};
+use gpui::{prelude::*, *};
+use gpui_component::{
+    ActiveTheme,
+    input::{InputEvent, InputState, TextareaState},
+    resizable::{h_resizable, resizable_panel},
+};
+use papermagi_core::{
+    cache::{Counts, ListQuery, PaperRow, Scope, SortKey},
+    identifiers,
+    library::{ImportAction, ImportCandidate},
+    model::{AnnotationSet, LabelSet, MarkSet, Paper},
+};
+use papermagi_pdf::{PdfEngine, search::SearchOptions};
+use rust_i18n::t;
+use std::{collections::HashSet, future::Future, path::PathBuf, sync::Arc, time::Duration};
+use tokio::runtime::Handle;
+use uuid::Uuid;
+
+actions!(papermagi, [FocusSearch, CloseTab]);
+
+struct Tab {
+    paper_id: Uuid,
+    title: SharedString,
+    view: Entity<PdfView>,
+}
+
+/// 選んでいるか、開いている論文。
+struct Detail {
+    paper: Paper,
+    notes: AnnotationSet,
+}
+
+/// PDFの右側に出すもの。
+#[derive(Clone, Copy, PartialEq)]
+enum ReaderSide {
+    Notes,
+    Info,
+}
+
+struct Status {
+    text: SharedString,
+    error: bool,
+}
+
+/// 並べ替えの初期状態（追加した日の新しい順）。
+const DEFAULT_SORT: (SortKey, bool) = (SortKey::AddedAt, false);
+
+enum Modal {
+    /// 重複したPDFの扱いを1件ずつ選ぶ。
+    Duplicates(Vec<ImportCandidate>),
+    AddIdentifiers,
+    ConfirmPurge(Vec<Uuid>),
+    Settings {
+        template: String,
+    },
+    Marks(marks::MarkEditor),
+}
+
+/// 一覧からラベルへドラッグしている論文。
+#[derive(Clone)]
+struct DraggedPapers(Vec<Uuid>);
+
+impl Render for DraggedPapers {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .bg(cx.theme().primary)
+            .text_color(cx.theme().primary_foreground)
+            .text_sm()
+            .child(tr!("list.dragging", n = self.0.len()))
+    }
+}
+
+pub struct Workspace {
+    config: Config,
+    runtime: Handle,
+    pdf: Option<PdfEngine>,
+    session: Option<Arc<Session>>,
+    focus: FocusHandle,
+
+    scope: Scope,
+    rows: Vec<PaperRow>,
+    counts: Counts,
+    labels: LabelSet,
+    marks: MarkSet,
+    /// 左の欄の「マーク」「ラベル」を畳んでいるか。
+    marks_closed: bool,
+    labels_closed: bool,
+    collapsed: HashSet<Uuid>,
+    sort: (SortKey, bool),
+    search_all: bool,
+    selected: Vec<Uuid>,
+    anchor: Option<usize>,
+    list_scroll: UniformListScrollHandle,
+
+    tabs: Vec<Tab>,
+    /// `None` は、閉じられない一覧のタブ。
+    active: Option<usize>,
+
+    detail: Option<Detail>,
+    reader_side: ReaderSide,
+    /// マークを選ぶメニューの対象と、出す位置。
+    mark_menu: Option<(Vec<Uuid>, Point<Pixels>)>,
+    modal: Option<Modal>,
+    status: Option<Status>,
+    status_timer: Option<Task<()>>,
+    busy: usize,
+
+    list_search: Entity<InputState>,
+    label_input: Entity<InputState>,
+    pdf_search: Entity<InputState>,
+    template_input: Entity<InputState>,
+    identifiers_input: Entity<TextareaState>,
+    search_options: SearchOptions,
+    show_history: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Workspace {
+    pub fn new(
+        config: Config,
+        runtime: Handle,
+        pdf: Option<PdfEngine>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut input = || cx.new(|cx| InputState::new(window, cx));
+        let (list_search, label_input, pdf_search, template_input) =
+            (input(), input(), input(), input());
+        let identifiers_input = cx.new(|cx| TextareaState::new(window, cx));
+        let subscriptions = vec![
+            cx.subscribe_in(&list_search, window, |this, _, e: &InputEvent, _, cx| {
+                if matches!(e, InputEvent::Change) {
+                    this.refresh(cx);
+                }
+            }),
+            cx.subscribe_in(
+                &label_input,
+                window,
+                |this, input, e: &InputEvent, window, cx| {
+                    if matches!(e, InputEvent::PressEnter { .. }) {
+                        let path = input.read(cx).value().trim().to_owned();
+                        if !path.is_empty() {
+                            input.update(cx, |i, cx| i.set_value("", window, cx));
+                            let ids = match this.active {
+                                // PDFを開いているときは、一覧の選択ではなく、読んでいる論文に付ける
+                                Some(i) => vec![this.tabs[i].paper_id],
+                                None => this.selected.clone(),
+                            };
+                            this.add_label(ids, path, cx);
+                        }
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &pdf_search,
+                window,
+                |this, _, e: &InputEvent, _, cx| match e {
+                    InputEvent::Change => {
+                        this.show_history = false;
+                        this.apply_pdf_search(cx);
+                    }
+                    InputEvent::PressEnter { shift, .. } => {
+                        let query = this.pdf_search.read(cx).value().to_string();
+                        if !query.trim().is_empty() {
+                            this.config.remember_search(&query);
+                            this.step_pdf_search(!shift, cx);
+                        }
+                    }
+                    InputEvent::Focus => {
+                        this.show_history = this.pdf_search.read(cx).value().is_empty();
+                        cx.notify();
+                    }
+                    InputEvent::Blur => cx.notify(),
+                },
+            ),
+        ];
+        // 他の端末での変更を取り込む
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(30))
+                    .await;
+                if this.update(cx, |this, cx| this.sync(cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        let mut this = Self {
+            config,
+            runtime,
+            pdf,
+            session: None,
+            focus: cx.focus_handle(),
+            scope: Scope::All,
+            rows: vec![],
+            counts: Counts::default(),
+            labels: LabelSet::default(),
+            marks: MarkSet::default(),
+            marks_closed: false,
+            labels_closed: false,
+            collapsed: HashSet::new(),
+            sort: DEFAULT_SORT,
+            search_all: false,
+            selected: vec![],
+            anchor: None,
+            list_scroll: UniformListScrollHandle::new(),
+            tabs: vec![],
+            active: None,
+            detail: None,
+            reader_side: ReaderSide::Notes,
+            mark_menu: None,
+            modal: None,
+            status: None,
+            status_timer: None,
+            busy: 0,
+            list_search,
+            label_input,
+            pdf_search,
+            template_input,
+            identifiers_input,
+            search_options: SearchOptions::default(),
+            show_history: false,
+            _subscriptions: subscriptions,
+        };
+        this.set_placeholders(window, cx);
+        this
+    }
+
+    fn set_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for (input, text) in [
+            (&self.list_search, tr!("list.search")),
+            (&self.label_input, tr!("label.placeholder")),
+            (&self.pdf_search, tr!("reader.search")),
+        ] {
+            input.update(cx, |i, cx| i.set_placeholder(text, window, cx));
+        }
+        let text = format!(
+            "{}\n{}",
+            tr!("import.identifier_placeholder"),
+            tr!("import.example")
+        );
+        self.identifiers_input
+            .update(cx, |i, cx| i.set_placeholder(text, window, cx));
+    }
+
+    /// 表示する言語を変える。`None` はOSに合わせる。
+    fn set_language(
+        &mut self,
+        language: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let resolved = locale::resolve(language.as_deref());
+        self.config.language = language;
+        self.config.save();
+        papermagi_core::set_locale(&resolved);
+        theme::set_language(&resolved, cx);
+        self.set_placeholders(window, cx);
+        cx.notify();
+    }
+
+    pub fn last_folder(&self) -> Option<PathBuf> {
+        self.config.library.clone().filter(|p| p.is_dir())
+    }
+
+    /// 結果を知らせる。しばらくすると消える。
+    fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.status = Some(Status {
+            text: text.into(),
+            error: false,
+        });
+        self.status_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(6)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.status = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// 失敗を知らせる。読み落とさないように、閉じるまで残す。
+    pub fn fail(&mut self, text: impl ToString, cx: &mut Context<Self>) {
+        self.status = Some(Status {
+            text: text.to_string().into(),
+            error: true,
+        });
+        self.status_timer = None;
+        cx.notify();
+    }
+
+    /// 別のスレッドで処理し、終わったら結果を画面に反映する。
+    fn run<T: Send + 'static>(
+        &mut self,
+        f: impl Future<Output = T> + Send + 'static,
+        then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.busy += 1;
+        let task = self.runtime.spawn(f);
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy -= 1;
+                match result {
+                    Ok(v) => then(this, v, cx),
+                    Err(e) => this.fail(tr!("common.failed", detail = e), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    // ---- 同期フォルダ ----
+
+    pub fn open_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        let (pdf, runtime, path) = (self.pdf.clone(), self.runtime.clone(), folder.clone());
+        self.say(tr!("folder.opening"), cx);
+        self.run(
+            async move { Session::open(&path, pdf, runtime).await },
+            move |this, result, cx| match result {
+                Ok(session) => {
+                    this.close_all_tabs(cx);
+                    this.session = Some(Arc::new(session));
+                    this.config.library = Some(folder);
+                    this.config.save();
+                    this.status = None;
+                    this.scope = Scope::All;
+                    this.selected.clear();
+                    this.detail = None;
+                    this.reload(cx);
+                }
+                Err(e) => this.fail(tr!("folder.open_failed", detail = e), cx),
+            },
+            cx,
+        );
+    }
+
+    fn choose_folder(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(tr!("folder.choose_prompt")),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(mut paths))) = rx.await
+                && let Some(p) = paths.pop()
+            {
+                let _ = this.update(cx, |this, cx| this.open_folder(p, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        self.run(
+            async move { s.library.sync().await },
+            |this, result, cx| match result {
+                Ok(r) => {
+                    if let Some(e) = r.errors.first() {
+                        this.fail(tr!("folder.unreadable", detail = e), cx);
+                    }
+                    if r.updated + r.removed + r.conflicts_resolved > 0 {
+                        this.reload(cx);
+                    }
+                }
+                Err(e) => this.fail(tr!("folder.check_failed", detail = e), cx),
+            },
+            cx,
+        );
+    }
+
+    /// 一覧、件数、ラベルなどをすべて読み直す。
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        self.refresh(cx);
+        self.refresh_counts(cx);
+        self.load_detail(cx);
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        self.run(
+            async move {
+                let repo = s.library.repository();
+                Ok::<_, papermagi_core::Error>((repo.labels().await?, repo.marks().await?))
+            },
+            |this, result, cx| match result {
+                Ok((labels, marks)) => (this.labels, this.marks) = (labels, marks),
+                Err(e) => this.fail(e, cx),
+            },
+            cx,
+        );
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = &self.session else { return };
+        let search = self.list_search.read(cx).value().to_string();
+        let scope = if self.search_all && !search.trim().is_empty() {
+            Scope::All
+        } else {
+            self.scope
+        };
+        let query = ListQuery {
+            scope,
+            search,
+            sort: self.sort.0,
+            ascending: self.sort.1,
+            limit: None,
+        };
+        match s.library.list(&query) {
+            Ok(rows) => self.rows = rows,
+            Err(e) => self.fail(e, cx),
+        }
+        cx.notify();
+    }
+
+    fn refresh_counts(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        self.run(
+            async move { s.library.counts() },
+            |this, result, cx| match result {
+                Ok(c) => this.counts = c,
+                Err(e) => this.fail(e, cx),
+            },
+            cx,
+        );
+    }
+
+    fn load_detail(&mut self, cx: &mut Context<Self>) {
+        let id = match self.active {
+            Some(i) => Some(self.tabs[i].paper_id),
+            None => self.selected.last().copied(),
+        };
+        let (Some(s), Some(id)) = (self.session.clone(), id) else {
+            self.detail = None;
+            cx.notify();
+            return;
+        };
+        self.run(
+            async move {
+                let repo = s.library.repository();
+                Ok::<_, papermagi_core::Error>(Detail {
+                    paper: repo.paper(id).await?,
+                    notes: repo.annotations(id).await?,
+                })
+            },
+            |this, result, cx| {
+                this.detail = result.ok();
+                if let (Some(d), Some(v)) = (&this.detail, this.active_view())
+                    && v.read(cx).paper_id == d.paper.id
+                {
+                    let notes = d.notes.annotations.clone();
+                    v.update(cx, |v, cx| v.set_notes(notes, cx));
+                }
+            },
+            cx,
+        );
+    }
+
+    /// 選んだ論文それぞれに同じ変更をして、表示を更新する。
+    fn change_papers<F, Fut>(&mut self, ids: Vec<Uuid>, f: F, cx: &mut Context<Self>)
+    where
+        F: Fn(Arc<Session>, Uuid) -> Fut + Send + 'static,
+        Fut: Future<Output = papermagi_core::Result<()>> + Send,
+    {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        self.run(
+            async move {
+                for id in ids {
+                    f(s.clone(), id).await?;
+                }
+                Ok::<_, papermagi_core::Error>(())
+            },
+            |this, result, cx| {
+                if let Err(e) = result {
+                    this.fail(e, cx);
+                }
+                this.reload(cx);
+            },
+            cx,
+        );
+    }
+
+    fn add_label(&mut self, ids: Vec<Uuid>, path: String, cx: &mut Context<Self>) {
+        self.change_papers(
+            ids,
+            move |s, id| {
+                let path = path.clone();
+                async move { s.library.add_label(id, &path).await.map(drop) }
+            },
+            cx,
+        );
+    }
+
+    fn select_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
+        self.scope = scope;
+        self.selected.clear();
+        self.anchor = None;
+        self.active = None;
+        self.refresh(cx);
+        self.load_detail(cx);
+    }
+
+    // ---- 取り込み ----
+
+    fn choose_pdfs(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(tr!("import.choose")),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                let _ = this.update(cx, |this, cx| this.import(paths, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn import(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        self.say(tr!("import.running", n = paths.len()), cx);
+        self.run(
+            async move {
+                let (mut added, mut duplicates, mut problems) = (0, vec![], vec![]);
+                for p in paths {
+                    let name = p
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    let result = async {
+                        let data = std::fs::read(&p).map_err(|e| e.to_string())?;
+                        let http = s.http.as_ref().map(|h| h as _);
+                        let c = s
+                            .library
+                            .prepare_import(data, &name, http)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        if let Some(e) = &c.metadata_error {
+                            problems.push(
+                                t!("import.no_metadata", file = name, detail = e).into_owned(),
+                            );
+                        }
+                        if c.duplicates.is_empty() {
+                            s.library
+                                .commit_import(c, ImportAction::CreateNew)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                            added += 1;
+                        } else {
+                            duplicates.push(c);
+                        }
+                        Ok::<_, String>(())
+                    };
+                    if let Err(e) = result.await {
+                        problems.push(format!("{name}: {e}"));
+                    }
+                }
+                (added, duplicates, problems)
+            },
+            |this, (added, duplicates, problems), cx| {
+                this.report_added(added, 0, problems, cx);
+                if !duplicates.is_empty() {
+                    this.modal = Some(Modal::Duplicates(duplicates));
+                }
+                this.reload(cx);
+            },
+            cx,
+        );
+    }
+
+    /// 重複の先頭の1件を処理する。`None` はスキップ。
+    fn resolve_duplicate(&mut self, action: Option<ImportAction>, cx: &mut Context<Self>) {
+        let Some(Modal::Duplicates(list)) = &mut self.modal else {
+            return;
+        };
+        let c = list.remove(0);
+        if list.is_empty() {
+            self.modal = None;
+        }
+        if let (Some(action), Some(s)) = (action, self.session.clone()) {
+            self.run(
+                async move { s.library.commit_import(c, action).await },
+                |this, result, cx| {
+                    if let Err(e) = result {
+                        this.fail(e, cx);
+                    }
+                    this.reload(cx);
+                },
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    fn add_identifiers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.identifiers_input.read(cx).value().to_string();
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        self.identifiers_input
+            .update(cx, |i, cx| i.set_value("", window, cx));
+        self.modal = None;
+        self.say(tr!("import.fetching"), cx);
+        self.run(
+            async move {
+                let Some(http) = &s.http else {
+                    return (0, 0, vec![t!("import.offline").into_owned()]);
+                };
+                let (mut added, mut known, mut problems) = (0, 0, vec![]);
+                for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                    let Some(id) = identifiers::parse(line) else {
+                        problems.push(t!("import.not_identifier", text = line).into_owned());
+                        continue;
+                    };
+                    match s.library.add_by_identifier(http, &id).await {
+                        Ok(Ok(_)) => added += 1,
+                        Ok(Err(_)) => known += 1,
+                        Err(e) => problems.push(format!("{line}: {e}")),
+                    }
+                }
+                (added, known, problems)
+            },
+            |this, (added, known, problems), cx| {
+                this.report_added(added, known, problems, cx);
+                this.reload(cx);
+            },
+            cx,
+        );
+    }
+
+    fn report_added(
+        &mut self,
+        added: usize,
+        known: usize,
+        problems: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut parts = vec![tr!("import.added", n = added)];
+        if known > 0 {
+            parts.push(tr!("import.known", n = known));
+        }
+        if let Some(p) = problems.first() {
+            parts.push(tr!("import.failed", n = problems.len(), detail = p));
+        }
+        let text = parts.join(" / ");
+        if problems.is_empty() {
+            self.say(text, cx);
+        } else {
+            self.fail(text, cx);
+        }
+    }
+
+    // ---- タブ ----
+
+    fn open_paper(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        if let Some(i) = self.tabs.iter().position(|t| t.paper_id == id) {
+            self.activate_tab(Some(i), cx);
+            return;
+        }
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        let session = s.clone();
+        self.run(
+            async move { s.library.repository().paper(id).await },
+            move |this, result, cx| match result {
+                // 読み込みを待つ間に、もう一度開かれたとき
+                Ok(p) if this.tabs.iter().any(|t| t.paper_id == p.id) => {}
+                Ok(p) if p.active_files().next().is_none() => {
+                    this.say(tr!("reader.no_pdf"), cx);
+                }
+                Ok(p) => {
+                    let view = cx.new(|cx| PdfView::new(session, &p, cx));
+                    cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                    this.tabs.push(Tab {
+                        paper_id: p.id,
+                        title: p.biblio.title.clone().into(),
+                        view,
+                    });
+                    this.activate_tab(Some(this.tabs.len() - 1), cx);
+                }
+                Err(e) => this.fail(e, cx),
+            },
+            cx,
+        );
+    }
+
+    fn activate_tab(&mut self, tab: Option<usize>, cx: &mut Context<Self>) {
+        self.active = tab;
+        self.mark_menu = None;
+        self.apply_pdf_search(cx);
+        self.load_detail(cx);
+        cx.notify();
+    }
+
+    fn close_tab(&mut self, i: usize, cx: &mut Context<Self>) {
+        let tab = self.tabs.remove(i);
+        tab.view.update(cx, |v, cx| v.close(cx));
+        let next = match self.active {
+            Some(a) if a > i => Some(a - 1),
+            Some(a) if a == i => i.checked_sub(1),
+            a => a,
+        };
+        // 論文を閉じたときは、開いた日などが変わっている
+        if next.is_none() {
+            self.refresh(cx);
+            self.refresh_counts(cx);
+        }
+        self.activate_tab(next, cx);
+    }
+
+    fn close_all_tabs(&mut self, cx: &mut Context<Self>) {
+        for t in self.tabs.drain(..) {
+            t.view.update(cx, |v, cx| v.close(cx));
+        }
+        self.active = None;
+    }
+
+    fn active_view(&self) -> Option<Entity<PdfView>> {
+        self.active.map(|i| self.tabs[i].view.clone())
+    }
+
+    fn apply_pdf_search(&mut self, cx: &mut Context<Self>) {
+        let query = self.pdf_search.read(cx).value().to_string();
+        let options = self.search_options;
+        if let Some(v) = self.active_view() {
+            v.update(cx, |v, cx| v.set_search(query, options, cx));
+        }
+        cx.notify();
+    }
+
+    fn step_pdf_search(&mut self, forward: bool, cx: &mut Context<Self>) {
+        self.show_history = false;
+        if let Some(v) = self.active_view() {
+            v.update(cx, |v, cx| v.step_search(forward, cx));
+        }
+        cx.notify();
+    }
+
+    // ---- 一覧の選択 ----
+
+    fn click_row(&mut self, ix: usize, e: &ClickEvent, cx: &mut Context<Self>) {
+        let id = self.rows[ix].id;
+        let m = e.modifiers();
+        if e.click_count() == 2 {
+            self.open_paper(id, cx);
+            return;
+        }
+        if m.shift
+            && let Some(a) = self.anchor.filter(|a| *a < self.rows.len())
+        {
+            self.selected = self.rows[a.min(ix)..=a.max(ix)]
+                .iter()
+                .map(|r| r.id)
+                .collect();
+        } else {
+            if m.secondary(cx) {
+                if let Some(at) = self.selected.iter().position(|s| *s == id) {
+                    self.selected.remove(at);
+                } else {
+                    self.selected.push(id);
+                }
+            } else {
+                self.selected = vec![id];
+            }
+            self.anchor = Some(ix);
+        }
+        self.load_detail(cx);
+        cx.notify();
+    }
+
+    // ---- 描画 ----
+
+    fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(ui::TAB_HEIGHT))
+            .px(px(6.))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                ui::switch("list-tab", tr!("list.title"), self.active.is_none(), cx)
+                    .flex_none()
+                    .on_click(cx.listener(|this, _, _, cx| this.activate_tab(None, cx))),
+            )
+            .when(!self.tabs.is_empty(), |d| {
+                d.child(
+                    div()
+                        .w(px(1.))
+                        .h(px(18.))
+                        .mx_1()
+                        .flex_none()
+                        .bg(theme.border),
+                )
+            })
+            .children(self.tabs.iter().enumerate().map(|(i, t)| {
+                let title = t.title.clone();
+                div()
+                    .id(("tab-area", i))
+                    .flex()
+                    .items_center()
+                    .min_w(px(60.))
+                    .max_w(px(236.))
+                    .pr_1()
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+                    })
+                    .child(
+                        ui::switch(("tab", i), t.title.clone(), self.active == Some(i), cx)
+                            .flex_1()
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.activate_tab(Some(i), cx)),
+                            ),
+                    )
+                    .child(
+                        icon_button(("close", i), "x", None, tr!("reader.close"), cx)
+                            .size(px(20.))
+                            .min_w(px(20.))
+                            .on_click(cx.listener(move |this, _, _, cx| this.close_tab(i, cx))),
+                    )
+            }))
+    }
+
+    fn render_status(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let (text, error) = match &self.status {
+            Some(s) => (s.text.clone(), s.error),
+            None if self.busy > 0 && self.session.is_none() => (tr!("common.working"), false),
+            None => return None,
+        };
+        let color = if error {
+            cx.theme().danger
+        } else {
+            cx.theme().foreground
+        };
+        Some(
+            ui::popup(cx)
+                .absolute()
+                .bottom_4()
+                .right_4()
+                .max_w(px(560.))
+                .pl_3()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().min_w_0().text_color(color).child(text))
+                .child(
+                    icon_button("close-status", "x", None, tr!("reader.close"), cx).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.status = None;
+                            cx.notify();
+                        }),
+                    ),
+                ),
+        )
+    }
+
+    fn render_welcome(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_4()
+            .child(
+                div()
+                    .text_2xl()
+                    .font_weight(FontWeight::BOLD)
+                    .child("PaperMagi"),
+            )
+            .child(div().max_w(px(560.)).child(tr!("folder.welcome")))
+            .child(
+                button("choose", tr!("folder.choose"), Kind::Primary)
+                    .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
+            )
+            .child(self.render_languages(cx))
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = if self.session.is_none() {
+            self.render_welcome(cx).into_any_element()
+        } else {
+            let main = match self.active_view() {
+                Some(v) => self.render_reader(&v, cx).into_any_element(),
+                None => self.render_list(cx).into_any_element(),
+            };
+            h_resizable("panes")
+                .child(
+                    resizable_panel()
+                        .size(px(ui::SIDEBAR_WIDTH))
+                        .size_range(px(160.)..px(400.))
+                        .child(self.render_sidebar(cx)),
+                )
+                .child(
+                    resizable_panel().child(
+                        div()
+                            .size_full()
+                            .flex()
+                            .flex_col()
+                            .child(self.render_tabs(cx))
+                            .child(div().flex_1().min_h_0().child(main)),
+                    ),
+                )
+                .into_any_element()
+        };
+        let theme = cx.theme();
+        div()
+            .id("workspace")
+            .track_focus(&self.focus)
+            .relative()
+            .size_full()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .text_size(px(13.))
+            .line_height(relative(1.55))
+            .font_family(theme.font_family.clone())
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                // PDFを開いていればPDF内検索、そうでなければ一覧の検索
+                let input = if this.active.is_some() {
+                    &this.pdf_search
+                } else {
+                    &this.list_search
+                };
+                input.update(cx, |i, cx| i.focus(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
+                if let Some(i) = this.active {
+                    this.close_tab(i, cx);
+                }
+            }))
+            .child(body)
+            .children(self.render_mark_menu(cx))
+            .children(
+                self.modal
+                    .as_ref()
+                    .map(|m| self.render_modal(m, cx).into_any_element()),
+            )
+            .children(self.render_status(cx))
+    }
+}

@@ -8,20 +8,29 @@ pub mod search;
 
 pub use engine::{Bitmap, DocumentInfo, OpenDocument, OutlineItem, PageSize, PdfEngine};
 
+use rust_i18n::t;
 use thiserror::Error;
+
+rust_i18n::i18n!("../locales", fallback = "en");
 
 #[derive(Clone, Debug, Error)]
 pub enum PdfError {
-    #[error(
-        "pdfiumが見つかりません。python tools/fetch_pdfium.py を実行するか、環境変数 PAPERMAGI_PDFIUM に場所を指定してください（{0}）"
-    )]
     LibraryNotFound(String),
-    #[error("このPDFはパスワードで保護されていて開けません")]
+    /// パスワードがないと開けない。
     Locked,
-    #[error("PDFを処理できません: {0}")]
     Pdfium(String),
-    #[error("PDFの処理が止まっています")]
     Stopped,
+}
+
+impl std::fmt::Display for PdfError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&match self {
+            Self::LibraryNotFound(m) => t!("error.pdfium_not_found", detail = m),
+            Self::Locked => t!("error.pdf_locked"),
+            Self::Pdfium(m) => t!("error.pdf", detail = m),
+            Self::Stopped => t!("error.pdf_stopped"),
+        })
+    }
 }
 
 /// 表示用の座標での矩形。単位はpt、ページの左上が原点。ページの回転や余白の切り取りは反映済み。

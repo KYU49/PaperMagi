@@ -18,6 +18,7 @@
 | `texts/<paper_id>.<file_id>.txt` | Supporting Informationなどのテキスト |
 | `annotations/<paper_id>.json` | ハイライトとメモ |
 | `translations/<paper_id>.ja.txt` | 日本語訳（翻訳した論文だけ） |
+| `marks.json` | 論文に付けるマーク（星など）の種類。`papers` の `mark_ids` から参照する。種類を変えるまでファイルはない |
 | `labels.json` | ラベルの階層。`papers` の `label_ids` から参照する |
 | `pdfs/*.pdf` | PDF本体。名前は書誌情報から作るので変わる。`papers` の `files[].path` から参照する |
 | `state/<device_id>/<paper_id>.json` | 端末ごとの閲覧位置 |
@@ -32,9 +33,20 @@
 `papers/<paper_id>.json`
 
 - `biblio`: `type`, `title`, `authors[]`（`family` / `given`、または `literal`）, `container_title`, `container_title_short`（略誌名）, `issued`（`year` / `month` / `day`）, `volume`, `issue`, `page`, `publisher`, `doi`, `pmid`, `abstract`。分からない項目は省略される
-- `label_ids[]`, `is_favorite`, `is_read_later`（フラグは `true` のときだけある）
+- `label_ids[]`, `mark_ids[]`（なければ省略）, `is_read_later`（`true` のときだけある）
 - `files[]`: `id`, `role`（`main` / `supporting`）, `path`, `original_name`, `page_count`
 - `deleted_at` がある論文はゴミ箱の中にあるので、特に求められない限り除く。`files[]` と `annotations[]` の各項目も同じ
+
+`marks.json`
+
+- `marks[]`: `id`, `name`, `shape`, `color`。`name` がないものと、`marks.json` 自体がないときのマークは、最初から入っている次の4つ
+
+| `id` | 意味 |
+| --- | --- |
+| `70617065-726d-8a67-8000-000000000001` | 重要（`important`） |
+| `70617065-726d-8a67-8000-000000000002` | 引用する（`cite`） |
+| `70617065-726d-8a67-8000-000000000003` | メソッド（`method`） |
+| `70617065-726d-8a67-8000-000000000004` | 要確認（`check`） |
 
 `annotations/<paper_id>.json`
 

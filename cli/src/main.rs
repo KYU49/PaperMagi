@@ -98,6 +98,8 @@ fn print_report(r: &SyncReport) {
 }
 
 async fn run(cli: Cli) -> Result<()> {
+    // 開発用なので、CLI自体の表示は日本語だけにしている
+    papermagi_core::set_locale("ja");
     let storage: Arc<dyn StorageBackend> = Arc::new(LocalFsBackend::new(&cli.library)?);
     let data_dir = cli.data_dir.map_or_else(paths::default_data_dir, Ok)?;
     let info = Repository::new(storage.clone()).open_library().await?;

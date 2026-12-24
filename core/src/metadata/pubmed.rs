@@ -47,7 +47,7 @@ pub fn parse(xml: &str, pmid: &str) -> Result<Biblio> {
     let citation = find(doc.root(), "MedlineCitation")
         .ok_or_else(|| Error::MetadataNotFound(format!("PMID {pmid}")))?;
     let article =
-        find(citation, "Article").ok_or_else(|| Error::MetadataParse("Articleがない".into()))?;
+        find(citation, "Article").ok_or_else(|| Error::MetadataParse("Article".into()))?;
     let get = |name: &str| find(article, name).and_then(text);
 
     let authors = article
@@ -104,7 +104,7 @@ pub fn parse(xml: &str, pmid: &str) -> Result<Biblio> {
         csl_type: Some("article-journal".into()),
         title: get("ArticleTitle")
             .map(|t| t.trim_end_matches('.').to_owned())
-            .ok_or_else(|| Error::MetadataParse("題名がない".into()))?,
+            .ok_or_else(|| Error::MetadataParse("title".into()))?,
         authors,
         container_title: journal("Title"),
         container_title_short: journal("ISOAbbreviation"),

@@ -1,12 +1,41 @@
-//! 小さな共通部品。
+//! 画面の共通部品。同じ役割のものを画面ごとに作らず、ここにあるものを使うか広げる。
 
+use crate::{assets::SHAPES, theme};
 use gpui::{prelude::*, *};
-use gpui_component::{ActiveTheme, tooltip::Tooltip};
+use gpui_component::{
+    ActiveTheme, Sizable,
+    button::{Button, ButtonVariants},
+    tooltip::Tooltip,
+};
+
+pub const SIDEBAR_WIDTH: f32 = 212.;
+/// 一覧の右の欄と、PDFの右の書誌情報の幅。
+pub const DETAIL_WIDTH: f32 = 304.;
+pub const TAB_HEIGHT: f32 = 42.;
+pub const TOOLBAR_HEIGHT: f32 = 46.;
+pub const ROW_HEIGHT: f32 = 34.;
 
 pub fn icon(name: &str, color: Hsla) -> Svg {
     svg()
         .path(SharedString::from(format!("icons/{name}.svg")))
         .size_4()
+        .flex_none()
+        .text_color(color)
+}
+
+/// マークの印。`None` は、マークが付いていないことを示す薄い丸。
+pub fn mark_icon(mark: Option<(&str, &str)>) -> Svg {
+    let (shape, color) = match mark {
+        // 新しい版で増えた形は丸で代用する
+        Some((s, c)) => (
+            if SHAPES.contains(&s) { s } else { "circle" },
+            theme::parse(c),
+        ),
+        None => ("none", theme::color(0xc9cdd0)),
+    };
+    svg()
+        .path(SharedString::from(format!("marks/{shape}.svg")))
+        .size(px(14.))
         .flex_none()
         .text_color(color)
 }
@@ -19,19 +48,174 @@ pub fn icon_button(
     tooltip: impl Into<SharedString>,
     cx: &App,
 ) -> Stateful<Div> {
-    let theme = cx.theme();
+    let color = active.unwrap_or(cx.theme().muted_foreground);
+    symbol_button(id, tooltip, cx).child(icon(name, color))
+}
+
+/// 印を入れる、小さな押せる領域。説明が空なら、説明を出さない。
+pub fn symbol_button(
+    id: impl Into<ElementId>,
+    tooltip: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
     let tooltip = tooltip.into();
-    let hover = theme.secondary_hover;
+    let hover = cx.theme().border;
     div()
         .id(id)
         .flex()
         .items_center()
         .justify_center()
-        .size_6()
+        .gap_0p5()
+        .h(px(26.))
+        .min_w(px(26.))
         .flex_none()
-        .rounded_md()
+        .rounded(cx.theme().radius)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-        .child(icon(name, active.unwrap_or(theme.muted_foreground)))
+        .when(!tooltip.is_empty(), |d| {
+            d.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    Quiet,
+    Primary,
+    Danger,
+}
+
+/// 文字のボタン。
+pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Kind) -> Button {
+    let b = Button::new(id).small().label(label);
+    match kind {
+        Kind::Quiet => b.ghost(),
+        Kind::Primary => b.primary(),
+        Kind::Danger => b.danger(),
+    }
+}
+
+/// 選んでいるものに、蛍光ペンで線を引いた文字。
+pub fn pen(text: impl Into<SharedString>, on: bool, cx: &App) -> Div {
+    div()
+        .relative()
+        .min_w_0()
+        .when(!on, |d| d.text_color(cx.theme().muted_foreground))
+        .when(on, |d| {
+            d.font_weight(FontWeight::BOLD).child(
+                div()
+                    .absolute()
+                    .left(px(-3.))
+                    .right(px(-3.))
+                    .bottom(px(1.))
+                    .h(px(9.))
+                    .bg(theme::color(theme::PEN)),
+            )
+        })
+        .child(div().relative().truncate().child(text.into()))
+}
+
+/// 表示を切り替える文字（タブ、本文と補足、注釈と書誌情報）。
+pub fn switch(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let hover = cx.theme().list_hover;
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(px(30.))
+        .px(px(10.))
+        .min_w_0()
+        .rounded(cx.theme().radius)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(pen(label, on, cx))
+}
+
+/// 押して選ぶ行（左の分類、メニュー、候補）の土台。
+pub fn choice_row(id: impl Into<ElementId>, selected: Option<u32>, cx: &App) -> Stateful<Div> {
+    let hover = cx.theme().list_hover;
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .flex_none()
+        .h(px(28.))
+        .rounded(cx.theme().radius)
+        .cursor_pointer()
+        .map(|d| match selected {
+            Some(c) => d.bg(theme::color(c)).font_weight(FontWeight::BOLD),
+            None => d.hover(move |s| s.bg(hover)),
+        })
+}
+
+/// 左の欄の1行。`leading` は開閉の矢印か印。
+pub fn nav_row(
+    id: impl Into<ElementId>,
+    depth: usize,
+    leading: Option<AnyElement>,
+    name: impl Into<SharedString>,
+    count: Option<usize>,
+    selected: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    choice_row(id, selected.then_some(theme::PEN), cx)
+        .pl(px(14. * depth as f32))
+        .pr(px(10.))
+        .child(
+            div()
+                .w(px(20.))
+                .flex_none()
+                .flex()
+                .justify_center()
+                .children(leading),
+        )
+        .child(div().flex_1().min_w_0().truncate().child(name.into()))
+        .children(count.map(|n| {
+            div()
+                .text_xs()
+                .font_weight(FontWeight::NORMAL)
+                .text_color(cx.theme().muted_foreground)
+                .child(n.to_string())
+        }))
+}
+
+/// 開閉の矢印。
+pub fn arrow(open: bool, cx: &App) -> Svg {
+    let name = if open {
+        "chevron-down"
+    } else {
+        "chevron-right"
+    };
+    icon(name, cx.theme().muted_foreground).size(px(14.))
+}
+
+/// 本文より上に重ねる枠（メニュー、候補）。
+pub fn popup(cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .occlude()
+        .p(px(6.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.popover)
+        .shadow_lg()
+}
+
+pub fn divider(cx: &App) -> Div {
+    div().h(px(1.)).my(px(6.)).bg(cx.theme().border)
+}
+
+/// 書誌情報などの、項目の見出し。
+pub fn field_title(text: impl Into<SharedString>) -> Div {
+    div()
+        .pt_4()
+        .pb_1()
+        .font_weight(FontWeight::BOLD)
+        .child(text.into())
 }

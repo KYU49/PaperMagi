@@ -1,35 +1,62 @@
+use rust_i18n::t;
+use std::fmt;
 use thiserror::Error;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// 表示する文は `locales/` にあり、選んでいる言語で出る。
 #[derive(Debug, Error)]
 pub enum Error {
-    #[error("ファイルが見つかりません: {0}")]
     NotFound(String),
-    #[error("同期フォルダ内のパスとして使えません: {0}")]
+    /// 同期フォルダ内のパスとして使えない。
     InvalidPath(String),
-    #[error("入出力エラー ({path}): {message}")]
-    Io { path: String, message: String },
-    #[error("JSONを読めません ({path}): {message}")]
-    Json { path: String, message: String },
-    #[error("{path} は新しい版のPaperMagiで作られています (形式 {found}、対応は {supported} まで)")]
+    Io {
+        path: String,
+        message: String,
+    },
+    Json {
+        path: String,
+        message: String,
+    },
     UnsupportedSchema {
         path: String,
         found: u32,
         supported: u32,
     },
-    #[error("PDFを処理できません: {0}")]
     Pdf(String),
-    #[error("通信エラー: {0}")]
     Http(String),
-    #[error("書誌情報が見つかりません: {0}")]
     MetadataNotFound(String),
-    #[error("書誌情報を解釈できません: {0}")]
     MetadataParse(String),
-    #[error("キャッシュDBのエラー: {0}")]
     Cache(String),
-    #[error("{0}")]
     Invalid(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let text = match self {
+            Self::NotFound(path) => t!("error.not_found", path = path),
+            Self::InvalidPath(path) => t!("error.invalid_path", path = path),
+            Self::Io { path, message } => t!("error.io", path = path, detail = message),
+            Self::Json { path, message } => t!("error.json", path = path, detail = message),
+            Self::UnsupportedSchema {
+                path,
+                found,
+                supported,
+            } => t!(
+                "error.unsupported_schema",
+                path = path,
+                found = found,
+                supported = supported
+            ),
+            Self::Pdf(m) => t!("error.pdf", detail = m),
+            Self::Http(m) => t!("error.http", detail = m),
+            Self::MetadataNotFound(m) => t!("error.metadata_not_found", detail = m),
+            Self::MetadataParse(m) => t!("error.metadata_parse", detail = m),
+            Self::Cache(m) => t!("error.cache", detail = m),
+            Self::Invalid(m) => return f.write_str(m),
+        };
+        f.write_str(&text)
+    }
 }
 
 #[cfg(feature = "native")]

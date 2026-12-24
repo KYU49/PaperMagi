@@ -39,8 +39,9 @@ pub struct Paper {
     pub biblio: Biblio,
     #[serde(default)]
     pub label_ids: Vec<Uuid>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub is_favorite: bool,
+    /// 付けたマーク（[`MarkSet`] の `id`）。順番に意味はない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mark_ids: Vec<Uuid>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_read_later: bool,
     #[serde(default)]
@@ -65,7 +66,7 @@ impl Paper {
             id: Uuid::now_v7(),
             biblio,
             label_ids: vec![],
-            is_favorite: false,
+            mark_ids: vec![],
             is_read_later: false,
             files: vec![],
             added_at: t,
@@ -318,6 +319,122 @@ impl LabelSet {
             }));
         }
         parent
+    }
+}
+
+/// 論文に付けるマーク（星、旗など）の一覧（`marks.json`）。1つの論文にいくつでも付けられる。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MarkSet {
+    #[serde(default = "schema_version")]
+    pub schema_version: u32,
+    #[serde(default)]
+    pub marks: Vec<Mark>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Mark {
+    pub id: Uuid,
+    /// 利用者が付けた名前。最初から入っているマークの名前を変えていなければ `None` で、
+    /// 画面の言語に合わせて [`Mark::builtin`] から表示名を決める。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// 形の名前（`star` など）。知らない形は丸で表示する。
+    pub shape: String,
+    /// `#RRGGBB`
+    pub color: String,
+    #[serde(default)]
+    pub order: f64,
+    pub updated_at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<Timestamp>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// 最初から入っているマーク（キー、形、色）。並び順がIDになるので、**順番を変えたり途中に
+/// 足したりしないこと。** IDを全端末で同じにして、別々に作られたマークが重複するのを防ぐ。
+const BUILTIN_MARKS: [(&str, &str, &str); 4] = [
+    ("important", "star", "#C28500"),
+    ("cite", "flag", "#CF3F2E"),
+    ("method", "circle", "#2468CC"),
+    ("check", "diamond", "#1D7F55"),
+];
+
+const fn builtin_mark_id(index: usize) -> Uuid {
+    Uuid::from_u128(0x7061_7065_726d_8a67_8000_0000_0000_0001 + index as u128)
+}
+
+impl Mark {
+    /// 最初から入っているマークなら、そのキー（`important` など）。
+    pub fn builtin(&self) -> Option<&'static str> {
+        (0..BUILTIN_MARKS.len())
+            .find(|i| builtin_mark_id(*i) == self.id)
+            .map(|i| BUILTIN_MARKS[i].0)
+    }
+}
+
+impl Default for MarkSet {
+    fn default() -> Self {
+        let marks = BUILTIN_MARKS.iter().enumerate();
+        Self {
+            schema_version: SCHEMA_VERSION,
+            marks: marks
+                .map(|(i, (_, shape, color))| Mark {
+                    id: builtin_mark_id(i),
+                    name: None,
+                    shape: (*shape).into(),
+                    color: (*color).into(),
+                    order: i as f64,
+                    // どの端末で変更しても、必ず最初の状態より新しくなる
+                    updated_at: Timestamp::UNIX_EPOCH,
+                    deleted_at: None,
+                    extra: Map::new(),
+                })
+                .collect(),
+            extra: Map::new(),
+        }
+    }
+}
+
+impl MarkSet {
+    /// 削除されていないマーク。表示順。
+    pub fn active(&self) -> Vec<&Mark> {
+        let mut out: Vec<_> = self
+            .marks
+            .iter()
+            .filter(|m| m.deleted_at.is_none())
+            .collect();
+        out.sort_by(|a, b| a.order.total_cmp(&b.order).then(a.id.cmp(&b.id)));
+        out
+    }
+
+    pub fn add(&mut self, name: &str, shape: &str, color: &str) -> Uuid {
+        let order = self.marks.iter().map(|m| m.order + 1.0).fold(0.0, f64::max);
+        let id = Uuid::now_v7();
+        self.marks.push(Mark {
+            id,
+            name: Some(name.into()),
+            shape: shape.into(),
+            color: color.into(),
+            order,
+            updated_at: now(),
+            deleted_at: None,
+            extra: Map::new(),
+        });
+        id
+    }
+
+    /// 内容を変え、変わったときだけ更新日時を進める。
+    pub fn edit(&mut self, id: Uuid, f: impl FnOnce(&mut Mark)) {
+        if let Some(m) = self.marks.iter_mut().find(|m| m.id == id) {
+            let before = m.clone();
+            f(m);
+            if *m != before {
+                m.updated_at = touch(before.updated_at);
+            }
+        }
     }
 }
 

@@ -1,0 +1,105 @@
+//! 画面全体で使う色と書体。画面ごとに色を書かず、必ずここから使う。
+
+use gpui::*;
+use gpui_component::{Theme, ThemeMode};
+use std::borrow::Cow;
+
+/// 蛍光ペンの黄。選んでいるものを示す。
+pub const PEN: u32 = 0xffe45c;
+/// 一覧で選んでいる行。PDFのハイライトと見分けられるように、`PEN` より薄くする。
+pub const SELECTED: u32 = 0xfffbe0;
+pub const INK: u32 = 0x17191c;
+pub const MUTED: u32 = 0x62676c;
+pub const HOVER: u32 = 0xf2f3f3;
+pub const LINE: u32 = 0xe6e8e8;
+/// PDFの紙の外側。
+pub const DESK: u32 = 0xf6f7f7;
+/// 注釈の引き出し線。
+pub const LEADER: u32 = 0x858b90;
+const PAPER: u32 = 0xffffff;
+const DANGER: u32 = 0xb3261e;
+
+pub fn color(hex: u32) -> Hsla {
+    rgb(hex).into()
+}
+
+/// `#RRGGBB` を色にする。読めなければ灰色。
+pub fn parse(hex: &str) -> Hsla {
+    let value = hex
+        .strip_prefix('#')
+        .filter(|h| h.len() == 6)
+        .and_then(|h| u32::from_str_radix(h, 16).ok());
+    color(value.unwrap_or(LEADER))
+}
+
+pub fn init(cx: &mut App) {
+    let fonts: [&'static [u8]; 3] = [
+        include_bytes!("../assets/fonts/ZenKakuGothicNew-Regular.ttf"),
+        include_bytes!("../assets/fonts/ZenKakuGothicNew-Medium.ttf"),
+        include_bytes!("../assets/fonts/ZenKakuGothicNew-Bold.ttf"),
+    ];
+    // 読み込めなくても、OSの書体で表示できる
+    let _ = cx
+        .text_system()
+        .add_fonts(fonts.into_iter().map(Cow::Borrowed).collect());
+    Theme::change(ThemeMode::Light, None, cx);
+    let t = Theme::global_mut(cx);
+    let (ink, muted, hover, line, paper) = (
+        color(INK),
+        color(MUTED),
+        color(HOVER),
+        color(LINE),
+        color(PAPER),
+    );
+    t.background = paper;
+    t.foreground = ink;
+    t.border = line;
+    t.input = line;
+    t.muted = color(DESK);
+    t.muted_foreground = muted;
+    t.link = ink;
+    t.primary = ink;
+    t.primary_hover = color(0x2e3237);
+    t.primary_active = color(0x000000);
+    t.primary_foreground = paper;
+    t.button_primary = t.primary;
+    t.button_primary_hover = t.primary_hover;
+    t.button_primary_active = t.primary_active;
+    t.button_primary_foreground = paper;
+    t.danger = color(DANGER);
+    t.button_danger = t.danger;
+    t.button_danger_foreground = paper;
+    t.list_hover = hover;
+    t.list_active = color(SELECTED);
+    t.accent = hover;
+    t.accent_foreground = ink;
+    t.drop_target = color(PEN).opacity(0.35);
+    t.ring = ink;
+    t.caret = ink;
+    t.selection = color(PEN);
+    t.popover = paper;
+    t.radius = px(4.);
+}
+
+/// 言語に合う書体にする。日本語の漢字が中国語の字形で出るようなことを防ぐ。
+pub fn set_language(locale: &str, cx: &mut App) {
+    let pick = |windows, macos, linux| {
+        if cfg!(windows) {
+            windows
+        } else if cfg!(target_os = "macos") {
+            macos
+        } else {
+            linux
+        }
+    };
+    let family = match locale.split('-').next() {
+        Some("ko") => pick("Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR"),
+        Some("zh") if locale.ends_with("TW") || locale.ends_with("HK") => {
+            pick("Microsoft JhengHei UI", "PingFang TC", "Noto Sans CJK TC")
+        }
+        Some("zh") => pick("Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC"),
+        _ => "Zen Kaku Gothic New",
+    };
+    Theme::global_mut(cx).font_family = family.into();
+    cx.refresh_windows();
+}

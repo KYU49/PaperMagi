@@ -19,7 +19,7 @@ pub fn parse(body: &str) -> Result<Biblio> {
     let title = m["title"]
         .as_str()
         .and_then(non_empty)
-        .ok_or_else(|| Error::MetadataParse("題名がない".into()))?;
+        .ok_or_else(|| Error::MetadataParse("title".into()))?;
     // 姓名に分かれていないので、推測で分けずにそのまま持つ
     let authors = m["authors"]
         .as_array()

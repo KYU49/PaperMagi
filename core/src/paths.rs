@@ -3,6 +3,7 @@
 //! 同期フォルダではないので `std::fs` を使ってよい。
 
 use crate::{Error, Result};
+use rust_i18n::t;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -10,7 +11,7 @@ use uuid::Uuid;
 pub fn default_data_dir() -> Result<PathBuf> {
     dirs::data_local_dir()
         .map(|d| d.join("PaperMagi"))
-        .ok_or_else(|| Error::Invalid("端末のデータフォルダが分かりません".into()))
+        .ok_or_else(|| Error::Invalid(t!("error.no_data_dir").into_owned()))
 }
 
 /// 同期フォルダごとに分けたキャッシュDBの場所。

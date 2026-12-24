@@ -39,17 +39,19 @@ pub fn classify(path: &RelPath) -> PathKind {
             let Some(stem) = name.strip_suffix(".json") else {
                 return PathKind::Other;
             };
-            match (stem.strip_prefix("labels"), stem.strip_prefix("settings")) {
-                (Some(""), _) => PathKind::Data,
-                (Some(_), _) => PathKind::ConflictCopy {
-                    original: layout::labels(),
-                },
+            for (prefix, original, cached) in [
+                ("labels", layout::labels(), true),
+                ("marks", layout::marks(), true),
                 // 設定はキャッシュに入れず、使うときに読む
-                (_, Some(rest)) if !rest.is_empty() => PathKind::ConflictCopy {
-                    original: layout::settings(),
-                },
-                _ => PathKind::Other,
+                ("settings", layout::settings(), false),
+            ] {
+                match stem.strip_prefix(prefix) {
+                    Some("") if cached => return PathKind::Data,
+                    Some(rest) if !rest.is_empty() => return PathKind::ConflictCopy { original },
+                    _ => {}
+                }
             }
+            PathKind::Other
         }
         layout::PAPERS | layout::ANNOTATIONS => {
             match name.strip_suffix(".json").and_then(leading_uuid) {
@@ -128,6 +130,14 @@ pub fn merge_papers(a: Paper, b: Paper) -> Paper {
     win
 }
 
+/// マークごとに新しい方を採用する。
+pub fn merge_marks(a: MarkSet, b: MarkSet) -> MarkSet {
+    MarkSet {
+        marks: union(a.marks, b.marks, |m| m.id, |m| m.updated_at),
+        ..a
+    }
+}
+
 pub fn merge_settings(a: SharedSettings, b: SharedSettings) -> SharedSettings {
     newer(a, b, |s| s.updated_at).0
 }
@@ -159,6 +169,7 @@ pub async fn resolve(repo: &Repository, c: &ConflictCopy) -> Result<()> {
         layout::PAPERS => merge_into(repo, c, merge_papers).await?,
         layout::ANNOTATIONS => merge_into(repo, c, merge_annotations).await?,
         _ if c.original == layout::settings() => merge_into(repo, c, merge_settings).await?,
+        _ if c.original == layout::marks() => merge_into(repo, c, merge_marks).await?,
         _ => merge_into(repo, c, merge_labels).await?,
     }
     let raw = repo.storage().read(&c.copy).await?;
@@ -217,6 +228,8 @@ mod tests {
                 original: layout::labels()
             }
         );
+        assert_eq!(kind("marks.json".into()), PathKind::Data);
+        assert_eq!(kind("settings.json".into()), PathKind::Other);
         assert_eq!(kind("papers/memo.json".into()), PathKind::Other);
         assert_eq!(kind(format!("texts/{ID}.{ID}.txt")), PathKind::Data);
         assert_eq!(

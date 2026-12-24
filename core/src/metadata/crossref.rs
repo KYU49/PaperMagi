@@ -17,14 +17,14 @@ pub fn parse(body: &str) -> Result<Biblio> {
     let json = parse_json(body)?;
     let m = json
         .get("message")
-        .ok_or_else(|| Error::MetadataParse("messageがない".into()))?;
+        .ok_or_else(|| Error::MetadataParse("message".into()))?;
     let text = |key: &str| m[key].as_str().and_then(non_empty);
     let first = |key: &str| m[key][0].as_str().map(plain_text).filter(|s| !s.is_empty());
 
     let title = match (first("title"), first("subtitle")) {
         (Some(t), Some(s)) if !t.contains(&s) => format!("{t}: {s}"),
         (Some(t), _) => t,
-        _ => return Err(Error::MetadataParse("題名がない".into())),
+        _ => return Err(Error::MetadataParse("title".into())),
     };
     let authors = m["author"]
         .as_array()

@@ -1,0 +1,187 @@
+# 日本語の文言。項目を足すときは en.toml にも足す（揃っていないとテストが失敗する）。
+# %{n} などは値に置き換わる。{title} は、ファイル名の書式の一部なので訳さない。
+
+[language]
+name = "日本語"
+
+[error]
+not_found = "ファイルが見つかりません: %{path}"
+invalid_path = "同期フォルダ内のパスとして使えません: %{path}"
+io = "ファイルを読み書きできません（%{path}）: %{detail}"
+json = "JSONを読めません（%{path}）: %{detail}"
+unsupported_schema = "%{path} は新しい版のPaperMagiで作られています（形式 %{found}、対応は %{supported} まで）"
+pdf = "PDFを処理できません: %{detail}"
+http = "通信エラー: %{detail}"
+metadata_not_found = "書誌情報が見つかりません: %{detail}"
+metadata_parse = "書誌情報を解釈できません: %{detail}"
+cache = "キャッシュDBのエラー: %{detail}"
+no_data_dir = "端末のデータフォルダが分かりません"
+not_pdf = "%{file} はPDFではありません"
+merge_same = "同じ論文どうしは統合できません"
+empty_label = "ラベル名が空です"
+purge_not_trashed = "ゴミ箱に入っていない論文は完全に削除できません"
+template = "ファイル名の書式が正しくありません: %{detail}"
+template_field = "{%{name}} は使えません（使える項目: %{fields}）"
+template_unpaired = "%{char} の対応が取れていません"
+template_unclosed = "[ が閉じられていません"
+template_no_field = "{title} などの項目を1つ以上入れてください"
+file_exists = "同じ名前のファイルがあります"
+pdfium_not_found = "pdfiumが見つかりません。python tools/fetch_pdfium.py を実行するか、環境変数 PAPERMAGI_PDFIUM に場所を指定してください（%{detail}）"
+pdf_locked = "このPDFはパスワードで保護されていて開けません"
+pdf_stopped = "PDFの処理が止まっています"
+regex = "正規表現が正しくありません"
+regex_too_big = "正規表現が複雑すぎます"
+
+[mark]
+title = "マーク"
+important = "重要"
+cite = "引用する"
+method = "メソッド"
+check = "要確認"
+edit = "マークを編集"
+change = "マークを付ける、外す"
+add = "マークを追加"
+name = "マークの名前"
+new = "新しいマーク"
+delete = "このマークを削除"
+shape = "形と色を変える"
+used = "%{n}件"
+edit_hint = "印を押すと、形と色を選べます。削除したマークは、付いていた論文からも外れます。"
+
+[scope]
+all = "すべて"
+read_later = "あとで読む"
+recently_added = "最近追加"
+recently_read = "最近読んだ"
+unsorted = "ラベルなし"
+metadata_only = "PDFなし"
+trash = "ゴミ箱"
+
+[label]
+title = "ラベル"
+empty = "論文を選び、右の欄からラベルを付けると、ここに並びます"
+placeholder = "ラベルを追加（例: RNA/siRNA）"
+remove = "ラベルを外す"
+toggle = "開閉する"
+
+[list]
+title = "論文リスト"
+search = "題名、著者、本文、メモを検索"
+search_all = "すべての論文から探す"
+search_scope = "この分類だけから探す"
+count = "%{n}件"
+dragging = "%{n}件の論文"
+no_title = "（題名なし）"
+not_found = "見つかりませんでした"
+empty = "論文がありません。PDFをここにドロップしても追加できます"
+to_trash = "%{n}件をゴミ箱へ"
+restore = "元に戻す"
+purge = "完全に削除"
+
+[column]
+title = "題名"
+authors = "著者"
+year = "年"
+journal = "掲載誌"
+opened = "開いた日"
+
+[date]
+today = "今日"
+this_year = "%-m/%-d"
+other_year = "%Y/%-m/%-d"
+
+[import]
+pdf = "PDFを追加"
+identifier = "DOI / PMIDから追加"
+identifier_placeholder = "DOI または PMID を1行に1つずつ"
+example = "例: 10.1038/nature12373"
+choose = "PDFを選ぶ"
+running = "%{n}件のPDFを取り込んでいます…"
+fetching = "書誌情報を取得しています…"
+no_metadata = "%{file}の書誌情報を取得できませんでした（%{detail}）"
+added = "%{n}件を追加しました"
+known = "%{n}件は登録済みです"
+failed = "失敗%{n}件: %{detail}"
+not_identifier = "DOIでもPMIDでもありません: %{text}"
+offline = "通信の準備ができていません"
+
+[duplicate]
+title = "同じ論文が登録されています"
+incoming = "取り込むPDF: %{file}"
+existing = "登録済み: %{title}"
+in_trash = "登録済みの論文はゴミ箱の中にあります"
+remaining = "残り%{n}件"
+new = "別の論文として登録"
+attach = "補足資料として追加"
+merge = "統合する"
+skip = "取り込まない"
+
+[purge]
+title = "%{n}件の論文を完全に削除しますか？"
+body = "PDFとメモも同期フォルダから消えます。元に戻せません。"
+
+[paper]
+open_pdf = "PDFを開く"
+no_pdf = "PDFはありません"
+notes = "メモ"
+files = "ファイル"
+abstract = "抄録"
+main = "本文"
+supporting = "補足"
+select = "論文を選ぶと、ここに情報が表示されます"
+
+[reader]
+notes = "注釈"
+info = "書誌情報"
+outline = "目次"
+zoom_in = "拡大"
+zoom_out = "縮小"
+fit = "幅に合わせる"
+close = "閉じる"
+loading = "読み込み中…"
+no_pdf = "この論文にはPDFがありません"
+no_pdfium = "pdfiumが見つからないため、PDFを表示できません"
+search = "PDF内を検索"
+case = "大文字と小文字を区別する"
+regex = "正規表現で検索する"
+history = "検索履歴"
+previous = "前へ（Shift+Enter）"
+next = "次へ（Enter）"
+
+[settings]
+title = "設定"
+language = "表示する言語"
+language_auto = "自動"
+pdf_name = "PDFの名前"
+template_hint = "書式を直接編集することもできます"
+template_example = "例: %{name}"
+template_new = "これから追加するPDFだけ"
+template_all = "既存のPDFにも適用"
+template_saved = "名前の書式を保存しました"
+renamed = "%{n}件の名前を変えました"
+rename_failed = "%{n}件の名前を変えられませんでした: %{detail}"
+
+[field]
+title_full = "題名（全体）"
+title = "題名"
+year = "年"
+journal_short = "略誌名"
+journal = "誌名"
+author = "著者"
+
+[folder]
+choose = "フォルダを選ぶ"
+choose_prompt = "同期フォルダを選ぶ"
+other = "別の同期フォルダを開く"
+check = "同期フォルダを今すぐ確認"
+welcome = "Google DriveやOneDriveなどの同期フォルダの中に、論文を保存するフォルダを1つ用意してください。"
+opening = "ライブラリを開いています…"
+open_failed = "開けませんでした: %{detail}"
+unreadable = "読めないファイルがあります: %{detail}"
+check_failed = "同期フォルダを確認できません: %{detail}"
+
+[common]
+cancel = "やめる"
+save = "保存"
+working = "処理中…"
+failed = "処理に失敗しました: %{detail}"

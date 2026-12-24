@@ -11,6 +11,8 @@ const MAX_HISTORY: usize = 30;
 pub struct Config {
     /// 最後に開いた同期フォルダ。
     pub library: Option<PathBuf>,
+    /// 表示する言語（`ja` など）。`None` はOSに合わせる。
+    pub language: Option<String>,
     /// PDF内検索の履歴。新しい順。
     pub search_history: Vec<String>,
 }

@@ -66,6 +66,8 @@ Google DriveやOneDriveの同期フォルダ上でSQLite（特にWALモード）
 
   * `labels.json`: ラベルの階層と並び順。
 
+  * `marks.json`: マークの種類（変更するまで作らない）。
+
   * `state/<device_id>/<paper_id>.json`: 端末ごとの最終閲覧日時とスクロール位置。
 
   * `settings.json`: 全端末で共有する設定（PDFの名前の書式など）。
@@ -96,7 +98,9 @@ Google DriveやOneDriveの同期フォルダ上でSQLite（特にWALモード）
 
 * 論文単位（およびファイル単位）で **最終スクロール位置（ページ番号・Y座標・ズーム倍率）** を保存・同期する。保存先は端末別の `state/` とし、いちばん新しいものを使う。
 
-* **システムフラグ:** 通常の階層ラベルとは別に、`is_favorite`（お気に入り）および `is_read_later`（あとで読む）のブール値属性を保持する。
+* **マーク:** 通常の階層ラベルとは別に、形と色で見分けるマークを1つの論文にいくつでも付けられる（`mark_ids`）。最初は「重要」「引用する」「メソッド」「要確認」があり、名前・形・色の変更、追加、削除ができる（`marks.json`）。
+
+* **あとで読む:** `is_read_later` のブール値属性を保持する。
 
 ### 3.2 論文の登録・移行方法
 
@@ -130,7 +134,7 @@ Google DriveやOneDriveの同期フォルダ上でSQLite（特にWALモード）
 
   * **All Documents:** ゴミ箱を除くすべての論文
 
-  * **Favorites:** `is_favorite = true` の論文
+  * **マーク:** そのマークを付けた論文（種類ごとに1項目）
 
   * **Read Later:** `is_read_later = true` の論文
 

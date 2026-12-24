@@ -9,6 +9,7 @@ use crate::{
     Error, Result,
     model::{Biblio, FileRole},
 };
+use rust_i18n::t;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
@@ -75,7 +76,7 @@ enum Part {
 }
 
 fn parse(template: &str) -> Result<Vec<Part>> {
-    let bad = |m: String| Error::Invalid(format!("ファイル名の書式が正しくありません: {m}"));
+    let bad = |m: String| Error::Invalid(t!("error.template", detail = m).into_owned());
     let mut out = vec![];
     let mut group: Option<Vec<Part>> = None;
     let mut chars = template.chars();
@@ -85,10 +86,12 @@ fn parse(template: &str) -> Result<Vec<Part>> {
             '{' => {
                 let name: String = chars.by_ref().take_while(|c| *c != '}').collect();
                 if !FIELDS.contains(&name.as_str()) {
-                    return Err(bad(format!(
-                        "{{{name}}} は使えません（使える項目: {}）",
-                        FIELDS.join(", ")
-                    )));
+                    return Err(bad(t!(
+                        "error.template_field",
+                        name = name,
+                        fields = FIELDS.join(", ")
+                    )
+                    .into_owned()));
                 }
                 has_field = true;
                 Part::Field(name)
@@ -98,16 +101,18 @@ fn parse(template: &str) -> Result<Vec<Part>> {
                 continue;
             }
             ']' if group.is_some() => Part::Optional(group.take().unwrap_or_default()),
-            '[' | ']' | '}' => return Err(bad(format!("{c} の対応が取れていません"))),
+            '[' | ']' | '}' => {
+                return Err(bad(t!("error.template_unpaired", char = c).into_owned()));
+            }
             c => Part::Text(c.to_string()),
         };
         group.as_mut().unwrap_or(&mut out).push(part);
     }
     if group.is_some() {
-        return Err(bad("[ が閉じられていません".into()));
+        return Err(bad(t!("error.template_unclosed").into_owned()));
     }
     if !has_field {
-        return Err(bad("{title} などの項目を1つ以上入れてください".into()));
+        return Err(bad(t!("error.template_no_field").into_owned()));
     }
     Ok(out)
 }

@@ -7,11 +7,11 @@ use crate::{
     Error, Result, model::*, storage::FileMeta, storage::RelPath, sync::KnownFiles, text_index,
 };
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value as Sql};
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 use uuid::Uuid;
 
 /// テーブル定義を変えたら上げる。古いキャッシュは捨てて作り直す。
-const CACHE_VERSION: u32 = 3;
+const CACHE_VERSION: u32 = 4;
 
 /// 外部のAIエージェントも読むので、変更したら `agents_md` の説明も直す。
 pub const SCHEMA: &str = "
@@ -20,7 +20,7 @@ CREATE TABLE papers (
   rowid INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE,
   title TEXT NOT NULL, authors TEXT NOT NULL, year INTEGER, container_title TEXT,
   doi TEXT, pmid TEXT, abstract TEXT,
-  is_favorite INTEGER NOT NULL, is_read_later INTEGER NOT NULL, has_pdf INTEGER NOT NULL,
+  is_read_later INTEGER NOT NULL, has_pdf INTEGER NOT NULL,
   added_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, last_read_at TEXT
 );
 CREATE INDEX papers_doi ON papers(doi);
@@ -28,6 +28,9 @@ CREATE INDEX papers_pmid ON papers(pmid);
 CREATE TABLE labels (id TEXT PRIMARY KEY, name TEXT NOT NULL, parent_id TEXT, path TEXT NOT NULL, sort_order REAL NOT NULL);
 CREATE TABLE paper_labels (paper_id TEXT NOT NULL, label_id TEXT NOT NULL, PRIMARY KEY (paper_id, label_id)) WITHOUT ROWID;
 CREATE INDEX paper_labels_label ON paper_labels(label_id);
+CREATE TABLE marks (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_order REAL NOT NULL);
+CREATE TABLE paper_marks (paper_id TEXT NOT NULL, mark_id TEXT NOT NULL, PRIMARY KEY (paper_id, mark_id)) WITHOUT ROWID;
+CREATE INDEX paper_marks_mark ON paper_marks(mark_id);
 CREATE TABLE files (
   id TEXT NOT NULL, paper_id TEXT NOT NULL, role TEXT NOT NULL, path TEXT NOT NULL,
   original_sha256 TEXT NOT NULL, content_fingerprint TEXT, PRIMARY KEY (id, paper_id)
@@ -49,7 +52,6 @@ pub struct Cache {
 pub enum Scope {
     #[default]
     All,
-    Favorites,
     ReadLater,
     /// 直近の日数以内に追加された論文。
     RecentlyAdded {
@@ -61,6 +63,21 @@ pub enum Scope {
     Trash,
     /// 子孫のラベルが付いた論文も含む。
     Label(Uuid),
+    Mark(Uuid),
+}
+
+/// 分類ごとの論文の数。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Counts {
+    pub all: usize,
+    pub read_later: usize,
+    pub recently_read: usize,
+    pub unsorted: usize,
+    pub metadata_only: usize,
+    pub trash: usize,
+    /// 子孫のラベルが付いた論文も含む。1件もないラベルは入らない。
+    pub labels: HashMap<Uuid, usize>,
+    pub marks: HashMap<Uuid, usize>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -92,7 +109,7 @@ pub struct PaperRow {
     pub container_title: Option<String>,
     pub doi: Option<String>,
     pub pmid: Option<String>,
-    pub is_favorite: bool,
+    pub mark_ids: Vec<Uuid>,
     pub is_read_later: bool,
     pub has_pdf: bool,
     pub added_at: String,
@@ -146,8 +163,12 @@ impl Cache {
             db.execute_batch(&format!(
                 "BEGIN; {SCHEMA} PRAGMA user_version = {version}; COMMIT;"
             ))?;
+            // `marks.json` は変更するまで作られないので、最初のマークはここで入れる
+            let cache = Self { db };
+            cache.set_marks(&MarkSet::default())?;
+            return Ok(cache);
         } else if found != version {
-            return Err(Error::Cache("版が違う".into()));
+            return Err(Error::Cache("schema version".into()));
         }
         Ok(Self { db })
     }
@@ -215,11 +236,11 @@ impl Cache {
         self.db
             .prepare_cached(
                 "INSERT INTO papers (id, title, authors, year, container_title, doi, pmid, abstract,
-                   is_favorite, is_read_later, has_pdf, added_at, updated_at, deleted_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
+                   is_read_later, has_pdf, added_at, updated_at, deleted_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
                  ON CONFLICT(id) DO UPDATE SET title=?2, authors=?3, year=?4, container_title=?5, doi=?6,
-                   pmid=?7, abstract=?8, is_favorite=?9, is_read_later=?10, has_pdf=?11, added_at=?12,
-                   updated_at=?13, deleted_at=?14",
+                   pmid=?7, abstract=?8, is_read_later=?9, has_pdf=?10, added_at=?11,
+                   updated_at=?12, deleted_at=?13",
             )?
             .execute(params![
                 id,
@@ -230,20 +251,21 @@ impl Cache {
                 b.doi,
                 b.pmid,
                 b.abstract_text,
-                p.is_favorite,
                 p.is_read_later,
                 p.active_files().next().is_some(),
                 ts(p.added_at),
                 ts(p.updated_at),
                 p.deleted_at.map(ts),
             ])?;
-        self.db
-            .execute("DELETE FROM paper_labels WHERE paper_id = ?1", [&id])?;
-        for l in &p.label_ids {
-            self.db.execute(
-                "INSERT OR IGNORE INTO paper_labels VALUES (?1, ?2)",
-                params![id, l.to_string()],
-            )?;
+        for (table, ids) in [("paper_labels", &p.label_ids), ("paper_marks", &p.mark_ids)] {
+            self.db
+                .execute(&format!("DELETE FROM {table} WHERE paper_id = ?1"), [&id])?;
+            for x in ids {
+                self.db.execute(
+                    &format!("INSERT OR IGNORE INTO {table} VALUES (?1, ?2)"),
+                    params![id, x.to_string()],
+                )?;
+            }
         }
         self.db
             .execute("DELETE FROM files WHERE paper_id = ?1", [&id])?;
@@ -326,10 +348,10 @@ impl Cache {
             }
         }
         let id = id.to_string();
-        self.db
-            .execute("DELETE FROM paper_labels WHERE paper_id = ?1", [&id])?;
-        self.db
-            .execute("DELETE FROM files WHERE paper_id = ?1", [&id])?;
+        for t in ["paper_labels", "paper_marks", "files"] {
+            self.db
+                .execute(&format!("DELETE FROM {t} WHERE paper_id = ?1"), [&id])?;
+        }
         self.db.execute("DELETE FROM papers WHERE id = ?1", [&id])?;
         Ok(())
     }
@@ -346,6 +368,18 @@ impl Cache {
                     set.path(l.id),
                     l.order
                 ],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn set_marks(&self, set: &MarkSet) -> Result<()> {
+        self.db.execute("DELETE FROM marks", [])?;
+        for m in set.active() {
+            let name = m.name.as_deref().or(m.builtin()).unwrap_or_default();
+            self.db.execute(
+                "INSERT OR REPLACE INTO marks VALUES (?1,?2,?3)",
+                params![m.id.to_string(), name, m.order],
             )?;
         }
         Ok(())
@@ -408,15 +442,15 @@ impl Cache {
         .collect()
     }
 
-    pub fn list(&self, q: &ListQuery) -> Result<Vec<PaperRow>> {
+    /// 分類の論文を選ぶ条件（SQLと引数）。すべて満たすものが対象になる。
+    fn scope_conditions(scope: Scope) -> (Vec<String>, Vec<Sql>) {
         let mut conditions: Vec<String> = vec![];
         let mut args: Vec<Sql> = vec![];
-        if q.scope != Scope::Trash {
+        if scope != Scope::Trash {
             conditions.push("p.deleted_at IS NULL".into());
         }
-        match q.scope {
+        match scope {
             Scope::All => {}
-            Scope::Favorites => conditions.push("p.is_favorite".into()),
             Scope::ReadLater => conditions.push("p.is_read_later".into()),
             Scope::RecentlyAdded { days } => {
                 conditions.push("p.added_at >= ?".into());
@@ -438,7 +472,63 @@ impl Cache {
                 );
                 args.push(id.to_string().into());
             }
+            Scope::Mark(id) => {
+                conditions
+                    .push("p.id IN (SELECT paper_id FROM paper_marks WHERE mark_id = ?)".into());
+                args.push(id.to_string().into());
+            }
         }
+        (conditions, args)
+    }
+
+    pub fn counts(&self) -> Result<Counts> {
+        let count = |scope| -> Result<usize> {
+            let (conditions, args) = Self::scope_conditions(scope);
+            let filter = if conditions.is_empty() {
+                "1".to_owned()
+            } else {
+                conditions.join(" AND ")
+            };
+            let sql = format!("SELECT count(*) FROM papers p WHERE {filter}");
+            let n: i64 = self
+                .db
+                .query_row(&sql, params_from_iter(args), |r| r.get(0))?;
+            Ok(n as usize)
+        };
+        let grouped = |sql: &str| -> Result<HashMap<Uuid, usize>> {
+            let mut s = self.db.prepare_cached(sql)?;
+            let rows = s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+            rows.map(|row| {
+                let (id, n) = row?;
+                Ok((parse_id(&id)?, n as usize))
+            })
+            .collect()
+        };
+        Ok(Counts {
+            all: count(Scope::All)?,
+            read_later: count(Scope::ReadLater)?,
+            recently_read: count(Scope::RecentlyRead)?,
+            unsorted: count(Scope::Unsorted)?,
+            metadata_only: count(Scope::MetadataOnly)?,
+            trash: count(Scope::Trash)?,
+            // UNIONは同じ組を2度たどらないので、ラベルの親子が循環していても止まる
+            labels: grouped(
+                "WITH RECURSIVE t(top, id) AS (
+                   SELECT id, id FROM labels
+                   UNION SELECT t.top, l.id FROM labels l JOIN t ON l.parent_id = t.id)
+                 SELECT t.top, count(DISTINCT x.paper_id) FROM t
+                 JOIN paper_labels x ON x.label_id = t.id JOIN papers p ON p.id = x.paper_id
+                 WHERE p.deleted_at IS NULL GROUP BY t.top",
+            )?,
+            marks: grouped(
+                "SELECT x.mark_id, count(*) FROM paper_marks x JOIN papers p ON p.id = x.paper_id
+                 WHERE p.deleted_at IS NULL GROUP BY x.mark_id",
+            )?,
+        })
+    }
+
+    pub fn list(&self, q: &ListQuery) -> Result<Vec<PaperRow>> {
+        let (mut conditions, mut args) = Self::scope_conditions(q.scope);
         // 語ごとに調べるので、題名と本文に分かれて出てくる組み合わせでも見つかる
         let terms = text_index::match_expressions(&q.search);
         if terms.is_empty() && !q.search.trim().is_empty() {
@@ -468,8 +558,9 @@ impl Cache {
             conditions.join(" AND ")
         };
         let sql = format!(
-            "SELECT id, title, authors, year, container_title, doi, pmid, is_favorite, is_read_later, has_pdf,
-               added_at, last_read_at
+            "SELECT id, title, authors, year, container_title, doi, pmid,
+               (SELECT group_concat(mark_id) FROM paper_marks x WHERE x.paper_id = p.id),
+               is_read_later, has_pdf, added_at, last_read_at
              FROM papers p WHERE {filter} ORDER BY {column} {} NULLS LAST, p.id DESC LIMIT {}",
             if q.ascending { "ASC" } else { "DESC" },
             q.limit.map_or(-1, i64::from),
@@ -486,7 +577,12 @@ impl Cache {
                     container_title: r.get(4)?,
                     doi: r.get(5)?,
                     pmid: r.get(6)?,
-                    is_favorite: r.get(7)?,
+                    mark_ids: r
+                        .get::<_, Option<String>>(7)?
+                        .unwrap_or_default()
+                        .split(',')
+                        .filter_map(|s| Uuid::parse_str(s).ok())
+                        .collect(),
                     is_read_later: r.get(8)?,
                     has_pdf: r.get(9)?,
                     added_at: r.get(10)?,

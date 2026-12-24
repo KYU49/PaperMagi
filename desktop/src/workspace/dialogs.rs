@@ -1,0 +1,294 @@
+//! 画面の中央に出すダイアログ。
+
+use super::*;
+use gpui_component::{
+    Disableable, Sizable,
+    input::{Input, Textarea},
+};
+use papermagi_core::{filename, model::FileRole, repository::layout};
+
+impl Workspace {
+    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        let input = self.template_input.clone();
+        let handle = window.window_handle();
+        self.run(
+            async move { s.library.repository().settings().await },
+            move |this, result, cx| match result {
+                Ok(settings) => {
+                    let template = settings.pdf_filename_template;
+                    this.modal = Some(Modal::Settings {
+                        template: template.clone(),
+                    });
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            input.update(cx, |i, cx| i.set_value(template, window, cx));
+                        });
+                    });
+                }
+                Err(e) => this.fail(e, cx),
+            },
+            cx,
+        );
+    }
+
+    fn apply_template(&mut self, rename: bool, cx: &mut Context<Self>) {
+        let template = self.template_input.read(cx).value().trim().to_owned();
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        self.modal = None;
+        self.run(
+            async move {
+                s.library.set_filename_template(&template).await?;
+                if !rename {
+                    return Ok(None);
+                }
+                s.library.rename_all_pdfs(false).await.map(Some)
+            },
+            |this, result: papermagi_core::Result<_>, cx| {
+                match result {
+                    Err(e) => this.fail(e, cx),
+                    Ok(None) => this.say(tr!("settings.template_saved"), cx),
+                    Ok(Some((done, errors))) => match errors.first() {
+                        None => this.say(tr!("settings.renamed", n = done.len()), cx),
+                        Some(e) => {
+                            this.fail(
+                                tr!("settings.rename_failed", n = errors.len(), detail = e),
+                                cx,
+                            );
+                        }
+                    },
+                }
+                this.reload(cx);
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn render_modal(
+        &self,
+        modal: &Modal,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let (muted, danger, overlay) = (theme.muted_foreground, theme.danger, theme.overlay);
+        let cancel = |cx: &Context<Self>| {
+            button("cancel", tr!("common.cancel"), Kind::Quiet).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.modal = None;
+                    cx.notify();
+                },
+            ))
+        };
+        let buttons = div().flex().flex_wrap().justify_end().gap_2().pt_3();
+        let heading = |s: SharedString| {
+            div()
+                .pb_1()
+                .text_size(px(17.))
+                .font_weight(FontWeight::BOLD)
+                .child(s)
+        };
+        let mut card = div()
+            .w(px(560.))
+            .p_6()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded(px(8.))
+            .shadow_lg()
+            .bg(theme.background);
+        card = match modal {
+            Modal::Duplicates(list) => {
+                let c = &list[0];
+                let d = &c.duplicates[0];
+                let paper_id = d.paper_id;
+                let action = |id: &'static str, label, kind, a: Option<ImportAction>| {
+                    button(id, label, kind)
+                        .on_click(cx.listener(move |this, _, _, cx| this.resolve_duplicate(a, cx)))
+                };
+                let attach = ImportAction::AttachTo {
+                    paper_id,
+                    role: FileRole::Supporting,
+                };
+                let merge = ImportAction::MergeInto { paper_id };
+                card.child(heading(tr!("duplicate.title")))
+                    .child(tr!("duplicate.incoming", file = c.file_name))
+                    .child(tr!("duplicate.existing", title = d.title))
+                    .when(d.in_trash, |x| x.child(tr!("duplicate.in_trash")))
+                    .when(list.len() > 1, |x| {
+                        x.child(
+                            div()
+                                .text_color(muted)
+                                .child(tr!("duplicate.remaining", n = list.len())),
+                        )
+                    })
+                    .child(
+                        buttons
+                            .child(action(
+                                "new",
+                                tr!("duplicate.new"),
+                                Kind::Quiet,
+                                Some(ImportAction::CreateNew),
+                            ))
+                            .child(action(
+                                "attach",
+                                tr!("duplicate.attach"),
+                                Kind::Quiet,
+                                Some(attach),
+                            ))
+                            .child(action(
+                                "merge",
+                                tr!("duplicate.merge"),
+                                Kind::Quiet,
+                                Some(merge),
+                            ))
+                            .child(action("skip", tr!("duplicate.skip"), Kind::Primary, None)),
+                    )
+            }
+            Modal::AddIdentifiers => card
+                .child(heading(tr!("import.identifier")))
+                .child(
+                    div()
+                        .h(px(140.))
+                        .child(Textarea::new(&self.identifiers_input).size_full()),
+                )
+                .child(buttons.child(cancel(cx)).child(
+                    button("add", tr!("import.identifier"), Kind::Primary).on_click(
+                        cx.listener(|this, _, window, cx| this.add_identifiers(window, cx)),
+                    ),
+                )),
+            Modal::ConfirmPurge(ids) => {
+                let ids = ids.clone();
+                card.child(heading(tr!("purge.title", n = ids.len())))
+                    .child(tr!("purge.body"))
+                    .child(buttons.child(cancel(cx)).child(
+                        button("purge-ok", tr!("list.purge"), Kind::Danger).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.modal = None;
+                                this.selected.clear();
+                                this.change_papers(
+                                    ids.clone(),
+                                    |s, id| async move { s.library.purge(id).await },
+                                    cx,
+                                );
+                            },
+                        )),
+                    ))
+            }
+            Modal::Marks(editor) => card
+                .child(heading(tr!("mark.edit")))
+                .child(self.render_mark_editor(editor, cx))
+                .child(
+                    buttons.child(cancel(cx)).child(
+                        button("save-marks", tr!("common.save"), Kind::Primary)
+                            .on_click(cx.listener(|this, _, _, cx| this.save_marks(cx))),
+                    ),
+                ),
+            Modal::Settings { template } => {
+                let current = self.template_input.read(cx).value().to_string();
+                let valid = filename::resolve_template(&current);
+                // 選んでいる論文を例にする
+                let example = self.detail.as_ref().map(|d| &d.paper.biblio).and_then(|b| {
+                    let stem = filename::stem(valid.as_ref().ok()?, b, FileRole::Main).ok()?;
+                    let path = layout::pdf(&stem).ok()?;
+                    Some(tr!("settings.template_example", name = path.file_name()))
+                });
+                card.child(heading(tr!("settings.title")))
+                    .child(ui::field_title(tr!("settings.language")).pt_0())
+                    .child(self.render_languages(cx))
+                    .child(ui::field_title(tr!("settings.pdf_name")))
+                    .children(filename::PRESETS.iter().map(|(_, t)| {
+                        ui::choice_row(*t, (*t == current).then_some(theme::PEN), cx)
+                            .px_2()
+                            .child(describe_template(t))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.template_input
+                                    .update(cx, |i, cx| i.set_value(*t, window, cx));
+                                cx.notify();
+                            }))
+                    }))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .pt_2()
+                            .child(tr!("settings.template_hint")),
+                    )
+                    .child(Input::new(&self.template_input).small())
+                    .child(match &valid {
+                        Err(e) => div().text_xs().text_color(danger).child(e.to_string()),
+                        Ok(_) => div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(example.unwrap_or_default()),
+                    })
+                    .child(
+                        buttons
+                            .child(cancel(cx))
+                            .child(
+                                button("template-new", tr!("settings.template_new"), Kind::Quiet)
+                                    .disabled(valid.is_err() || *template == current)
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.apply_template(false, cx)
+                                        }),
+                                    ),
+                            )
+                            .child(
+                                button("template-all", tr!("settings.template_all"), Kind::Primary)
+                                    .disabled(valid.is_err())
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.apply_template(true, cx)),
+                                    ),
+                            ),
+                    )
+            }
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(overlay)
+            .child(card)
+    }
+
+    pub(super) fn render_languages(&self, cx: &mut Context<Self>) -> Div {
+        let current = self.config.language.clone();
+        let mut choices = vec![(None, tr!("settings.language_auto"))];
+        for l in papermagi_core::locales() {
+            let name = locale::native_name(&l);
+            choices.push((Some(l), name));
+        }
+        div()
+            .flex()
+            .flex_wrap()
+            .children(choices.into_iter().map(|(language, name)| {
+                let id = SharedString::from(language.clone().unwrap_or_else(|| "auto".into()));
+                ui::switch(id, name, language == current, cx).on_click(cx.listener(
+                    move |this, _, window, cx| this.set_language(language.clone(), window, cx),
+                ))
+            }))
+    }
+}
+
+/// 書式を読みやすい言葉にする。
+fn describe_template(t: &str) -> String {
+    let mut s = t.replace(['[', ']'], "");
+    for field in [
+        "title_full",
+        "title",
+        "year",
+        "journal_short",
+        "journal",
+        "author",
+    ] {
+        s = s.replace(&format!("{{{field}}}"), &t!(format!("field.{field}")));
+    }
+    s
+}

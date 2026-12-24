@@ -2,6 +2,7 @@
 
 use crate::{TextChar, ViewRect};
 use regex::{Regex, RegexBuilder};
+use rust_i18n::t;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SearchOptions {
@@ -25,8 +26,8 @@ pub fn compile(query: &str, options: SearchOptions) -> Result<Regex, String> {
         .case_insensitive(!options.case_sensitive)
         .build()
         .map_err(|e| match e {
-            regex::Error::CompiledTooBig(_) => "正規表現が複雑すぎます".to_owned(),
-            _ => "正規表現が正しくありません".to_owned(),
+            regex::Error::CompiledTooBig(_) => t!("error.regex_too_big").into_owned(),
+            _ => t!("error.regex").into_owned(),
         })
 }
 
