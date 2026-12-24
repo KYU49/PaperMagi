@@ -98,9 +98,15 @@ export function Modals() {
     case "trash_file":
       return (
         <Confirm
-          title={tr("web.purge_file")}
-          body={fileName(m.file.path)}
-          ok={tr("list.purge")}
+          title={tr("paper.trash_title")}
+          body={
+            <>
+              {fileName(m.file.path)}
+              <br />
+              {tr("web.trash_days")}
+            </>
+          }
+          ok={tr("paper.trash_file")}
           danger
           close={close}
           run={() => void trashFile(m.paper, m.file.id)}

@@ -23,8 +23,9 @@
 pub mod local_fs;
 pub mod memory;
 
-use crate::{Error, Result};
+use crate::{Error, Result, model::now, repository::layout};
 use async_trait::async_trait;
+use chrono::{DateTime, NaiveDate, Utc};
 use std::fmt;
 
 /// ネイティブでは `Send + Sync` を要求し、シングルスレッドのwasmでは要求しない。
@@ -125,9 +126,44 @@ pub trait StorageBackend: MaybeSendSync {
     async fn rename(&self, from: &RelPath, to: &RelPath) -> Result<()>;
     /// すでになくても成功とする。
     async fn remove(&self, path: &RelPath) -> Result<()>;
-    /// 利用者が後から戻せるように、OSのゴミ箱に入れる。ゴミ箱のない環境では消す。
-    /// すでになくても成功とする。
+    /// 利用者が後から戻せるように、OSやクラウドのゴミ箱に入れる。すでになくても成功とする。
+    ///
+    /// ゴミ箱のない環境では、同期フォルダの [`layout::TRASH`] に移す。古いものは
+    /// [`empty_old_trash`] が消す。
     async fn trash(&self, path: &RelPath) -> Result<()> {
-        self.remove(path).await
+        if self.metadata(path).await?.is_none() {
+            return Ok(());
+        }
+        let (stem, extension) = match path.file_name().rsplit_once('.') {
+            Some((s, e)) => (s, format!(".{e}")),
+            None => (path.file_name(), String::new()),
+        };
+        // ファイルの更新日時は、移しても変わらない環境がある。捨てた日は名前に残す
+        let date = now().format("%Y-%m-%d");
+        let dir = layout::dir(layout::TRASH);
+        let mut to = dir.join(&format!("{date}_{stem}{extension}"))?;
+        let mut n = 2;
+        while self.metadata(&to).await?.is_some() {
+            to = dir.join(&format!("{date}_{stem} ({n}){extension}"))?;
+            n += 1;
+        }
+        self.rename(path, &to).await
     }
+}
+
+/// 同期フォルダのゴミ箱に残しておく日数。画面の文言（`web.trash_days`）にも書いてある。
+const TRASH_DAYS: i64 = 7;
+
+/// 同期フォルダのゴミ箱から、捨てて [`TRASH_DAYS`] 日たったファイルを消す。
+///
+/// 名前が日付で始まらないファイルは、利用者が置いたものかもしれないので消さない。
+pub async fn empty_old_trash(storage: &dyn StorageBackend, now: DateTime<Utc>) -> Result<()> {
+    for file in storage.list_files(&layout::dir(layout::TRASH)).await? {
+        let date = file.path.file_name().split_once('_').map(|(d, _)| d);
+        let date = date.and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+        if date.is_some_and(|d| (now.date_naive() - d).num_days() >= TRASH_DAYS) {
+            storage.remove(&file.path).await?;
+        }
+    }
+    Ok(())
 }

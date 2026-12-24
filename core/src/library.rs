@@ -14,7 +14,7 @@ use crate::{
     pdf::{self, PdfAnalysis, TextExtractor},
     references,
     repository::{Repository, layout},
-    storage::{FileMeta, RelPath, StorageBackend},
+    storage::{self, FileMeta, RelPath, StorageBackend},
     sync::{SyncCoordinator, conflict},
 };
 use futures_util::{StreamExt, stream};
@@ -37,6 +37,9 @@ pub struct Library {
     read_only: bool,
     /// 注釈の読み込みから保存までを、1つずつ行うための鍵。
     annotating: async_lock::Mutex<()>,
+    /// JSONを読んで書き戻す間の鍵。ブラウザのように1件ごとの待ち時間が長い環境では、続けて操作すると
+    /// 読み書きが重なり、先の変更が失われる。`annotating` と両方使うときは、`annotating` を先に取る。
+    editing: async_lock::Mutex<()>,
 }
 
 #[derive(Debug, Default)]
@@ -248,6 +251,8 @@ impl Library {
         let lib = Self::new(repo, sync, cache, device_id);
         lib.write_agents_md().await?;
         let report = lib.sync().await?;
+        // 消せなくても困らない。次に開いたときにまた試す
+        let _ = storage::empty_old_trash(lib.repo.storage(), now()).await;
         Ok((lib, report))
     }
 
@@ -279,6 +284,7 @@ impl Library {
             extractor: None,
             read_only: false,
             annotating: async_lock::Mutex::new(()),
+            editing: async_lock::Mutex::new(()),
         }
     }
 
@@ -314,6 +320,8 @@ impl Library {
         let mut changes = self.sync.detect_changes(&known).await?;
         let mut report = SyncReport::default();
         for c in changes.conflicts.iter().filter(|_| !self.read_only) {
+            let _annotating = self.annotating.lock().await;
+            let _editing = self.editing.lock().await;
             match conflict::resolve(&self.repo, c).await {
                 Ok(()) => report.conflicts_resolved += 1,
                 Err(e) => report.errors.push(e),
@@ -536,6 +544,12 @@ impl Library {
 
     /// 最新のJSONを読み直してから変更する。他の端末の変更を上書きしにくくするため。
     pub async fn update_paper(&self, id: Uuid, f: impl FnOnce(&mut Paper)) -> Result<Paper> {
+        let _editing = self.editing.lock().await;
+        self.change_paper(id, f).await
+    }
+
+    /// `editing` の鍵を取ってから呼ぶ。
+    async fn change_paper(&self, id: Uuid, f: impl FnOnce(&mut Paper)) -> Result<Paper> {
         let mut paper = self.repo.paper(id).await?;
         let before = paper.clone();
         f(&mut paper);
@@ -632,6 +646,7 @@ impl Library {
 
     /// PDFの名前の書式を変える（プリセット名か書式）。既存のPDFには [`Self::rename_all_pdfs`] で適用する。
     pub async fn set_filename_template(&self, template: &str) -> Result<SharedSettings> {
+        let _editing = self.editing.lock().await;
         let template = filename::resolve_template(template)?;
         let mut settings = self.repo.settings().await?;
         if settings.pdf_filename_template != template {
@@ -654,6 +669,7 @@ impl Library {
         let (mut done, mut errors) = (vec![], vec![]);
         for id in ids {
             let result = async {
+                let _editing = self.editing.lock().await;
                 let mut paper = self.repo.paper(id).await?;
                 let renamed = self.plan_renames(&mut paper, dry_run).await?;
                 if !dry_run && !renamed.is_empty() {
@@ -796,6 +812,7 @@ impl Library {
     }
 
     pub async fn commit_import(&self, c: ImportCandidate, action: ImportAction) -> Result<Paper> {
+        let _editing = self.editing.lock().await;
         let (mut paper, role) = match action {
             ImportAction::CreateNew => (Paper::new(c.biblio), FileRole::Main),
             ImportAction::AttachTo { paper_id, role } => (self.repo.paper(paper_id).await?, role),
@@ -921,6 +938,7 @@ impl Library {
         }
         let mut biblio = metadata::fetch(http, id).await?;
         biblio.fill_from(&key);
+        let _editing = self.editing.lock().await;
         // PMIDで指定した論文が、DOIでは登録済みのことがある
         let found = self.duplicates(&biblio, None, None).await?;
         if !found.is_empty() {
@@ -955,6 +973,7 @@ impl Library {
 
     /// 文献ファイル（BibTeX / RIS / CSL-JSON）の論文を登録する。登録済みの論文は変えない。
     pub async fn import_references(&self, data: &[u8]) -> Result<ReferenceImport> {
+        let _editing = self.editing.lock().await;
         /// まとめて反映する数。1件ずつより速く、途中で止まっても失うものが少ない。
         const CHUNK: usize = 64;
         let parsed = references::parse(data)?;
@@ -1020,6 +1039,8 @@ impl Library {
 
     /// `other` を `keep` に統合する。`other` はゴミ箱に移り、完全削除するまで元に戻せる。
     pub async fn merge_papers(&self, keep: Uuid, other: Uuid) -> Result<Paper> {
+        let _annotating = self.annotating.lock().await;
+        let _editing = self.editing.lock().await;
         if keep == other {
             return Err(Error::Invalid(t!("error.merge_same").into_owned()));
         }
@@ -1075,7 +1096,7 @@ impl Library {
         }
         self.save_paper(&mut target).await?;
         self.reflect(written, vec![]).await?;
-        self.update_paper(other, |p| {
+        self.change_paper(other, |p| {
             p.merged_into = Some(keep);
             p.deleted_at = Some(now());
         })
@@ -1098,6 +1119,7 @@ impl Library {
 
     /// マークの種類を変える（追加、名前・形・色の変更、削除）。
     pub async fn update_marks(&self, f: impl FnOnce(&mut MarkSet)) -> Result<MarkSet> {
+        let _editing = self.editing.lock().await;
         let mut set = self.repo.marks().await?;
         let before = set.clone();
         f(&mut set);
@@ -1114,6 +1136,7 @@ impl Library {
 
     /// `parent` の下にラベルを作る。同じ名前のラベルがあれば、それを返す。
     pub async fn create_label(&self, parent: Option<Uuid>, label_path: &str) -> Result<Uuid> {
+        let _editing = self.editing.lock().await;
         let mut set = self.repo.labels().await?;
         let count = set.labels.len();
         // 他の端末で親が削除されていたら、一番上に作る
@@ -1132,6 +1155,7 @@ impl Library {
     ///
     /// 論文の `label_ids` は書き換えない。なくなったラベルのIDは、どの画面でも無視する。
     pub async fn delete_label(&self, id: Uuid) -> Result<()> {
+        let _editing = self.editing.lock().await;
         let mut set = self.repo.labels().await?;
         if set.get(id).is_some() {
             set.delete(id);
@@ -1153,6 +1177,7 @@ impl Library {
     }
 
     pub async fn rename_label(&self, id: Uuid, name: &str) -> Result<()> {
+        let _editing = self.editing.lock().await;
         let name = name.trim();
         if name.is_empty() {
             return Err(Error::Invalid(t!("error.empty_label").into_owned()));
@@ -1180,6 +1205,7 @@ impl Library {
         parent: Option<Uuid>,
         before: Option<Uuid>,
     ) -> Result<()> {
+        let _editing = self.editing.lock().await;
         let mut set = self.repo.labels().await?;
         let Some(name) = set.get(id).map(|l| l.name.clone()) else {
             return Ok(());
@@ -1226,6 +1252,7 @@ impl Library {
     pub async fn trash_file(&self, id: Uuid, file: Uuid) -> Result<()> {
         // 注釈を書き込んでいる途中のPDFを捨てると、書き込みがファイルを作り直してしまう
         let _guard = self.annotating.lock().await;
+        let _editing = self.editing.lock().await;
         let paper = self.repo.paper(id).await?;
         let Some(f) = paper.active_files().find(|f| f.id == file) else {
             return Ok(());
@@ -1241,7 +1268,7 @@ impl Library {
             FileRole::Main => layout::text(id),
             FileRole::Supporting => layout::supporting_text(id, file),
         };
-        self.update_paper(id, |p| {
+        self.change_paper(id, |p| {
             if let Some(f) = p.files.iter_mut().find(|f| f.id == file) {
                 f.deleted_at = Some(now());
             }
@@ -1255,6 +1282,8 @@ impl Library {
 
     /// ゴミ箱の論文を完全に削除する。元に戻せない。
     pub async fn purge(&self, id: Uuid) -> Result<()> {
+        let _annotating = self.annotating.lock().await;
+        let _editing = self.editing.lock().await;
         let paper = self.repo.paper(id).await?;
         if paper.deleted_at.is_none() {
             return Err(Error::Invalid(t!("error.purge_not_trashed").into_owned()));
@@ -1386,6 +1415,8 @@ impl Library {
         let Some(out) = annotations::write(&data, file, &set)? else {
             return Ok(None);
         };
+        // 名前の変更と重なると、古い名前のPDFを作り直してしまう
+        let _editing = self.editing.lock().await;
         let path = self
             .locate_pdf(entry)
             .await?
@@ -1495,6 +1526,7 @@ impl Library {
         y: f32,
         zoom: f32,
     ) -> Result<()> {
+        let _editing = self.editing.lock().await;
         let path = layout::state(self.device_id, paper_id);
         let t = now();
         let mut state = self

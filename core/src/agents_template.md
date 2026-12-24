@@ -26,6 +26,7 @@
 | `state/<device_id>/<paper_id>.json` | 端末ごとの閲覧位置 |
 | `library.json` | ライブラリのID |
 | `settings.json` | 全端末で共有する設定（PDFの名前の書式など） |
+| `trash/<捨てた日>_*.pdf` | 削除したPDF。7日たつと自動で消える。無視してよい |
 | `conflicts/` | 統合済みの競合ファイルの控え。無視してよい |
 
 `paper_id` と `file_id` はUUIDです。

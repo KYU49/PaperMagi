@@ -769,6 +769,47 @@ async fn trashes_one_pdf_and_keeps_the_paper() {
 }
 
 #[tokio::test]
+async fn trash_folder_keeps_files_for_seven_days() {
+    let s = memory();
+    let put = async |p: &str| {
+        let path = RelPath::new(p).unwrap();
+        s.write_atomic(&path, p.as_bytes()).await.unwrap();
+        path
+    };
+    let list = async || {
+        let dir = layout::dir(layout::TRASH);
+        let files = s.list_files(&dir).await.unwrap();
+        let mut names: Vec<_> = files
+            .iter()
+            .map(|f| f.path.file_name().to_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let today = now().format("%Y-%m-%d").to_string();
+    // 同じ名前のPDFを同じ日に捨てても、上書きしない
+    for _ in 0..2 {
+        s.trash(&put("pdfs/a.b.pdf").await).await.unwrap();
+    }
+    s.trash(&RelPath::new("pdfs/none.pdf").unwrap())
+        .await
+        .unwrap();
+    let kept = [format!("{today}_a.b (2).pdf"), format!("{today}_a.b.pdf")];
+    assert_eq!(list().await, kept);
+
+    let day = |n| (now() - chrono::Duration::days(n)).format("%Y-%m-%d");
+    put(&format!("trash/{}_old.pdf", day(7))).await;
+    put(&format!("trash/{}_new.pdf", day(6))).await;
+    put("trash/mine.pdf").await;
+    put("trash/2020_mine.pdf").await;
+    device(&s).await;
+    let mut expected = vec!["2020_mine.pdf".to_owned(), format!("{}_new.pdf", day(6))];
+    expected.extend(kept);
+    expected.push("mine.pdf".into());
+    assert_eq!(list().await, expected);
+}
+
+#[tokio::test]
 async fn relevance_prefers_titles() {
     let s = memory();
     let lib = device(&s).await;

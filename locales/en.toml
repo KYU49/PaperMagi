@@ -347,5 +347,5 @@ add = "Add"
 
 [web]
 reopen = "Reopen “%{name}”"
-purge_file = "Delete this PDF permanently?"
+trash_days = "It will be deleted automatically after 7 days."
 unsupported = "This browser is not supported. Open this page in Chrome or Edge on a computer."

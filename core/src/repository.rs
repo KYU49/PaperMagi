@@ -24,6 +24,8 @@ pub mod layout {
     pub const STYLES: &str = "styles";
     pub const STATE: &str = "state";
     pub const CONFLICTS: &str = "conflicts";
+    /// OSのゴミ箱を使えない環境で捨てたPDF。
+    pub const TRASH: &str = "trash";
 
     fn path(s: String) -> RelPath {
         RelPath::new(s).expect("固定の文字列とUUIDだけで組み立てたパスは常に有効")

@@ -54,8 +54,7 @@ function items(m: Menu) {
     case "file":
       return (
         <Item
-          // ブラウザにはOSのゴミ箱がなく、戻せない
-          text={tr("list.purge")}
+          text={tr("paper.trash_file")}
           run={() => (modal.value = { type: "trash_file", paper: m.paper, file: m.file })}
         />
       );

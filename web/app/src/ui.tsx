@@ -261,7 +261,7 @@ export function Confirm({
   run,
 }: {
   title: string;
-  body?: string;
+  body?: ComponentChildren;
   ok: string;
   danger?: boolean;
   close: () => void;

@@ -348,5 +348,5 @@ add = "追加"
 
 [web]
 reopen = "前回の「%{name}」を開く"
-purge_file = "このPDFを完全に削除しますか？"
+trash_days = "7日後に自動で削除されます。"
 unsupported = "このブラウザでは使用できません。パソコン版のChromeかEdgeで開いてください。"
