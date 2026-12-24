@@ -16,6 +16,8 @@ const CONSOLE = "https://console.cloud.google.com";
 const REPOSITORY = "https://github.com/KYU49/PaperMagi";
 const DEPLOY = `https://deploy.workers.cloudflare.com/?url=${REPOSITORY}/tree/main/workers/oauth-proxy`;
 const CLOUDFLARE = "https://dash.cloudflare.com/?to=/:account/workers-and-pages/create";
+/** 新しく作るフォルダの名前。coreの `FOLDER_NAME` と同じ。 */
+const FOLDER_NAME = "PaperLibrary";
 /** 入力が止まってから確かめるまでの時間（ミリ秒）。 */
 const TYPING = 400;
 
@@ -283,11 +285,13 @@ export function DriveWizard() {
           ))}
         </div>
         <div class="small danger">{failure}</div>
-        <div class="buttons">
-          <Button disabled={busy} onClick={() => void attempt(create)}>
-            {tr("drive.create")}
-          </Button>
-        </div>
+        {!folders.some((f) => f.name === FOLDER_NAME) && (
+          <div class="buttons">
+            <Button disabled={busy} onClick={() => void attempt(create)}>
+              {tr("drive.create")}
+            </Button>
+          </div>
+        )}
       </Dialog>
     );
   }
@@ -303,7 +307,7 @@ export function DriveWizard() {
     <Dialog title={tr("drive.connect")} width={640} close={close}>
       <div class="steps">
         {labels.map((label, i) => (
-          <Switch key={label} label={label} on={step === i} onClick={() => edit({ step: i })} />
+          <Switch key={label} label={`${i + 1}. ${label}`} on={step === i} onClick={() => edit({ step: i })} />
         ))}
       </div>
       <div class="step">

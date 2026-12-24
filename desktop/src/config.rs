@@ -1,6 +1,6 @@
 //! この端末だけの設定（同期しない）。
 
-use papermagi_core::{chat, paths};
+use papermagi_core::{chat, paths, storage::drive::DriveFolder};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -40,11 +40,33 @@ pub struct TranslateConfig {
     pub license: bool,
 }
 
+/// Google Driveのフォルダ。秘密の値は、OSの保管庫に入れる。
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct DriveLibrary {
+    pub client_id: String,
+    pub folder: DriveFolder,
+}
+
+/// Google Driveに接続する手順の途中。
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DriveDraft {
+    pub step: usize,
+    pub client_id: String,
+    /// 終わった項目。
+    pub done: Vec<String>,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     /// 最後に開いた同期フォルダ。
     pub library: Option<PathBuf>,
+    /// 最後に開いたGoogle Driveのフォルダ。
+    pub drive: Option<DriveLibrary>,
+    /// 最後に開いたのがGoogle Driveか。
+    pub last_drive: bool,
+    pub drive_draft: Option<DriveDraft>,
     /// 表示する言語（`ja` など）。`None` はOSに合わせる。
     pub language: Option<String>,
     /// 引用の書式。

@@ -1,6 +1,9 @@
 //! AIとの会話の保存と、APIキーの保管。どちらもこの端末だけに置き、同期しない。
 
-use crate::config::{self, AiConfig};
+use crate::{
+    config::{self, AiConfig},
+    secrets,
+};
 use papermagi_core::{
     Error, Result,
     chat::{Message, Server, base_url},
@@ -45,50 +48,9 @@ pub fn save(library: Uuid, paper: Uuid, messages: &[Message]) -> Result<()> {
     })
 }
 
-/// OSの保管庫（Windowsの資格情報マネージャーなど）の項目。
-///
-/// 接続先ごとに分ける。接続先を変えたときに、前のキーを別の相手に送らないため。
-fn entry(url: &str) -> keyring::Result<keyring::Entry> {
-    keyring::Entry::new("PaperMagi", url)
-}
-
-/// 保存したAPIキー。
-///
-/// 保管庫の応答を待つことがあるので、[`blocking`] で動かす。
-fn key(url: &str) -> Result<Option<String>> {
-    match entry(url).and_then(|e| e.get_password()) {
-        Ok(key) => Ok(Some(key)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        // 保管庫のない環境でも、キーの要らないAIは使えるようにする
-        Err(keyring::Error::NoDefaultStore) => Ok(None),
-        Err(e) => Err(key_error(e)),
-    }
-}
-
-/// APIキーを保存する。`None` は消す。
-fn set_key(url: &str, key: Option<&str>) -> Result<()> {
-    let result = entry(url).and_then(|e| match key {
-        Some(key) => e.set_password(key),
-        None => e.delete_credential(),
-    });
-    match result {
-        Err(keyring::Error::NoEntry) if key.is_none() => Ok(()),
-        r => r.map_err(key_error),
-    }
-}
-
-fn key_error(e: keyring::Error) -> Error {
-    Error::Invalid(t!("error.key_store", detail = e).into_owned())
-}
-
-/// 画面を止めない場所で動かす。
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T> {
-    let task = tokio::task::spawn_blocking(f).await;
-    task.map_err(|e| Error::Invalid(e.to_string()))
-}
-
+/// APIキーは接続先ごとに分ける。接続先を変えたときに、前のキーを別の相手に送らないため。
 pub async fn store_key(url: String, key: Option<String>) -> Result<()> {
-    blocking(move || set_key(&url, key.as_deref())).await?
+    secrets::set(url, key).await
 }
 
 /// 設定した接続先。`typed` は、まだ保存していないAPIキー。
@@ -97,10 +59,7 @@ pub async fn server(ai: AiConfig, typed: Option<String>) -> Result<Server> {
         .ok_or_else(|| Error::Invalid(t!("error.ai_url", url = ai.url).into_owned()))?;
     let key = match typed {
         Some(key) => Some(key),
-        None => {
-            let url = url.clone();
-            blocking(move || key(&url)).await??
-        }
+        None => secrets::get(url.clone()).await?,
     };
     let model = ai.model;
     Ok(Server { url, model, key })

@@ -7,6 +7,7 @@ mod ai_settings;
 mod chat;
 mod cite;
 mod dialogs;
+mod drive;
 mod edit;
 mod info;
 mod list;
@@ -162,6 +163,7 @@ enum Modal {
     /// 翻訳モデルの利用条件。
     License(AfterLicense),
     Marks(marks::MarkEditor),
+    Drive(Box<drive::DriveWizard>),
     Cite(cite::CiteDialog),
     Edit(Box<edit::BiblioEditor>),
 }
@@ -229,6 +231,10 @@ pub struct Workspace {
     mark_menu: Option<(Vec<Uuid>, Point<Pixels>)>,
     /// 追加の方法を選ぶメニューを出す位置。
     import_menu: Option<Point<Pixels>>,
+    /// 保存先を選ぶメニューを出す位置。
+    library_menu: Option<Point<Pixels>>,
+    /// 手順の画面のほかで、ブラウザでのログインを待っている。
+    signing_in: Option<Running>,
     /// PDFを右クリックしたときのメニューの対象と、出す位置。
     file_menu: Option<(Uuid, PaperFile, Point<Pixels>)>,
     modal: Option<Modal>,
@@ -380,6 +386,8 @@ impl Workspace {
             downloads: HashMap::new(),
             mark_menu: None,
             import_menu: None,
+            library_menu: None,
+            signing_in: None,
             file_menu: None,
             modal: None,
             palette: None,
@@ -436,8 +444,15 @@ impl Workspace {
         cx.notify();
     }
 
-    pub fn last_folder(&self) -> Option<PathBuf> {
-        self.config.library.clone().filter(|p| p.is_dir())
+    /// 起動したとき、最後に開いたものを開く。
+    pub fn open_last(&mut self, cx: &mut Context<Self>) {
+        if self.config.last_drive
+            && let Some(library) = self.config.drive.clone()
+        {
+            self.open_drive(library, false, cx);
+        } else if let Some(folder) = self.config.library.clone().filter(|p| p.is_dir()) {
+            self.open_folder(folder, cx);
+        }
     }
 
     /// 結果を知らせる。しばらくすると消える。
@@ -499,21 +514,27 @@ impl Workspace {
             async move { Session::open(&path, pdf, runtime).await },
             move |this, result, cx| match result {
                 Ok(session) => {
-                    this.stop_jobs(cx);
-                    this.close_all_tabs(cx);
-                    this.session = Some(Arc::new(session));
                     this.config.library = Some(folder);
-                    this.config.save();
-                    this.status = None;
-                    this.scope = Scope::All;
-                    this.selected.clear();
-                    this.detail = None;
-                    this.reload(cx);
+                    this.config.last_drive = false;
+                    this.opened(session, cx);
                 }
                 Err(e) => this.fail(tr!("folder.open_failed", detail = e), cx),
             },
             cx,
         );
+    }
+
+    fn opened(&mut self, session: Session, cx: &mut Context<Self>) {
+        self.stop_jobs(cx);
+        self.close_all_tabs(cx);
+        self.session = Some(Arc::new(session));
+        self.signing_in = None;
+        self.config.save();
+        self.status = None;
+        self.scope = Scope::All;
+        self.selected.clear();
+        self.detail = None;
+        self.reload(cx);
     }
 
     fn choose_folder(&mut self, cx: &mut Context<Self>) {
@@ -534,7 +555,7 @@ impl Workspace {
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
-        let Some(s) = self.session.clone() else {
+        let Some(s) = self.session.clone().filter(|_| !self.signed_out()) else {
             return;
         };
         for t in &self.tabs {
@@ -551,6 +572,8 @@ impl Workspace {
                         this.reload(cx);
                     }
                 }
+                // ログインが切れたときは、別の知らせを出す
+                Err(_) if this.signed_out() => {}
                 Err(e) => this.fail(tr!("folder.check_failed", detail = e), cx),
             },
             cx,
@@ -1181,6 +1204,23 @@ impl Workspace {
     }
 
     fn render_status(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let message = self
+            .render_login_status(cx)
+            .or_else(|| self.render_message(cx))?;
+        // 右下では気づきにくいので、中央に出す
+        Some(
+            div()
+                .absolute()
+                .bottom_4()
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(message),
+        )
+    }
+
+    fn render_message(&self, cx: &mut Context<Self>) -> Option<Div> {
         let (text, error) = match &self.status {
             Some(s) => (s.text.clone(), s.error),
             None if self.busy > 0 && self.session.is_none() => (tr!("common.working"), false),
@@ -1207,20 +1247,16 @@ impl Workspace {
                     }),
                 ),
             );
-        // 右下では気づきにくいので、中央に出す
-        Some(
-            div()
-                .absolute()
-                .bottom_4()
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(message),
-        )
+        Some(message)
     }
 
     fn render_welcome(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let last = self.other_drive();
+        let choose = if last.is_some() {
+            Kind::Quiet
+        } else {
+            Kind::Primary
+        };
         div()
             .size_full()
             .flex()
@@ -1235,10 +1271,17 @@ impl Workspace {
                     .child("PaperMagi"),
             )
             .child(div().max_w(px(560.)).child(tr!("folder.welcome")))
+            .children(last.map(|library| {
+                let label = tr!("drive.open", name = library.folder.name);
+                button("last-drive", label, Kind::Primary).on_click(
+                    cx.listener(move |this, _, _, cx| this.open_drive(library.clone(), true, cx)),
+                )
+            }))
             .child(
-                button("choose", tr!("folder.choose"), Kind::Primary)
+                button("choose", tr!("folder.choose"), choose)
                     .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
             )
+            .child(self.connect_button(Kind::Quiet, cx))
             .child(self.render_languages(cx))
     }
 }
@@ -1317,6 +1360,7 @@ impl Render for Workspace {
             .child(body)
             .children(self.render_mark_menu(cx))
             .children(self.render_import_menu(cx))
+            .children(self.render_library_menu(cx))
             .children(self.render_file_menu(cx))
             .children(self.render_label_menu(cx))
             .children(

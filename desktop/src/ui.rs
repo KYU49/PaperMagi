@@ -125,6 +125,26 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Ki
     }
 }
 
+/// 押すとブラウザで開く文字。
+pub fn link(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    url: String,
+    cx: &App,
+) -> Stateful<Div> {
+    let hover = cx.theme().list_hover;
+    div()
+        .id(id)
+        .self_start()
+        .min_w_0()
+        .truncate()
+        .underline()
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(label.into())
+        .on_click(move |_, _, cx| cx.open_url(&url))
+}
+
 /// 選んでいるものに下線を引いた文字。
 fn underlined(text: impl Into<SharedString>, on: bool, cx: &App) -> Div {
     let text = text.into();

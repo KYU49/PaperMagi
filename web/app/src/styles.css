@@ -496,6 +496,11 @@ textarea {
   overflow-y: auto;
 }
 
+/* エラーが2行になっても、大きさが変わらないようにする */
+.step + .danger {
+  min-height: 40px;
+}
+
 .task {
   display: flex;
   align-items: flex-start;

@@ -260,6 +260,9 @@ impl Workspace {
             Item::new("library-folder", tr!("folder.other"), |this, _, cx| {
                 this.choose_folder(cx)
             }),
+            Item::new("cloud", tr!("drive.connect"), |this, w, cx| {
+                this.open_wizard(w, cx)
+            }),
             Item::new("settings", tr!("settings.title"), |this, w, cx| {
                 this.open_settings(SettingsTab::General, w, cx)
             }),

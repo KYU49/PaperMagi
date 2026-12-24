@@ -89,6 +89,9 @@ pub fn check_client_id(text: &str) -> std::result::Result<String, JsValue> {
 #[wasm_bindgen]
 pub fn import_drive_settings(data: &[u8]) -> std::result::Result<String, JsValue> {
     let settings = DriveSettings::import(data).map_err(js_error)?;
+    if settings.worker_url.is_empty() && settings.client_id.is_empty() {
+        return Err(js_error(DriveSettings::missing()));
+    }
     serde_json::to_string(&settings).map_err(js_error)
 }
 

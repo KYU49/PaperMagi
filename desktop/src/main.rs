@@ -3,11 +3,13 @@
 mod ai;
 mod assets;
 mod config;
+mod drive;
 mod ime;
 mod llama;
 #[macro_use]
 mod locale;
 mod pdf_view;
+mod secrets;
 mod session;
 mod theme;
 mod ui;
@@ -97,8 +99,9 @@ fn main() {
                     if let Some(e) = pdf_error {
                         w.fail(e, cx);
                     }
-                    if let Some(f) = folder.or_else(|| w.last_folder()) {
-                        w.open_folder(f, cx);
+                    match folder {
+                        Some(f) => w.open_folder(f, cx),
+                        None => w.open_last(cx),
                     }
                     w
                 });

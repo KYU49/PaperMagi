@@ -32,7 +32,7 @@
 
 * **抽象化インターフェース（Rust Trait。WebのファイルAPIに合わせ、すべて非同期）:**
 
-  * `StorageBackend`: ファイルの読み書き・一覧取得・存在確認を抽象化（初期実装は `LocalFsBackend`、Webは `WasmFsBackend`、将来は `CloudApiBackend` / `AndroidSafBackend` 等を差し替え可能にする）。
+  * `StorageBackend`: ファイルの読み書き・一覧取得・存在確認を抽象化（初期実装は `LocalFsBackend`、Webは `WasmFsBackend`、Google Drive APIは `DriveBackend`（決定0018）、将来は `CloudApiBackend` / `AndroidSafBackend` 等を差し替え可能にする）。
 
   * `SyncCoordinator`: リモート（同期フォルダまたはクラウド）とローカルキャッシュ間の差分検知・同期ポリシー（全件同期 vs 直近 $N$ 件LRUキャッシュ）を抽象化。
 

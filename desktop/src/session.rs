@@ -1,6 +1,9 @@
 //! 開いている同期フォルダと、裏で処理を動かす仕組み。
 
-use crate::config;
+use crate::{
+    config::{self, DriveLibrary},
+    drive::DesktopDrive,
+};
 use papermagi_core::{
     cache::Cache,
     library::Library,
@@ -8,7 +11,7 @@ use papermagi_core::{
     model::PaperFile,
     paths,
     repository::Repository,
-    storage::{StorageBackend, local_fs::LocalFsBackend},
+    storage::{StorageBackend, drive::DriveBackend, local_fs::LocalFsBackend},
     sync::FolderSyncCoordinator,
 };
 use papermagi_pdf::PdfEngine;
@@ -21,7 +24,9 @@ use tokio::{runtime::Handle, task::JoinHandle};
 use uuid::Uuid;
 
 pub struct Session {
-    folder: PathBuf,
+    /// 同期フォルダの場所。Google Driveなら `None`。
+    folder: Option<PathBuf>,
+    pub drive: Option<Arc<DesktopDrive>>,
     /// 同期フォルダのID。
     pub id: Uuid,
     pub library: Library,
@@ -37,7 +42,29 @@ impl Session {
         pdf: Option<PdfEngine>,
         runtime: Handle,
     ) -> papermagi_core::Result<Self> {
-        let storage: Arc<dyn StorageBackend> = Arc::new(LocalFsBackend::new(folder)?);
+        let storage = Arc::new(LocalFsBackend::new(folder)?);
+        let mut session = Self::start(storage, pdf, runtime).await?;
+        session.folder = Some(std::path::absolute(folder).unwrap_or_else(|_| folder.into()));
+        Ok(session)
+    }
+
+    pub async fn open_drive(
+        library: &DriveLibrary,
+        client: Arc<DesktopDrive>,
+        pdf: Option<PdfEngine>,
+        runtime: Handle,
+    ) -> papermagi_core::Result<Self> {
+        let storage = DriveBackend::new(client.clone(), library.folder.id.clone());
+        let mut session = Self::start(Arc::new(storage), pdf, runtime).await?;
+        session.drive = Some(client);
+        Ok(session)
+    }
+
+    async fn start(
+        storage: Arc<dyn StorageBackend>,
+        pdf: Option<PdfEngine>,
+        runtime: Handle,
+    ) -> papermagi_core::Result<Self> {
         let info = Repository::new(storage.clone()).open_library().await?;
         let data = config::data_dir();
         let cache = Cache::open(&paths::cache_path(&data, info.library_id))?;
@@ -48,7 +75,8 @@ impl Session {
             library = library.with_text_extractor(Arc::new(engine.clone()));
         }
         Ok(Self {
-            folder: std::path::absolute(folder).unwrap_or_else(|_| folder.into()),
+            folder: None,
+            drive: None,
             id: info.library_id,
             library,
             pdf,
@@ -61,7 +89,8 @@ impl Session {
     pub async fn pdf_path(&self, file: &PaperFile) -> papermagi_core::Result<PathBuf> {
         let path = self.library.locate_pdf(file).await?;
         let path = path.ok_or_else(|| papermagi_core::Error::NotFound(file.path.clone()))?;
-        let mut out = self.folder.clone();
+        let missing = || papermagi_core::Error::NotFound(file.path.clone());
+        let mut out = self.folder.clone().ok_or_else(missing)?;
         out.extend(path.as_str().split('/'));
         Ok(out)
     }

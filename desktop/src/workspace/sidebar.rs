@@ -446,6 +446,11 @@ impl Workspace {
         if !self.labels_closed {
             self.label_items(None, 0, &mut items, cx);
         }
+        // メニューを開いている間は、説明が重ならないようにする
+        let library = match self.library_menu {
+            Some(_) => SharedString::default(),
+            None => tr!("folder.other"),
+        };
         div()
             .size_full()
             .flex()
@@ -470,8 +475,12 @@ impl Workspace {
                     .gap_1()
                     .p_2()
                     .child(
-                        icon_button("folder", "library-folder", None, tr!("folder.other"), cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
+                        icon_button("folder", "library-folder", None, library, cx).on_click(
+                            cx.listener(|this, e: &ClickEvent, _, cx| {
+                                this.library_menu = Some(e.position());
+                                cx.notify();
+                            }),
+                        ),
                     )
                     .child(
                         icon_button("sync", "refresh-cw", None, tr!("folder.check"), cx)

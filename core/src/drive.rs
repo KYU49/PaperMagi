@@ -18,8 +18,11 @@ pub const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DriveSettings {
+    /// Web版のクライアントID。Googleでは、アプリの種類ごとに別のクライアントになる。
     #[serde(skip_serializing_if = "String::is_empty")]
     pub client_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub desktop_client_id: String,
     /// Web版のログインに使うCloudflare Workerの場所。
     #[serde(skip_serializing_if = "String::is_empty")]
     pub worker_url: String,
@@ -28,18 +31,24 @@ pub struct DriveSettings {
 impl DriveSettings {
     /// ほかの端末で書き出したファイルを読む。空の項目は、まだ設定していないもの。
     pub fn import(data: &[u8]) -> Result<Self> {
-        let invalid = || Error::Invalid(t!("drive_error.settings_file").into_owned());
-        let mut s: Self = serde_json::from_slice(data).map_err(|_| invalid())?;
+        let mut s: Self = serde_json::from_slice(data).map_err(|_| Self::missing())?;
         if s == Self::default() {
-            return Err(invalid());
+            return Err(Self::missing());
         }
-        if !s.client_id.is_empty() {
-            s.client_id = check_client_id(&s.client_id)?;
+        for id in [&mut s.client_id, &mut s.desktop_client_id] {
+            if !id.is_empty() {
+                *id = check_client_id(id)?;
+            }
         }
         if !s.worker_url.is_empty() {
             s.worker_url = check_worker_url(&s.worker_url)?;
         }
         Ok(s)
+    }
+
+    /// 使える設定が、ファイルに入っていないとき。
+    pub fn missing() -> Error {
+        Error::Invalid(t!("drive_error.settings_file").into_owned())
     }
 
     pub fn export(&self) -> String {
@@ -284,6 +293,7 @@ mod tests {
         let s = DriveSettings {
             client_id: "1.apps.googleusercontent.com".into(),
             worker_url: String::new(),
+            desktop_client_id: "456.apps.googleusercontent.com".into(),
         };
         let text = s.export();
         assert_eq!(DriveSettings::import(text.as_bytes()).unwrap(), s);

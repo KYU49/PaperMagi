@@ -65,7 +65,7 @@ pub trait DriveClient: MaybeSendSync {
 }
 
 /// Driveにあるライブラリのフォルダ。
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
 pub struct DriveFolder {
     pub id: String,
     pub name: String,

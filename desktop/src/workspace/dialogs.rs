@@ -145,6 +145,7 @@ impl Workspace {
         let width = match modal {
             Modal::Cite(_) => 900.,
             Modal::Edit(_) => 720.,
+            Modal::Drive(_) => 640.,
             _ => 560.,
         };
         let mut card = div()
@@ -319,6 +320,9 @@ impl Workspace {
                     cx,
                 ))
             }
+            Modal::Drive(w) => card
+                .child(closable(tr!("drive.connect")))
+                .child(self.render_drive(w, cx)),
             Modal::Cite(d) => card
                 .child(closable(tr!("cite.title")))
                 .child(self.render_cite(d, cx)),
@@ -416,6 +420,8 @@ impl Workspace {
             .gap_2()
             .child(ui::field_title(tr!("settings.language")).pt_0())
             .child(self.render_languages(cx))
+            .child(ui::field_title(tr!("drive.title")))
+            .child(self.render_drive_settings(cx))
             .child(ui::field_title(tr!("settings.pdf_name")))
             .children(filename::PRESETS.iter().map(|(_, t)| {
                 ui::choice_row(*t, (*t == current).then_some(theme::PICKED), cx)
@@ -461,6 +467,7 @@ impl Workspace {
         let menu = [
             self.mark_menu.take().is_some(),
             self.import_menu.take().is_some(),
+            self.library_menu.take().is_some(),
             self.file_menu.take().is_some(),
             self.label_menu.take().is_some(),
         ];

@@ -121,17 +121,9 @@ impl Workspace {
             if let Some(v) = value {
                 let url = format!("{base}{v}");
                 out = out.child(
-                    div().flex().child(
-                        div()
-                            .id(name)
-                            .min_w_0()
-                            .truncate()
-                            .underline()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .child(format!("{name} {v}"))
-                            .on_click(move |_, _, cx| cx.open_url(&url)),
-                    ),
+                    div()
+                        .flex()
+                        .child(ui::link(name, format!("{name} {v}"), url, cx)),
                 );
             }
         }
@@ -249,9 +241,10 @@ impl Workspace {
     pub(super) fn render_file_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (paper, file, at) = self.file_menu.clone()?;
         let (open, reveal) = (file.clone(), file.clone());
-        let menu = ui::popup(cx)
-            .min_w(px(196.))
-            .child(
+        // Google Driveのファイルは、この端末にはない
+        let local = self.session.as_ref().is_some_and(|s| s.drive.is_none());
+        let menu = ui::popup(cx).min_w(px(196.)).when(local, |menu| {
+            menu.child(
                 ui::menu_item("open-default", tr!("paper.open_default"), cx).on_click(cx.listener(
                     move |this, _, _, cx| {
                         this.file_menu = None;
@@ -268,6 +261,8 @@ impl Workspace {
                 )),
             )
             .child(ui::divider(cx))
+        });
+        let menu = menu
             .child(
                 ui::menu_item("trash-file", tr!("paper.trash_file"), cx).on_click(cx.listener(
                     move |this, _, _, cx| {

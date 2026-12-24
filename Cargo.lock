@@ -4850,6 +4850,7 @@ name = "papermagi-desktop"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "async-trait",
  "chrono",
  "gpui",
  "gpui-component",
@@ -4860,6 +4861,7 @@ dependencies = [
  "papermagi-core",
  "papermagi-pdf",
  "raw-window-handle",
+ "reqwest",
  "rust-i18n",
  "serde",
  "serde_json",

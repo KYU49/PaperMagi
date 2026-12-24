@@ -8,6 +8,7 @@
 - 最初に `python tools/fetch_pdfium.py` を実行する（`papermagi-pdf` のテストに必要）
 - デスクトップ版: `cargo run -p papermagi-desktop -- <試験用フォルダ>`。Rust 1.100以降が必要。`cargo test` の対象には入らないので、変更したら `cargo clippy -p papermagi-desktop -- -D warnings` も実行し、画面で確かめる
 - Web版: `python tools/build_web.py --dev` でRustの部分を作り、`cd web/app && npm run dev` で開く（http://127.0.0.1:5180/ 。`?opfs` を付けると、フォルダの代わりにブラウザの中の `test-library` を使う）。wasm32に対応したclangが必要（Android NDKのものを自動で探す）
+- Google Driveの確認: `node tools/fake_google.ts` で、模擬のGoogleと `workers/oauth-proxy` を手元で動かす（使い方はファイルの先頭）。Workerを変えたら `cd workers/oauth-proxy && node --test test/proxy.test.ts` も実行する
 - Web版向けの確認: `cargo check -p papermagi-core --no-default-features --target wasm32-unknown-unknown`、`cd web/app && npm run check`。`core`、`pdf`、`web` を変えたら `build_web.py` も通す
 - **GitHub Actionsを使わない。** 使用量を節約するため、テストは手元で実行する。`.github/workflows` を追加しない。
 - 書誌取得の確認には、DOI `10.1038/nature12373` を使う。

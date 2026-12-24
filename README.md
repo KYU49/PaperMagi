@@ -21,7 +21,7 @@ Linuxでは、`libxkbcommon-dev` `libxkbcommon-x11-dev` `libwayland-dev` `libfon
 
 ## Web版を動かす
 
-デスクトップ版と同じ同期フォルダを、PC版のChromeかEdgeで開けます。AIチャットと翻訳の実行はできません（デスクトップ版で作った訳文は表示できます）。
+デスクトップ版と同じ同期フォルダを、PC版のChromeかEdgeで開けます。フォルダを開けないブラウザでは、Google Driveに直接つなぎます。AIチャットと翻訳の実行はできません（デスクトップ版で作った訳文は表示できます）。
 
 ビルドには、Rust、Python、Node.jsと、wasm32に対応したclang（LLVMかAndroid NDK）が必要です。
 
@@ -32,6 +32,15 @@ python papermagi-web/serve_web.py    # 自分のPCの中だけで配り、ブラ
 ```
 
 `papermagi-web/files` は静的なファイルだけなので、HTTPSのWebサイトに置いても動きます。論文のデータがそのサイトに送られることはありません。
+
+## Google Driveに直接つなぐ
+
+同期アプリを入れていないPCでも、Google Driveの中のライブラリを直接読み書きできます。開始画面か設定の「Google Driveに接続」を押し、画面の手順に沿って設定します。自分のGoogle Cloudにログイン用の設定を作るので、開発者のサーバーは通りません。どちらも無料の範囲で使えます。
+
+- デスクトップ版: Googleアカウントだけで使えます。
+- Web版: ログインを保つために、自分のCloudflareアカウントに小さなプログラム（[workers/oauth-proxy](workers/oauth-proxy/README.md)）を置きます。置かずに、1時間ごとにログインして使うこともできます。
+
+手元で試すときは、模擬のGoogleを使えます（`tools/fake_google.ts` の説明を参照）。
 
 ## コマンドで試す
 
