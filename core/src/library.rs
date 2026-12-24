@@ -1109,6 +1109,37 @@ impl Library {
         .await
     }
 
+    /// 論文からPDFを1つ外し、OSのゴミ箱に入れる。論文と注釈の記録は残る。
+    pub async fn trash_file(&self, id: Uuid, file: Uuid) -> Result<()> {
+        // 注釈を書き込んでいる途中のPDFを捨てると、書き込みがファイルを作り直してしまう
+        let _guard = self.annotating.lock().await;
+        let paper = self.repo.paper(id).await?;
+        let Some(f) = paper.active_files().find(|f| f.id == file) else {
+            return Ok(());
+        };
+        // 統合した論文どうしはPDFを共有している。他の論文が使っているPDFは残す
+        let paths = self.cache().pdf_paths()?;
+        let shared = paths.iter().any(|(f, p, _)| *f == file && *p != id);
+        // 先に入れる。失敗したら、論文の記録も変えない
+        if !shared && let Some(path) = self.locate_pdf(f).await? {
+            self.repo.storage().trash(&path).await?;
+        }
+        let text = match f.role {
+            FileRole::Main => layout::text(id),
+            FileRole::Supporting => layout::supporting_text(id, file),
+        };
+        self.update_paper(id, |p| {
+            if let Some(f) = p.files.iter_mut().find(|f| f.id == file) {
+                f.deleted_at = Some(now());
+            }
+        })
+        .await?;
+        self.repo.storage().remove(&text).await?;
+        let known = self.cache().known_files()?.contains_key(&text);
+        self.reflect(vec![], known.then_some(text).into_iter().collect())
+            .await
+    }
+
     /// ゴミ箱の論文を完全に削除する。元に戻せない。
     pub async fn purge(&self, id: Uuid) -> Result<()> {
         let paper = self.repo.paper(id).await?;
@@ -1130,7 +1161,9 @@ impl Library {
         ];
         for f in &paper.files {
             paths.push(layout::supporting_text(id, f.id));
-            if !shared.contains(&f.id)
+            // 削除済みのファイルの名前は、別のPDFが使っていることがある
+            if f.deleted_at.is_none()
+                && !shared.contains(&f.id)
                 && let Some(path) = self.locate_pdf(f).await?
             {
                 paths.push(path);

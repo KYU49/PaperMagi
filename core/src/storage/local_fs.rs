@@ -160,4 +160,16 @@ impl StorageBackend for LocalFsBackend {
             _ => Ok(()),
         }
     }
+
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    async fn trash(&self, path: &RelPath) -> Result<()> {
+        let target = self.abs(path);
+        if !target.exists() {
+            return Ok(());
+        }
+        trash::delete(target).map_err(|e| Error::Io {
+            path: path.to_string(),
+            message: e.to_string(),
+        })
+    }
 }

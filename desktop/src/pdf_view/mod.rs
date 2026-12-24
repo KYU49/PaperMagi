@@ -28,7 +28,7 @@ actions!(pdf, [CopySelection, Undo, ClearSelection]);
 
 const GAP: f32 = 14.0;
 /// ページの右に注釈を並べる幅。
-const NOTES_WIDTH: f32 = 330.0;
+const NOTES_WIDTH: f32 = ui::DETAIL_WIDTH;
 /// ページの端から注釈の文字までの、引き出し線の長さ。
 const LEADER_WIDTH: f32 = 56.0;
 /// 倍率1.0で、1ptを何論理ピクセルにするか。
@@ -113,14 +113,21 @@ pub struct PdfView {
 }
 
 impl PdfView {
-    pub fn new(session: Arc<Session>, paper: &Paper, cx: &mut Context<Self>) -> Self {
+    /// `file` は最初に表示するPDF。`None` なら本文。
+    pub fn new(
+        session: Arc<Session>,
+        paper: &Paper,
+        file: Option<Uuid>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut files: Vec<PaperFile> = paper.active_files().cloned().collect();
         files.sort_by_key(|f| f.role != FileRole::Main);
+        let first = files.iter().position(|f| Some(f.id) == file);
         let mut this = Self {
             session,
             paper_id: paper.id,
             files,
-            file: 0,
+            file: first.unwrap_or(0),
             doc: None,
             error: None,
             zoom: 1.0,
@@ -344,6 +351,32 @@ impl PdfView {
             self.load(cx);
             cx.notify();
         }
+    }
+
+    /// 論文のPDFを表示する。開いた後に追加されたPDFでもよい。
+    pub fn show_file(&mut self, file: &PaperFile, cx: &mut Context<Self>) {
+        let i = self.files.iter().position(|f| f.id == file.id);
+        let i = i.unwrap_or_else(|| {
+            self.files.push(file.clone());
+            self.files.len() - 1
+        });
+        self.select_file(i, cx);
+    }
+
+    /// 削除したPDFを外す。表示していたら、残っている最初のPDFに切り替える。
+    pub fn forget_file(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let Some(i) = self.files.iter().position(|f| f.id == id) else {
+            return;
+        };
+        self.files.remove(i);
+        if self.file == i {
+            self.save_task = None;
+            self.file = 0;
+            self.load(cx);
+        } else if self.file > i {
+            self.file -= 1;
+        }
+        cx.notify();
     }
 
     pub fn set_show_notes(&mut self, show: bool, cx: &mut Context<Self>) {

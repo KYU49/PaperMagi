@@ -279,6 +279,16 @@ impl Workspace {
                     cx,
                 ))
             }
+            Modal::TrashFile { paper, file } => {
+                let (paper, id) = (*paper, file.id);
+                card.child(self.confirm(
+                    tr!("paper.trash_title"),
+                    Some(info::file_name(file)),
+                    button("ok", tr!("paper.trash_file"), Kind::Danger),
+                    move |this, cx| this.trash_file(paper, id, cx),
+                    cx,
+                ))
+            }
             Modal::DeleteNote(view, id) => {
                 let (view, id) = (view.clone(), id.clone());
                 card.child(self.confirm(
@@ -318,7 +328,7 @@ impl Workspace {
                     .child(self.render_languages(cx))
                     .child(ui::field_title(tr!("settings.pdf_name")))
                     .children(filename::PRESETS.iter().map(|(_, t)| {
-                        ui::choice_row(*t, (*t == current).then_some(theme::PEN), cx)
+                        ui::choice_row(*t, (*t == current).then_some(theme::PICKED), cx)
                             .px_2()
                             .child(describe_template(t))
                             .on_click(cx.listener(move |this, _, window, cx| {

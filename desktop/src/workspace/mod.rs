@@ -30,7 +30,7 @@ use papermagi_core::{
     cache::{Counts, ListQuery, PaperRow, Scope, SortKey},
     identifiers,
     library::{ImportAction, ImportCandidate, KnownReference},
-    model::{AnnotationSet, LabelSet, MarkSet, Paper},
+    model::{AnnotationSet, LabelSet, MarkSet, Paper, PaperFile},
     references,
 };
 use papermagi_pdf::{PdfEngine, search::SearchOptions};
@@ -108,6 +108,10 @@ enum Modal {
         name: SharedString,
     },
     DeleteLabel(Uuid),
+    TrashFile {
+        paper: Uuid,
+        file: PaperFile,
+    },
     /// PDFの注釈の削除。
     DeleteNote(Entity<PdfView>, String),
     Settings {
@@ -168,6 +172,8 @@ pub struct Workspace {
     mark_menu: Option<(Vec<Uuid>, Point<Pixels>)>,
     /// 追加の方法を選ぶメニューを出す位置。
     import_menu: Option<Point<Pixels>>,
+    /// PDFを右クリックしたときのメニューの対象と、出す位置。
+    file_menu: Option<(Uuid, PaperFile, Point<Pixels>)>,
     modal: Option<Modal>,
     /// 書式付きのコピーに使う。Linuxでは、これを捨てるとコピーした内容も消える。
     clipboard: Option<arboard::Clipboard>,
@@ -289,6 +295,7 @@ impl Workspace {
             reader_side: ReaderSide::Notes,
             mark_menu: None,
             import_menu: None,
+            file_menu: None,
             modal: None,
             clipboard: None,
             status: None,
@@ -810,8 +817,12 @@ impl Workspace {
 
     // ---- タブ ----
 
-    fn open_paper(&mut self, id: Uuid, cx: &mut Context<Self>) {
+    /// `file` は表示するPDF。`None` なら、開いているときはそのまま、開いていなければ本文。
+    fn open_paper(&mut self, id: Uuid, file: Option<PaperFile>, cx: &mut Context<Self>) {
         if let Some(i) = self.tabs.iter().position(|t| t.paper_id == id) {
+            if let Some(f) = file {
+                self.tabs[i].view.update(cx, |v, cx| v.show_file(&f, cx));
+            }
             self.activate_tab(Some(i), cx);
             return;
         }
@@ -828,7 +839,7 @@ impl Workspace {
                     this.say(tr!("reader.no_pdf"), cx);
                 }
                 Ok(p) => {
-                    let view = cx.new(|cx| PdfView::new(session, &p, cx));
+                    let view = cx.new(|cx| PdfView::new(session, &p, file.map(|f| f.id), cx));
                     cx.observe(&view, |_, _, cx| cx.notify()).detach();
                     cx.subscribe(&view, |this, view, e: &PdfEvent, cx| match e {
                         PdfEvent::Notes(set) => {
@@ -853,6 +864,57 @@ impl Workspace {
                     this.activate_tab(Some(this.tabs.len() - 1), cx);
                 }
                 Err(e) => this.fail(e, cx),
+            },
+            cx,
+        );
+    }
+
+    /// PDFを他のアプリに渡す。
+    fn with_pdf_path(
+        &mut self,
+        file: PaperFile,
+        f: impl FnOnce(&Path, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        self.run(
+            async move { s.pdf_path(&file).await },
+            |this, result, cx| match result {
+                Ok(path) => f(&path, cx),
+                Err(e) => this.fail(e, cx),
+            },
+            cx,
+        );
+    }
+
+    /// 論文のPDFを1つ、OSのゴミ箱に入れる。
+    fn trash_file(&mut self, paper: Uuid, file: Uuid, cx: &mut Context<Self>) {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        let view = self.tabs.iter().find(|t| t.paper_id == paper);
+        // 捨てるPDFにも、書きかけの注釈を残しておく
+        let write = view.and_then(|t| t.view.update(cx, |v, _| v.pending_write()));
+        self.run(
+            async move {
+                if let Some(write) = write {
+                    write.await;
+                }
+                s.library.trash_file(paper, file).await
+            },
+            move |this, result, cx| {
+                if let Err(e) = result {
+                    this.fail(e, cx);
+                } else if let Some(i) = this.tabs.iter().position(|t| t.paper_id == paper) {
+                    let view = this.tabs[i].view.clone();
+                    view.update(cx, |v, cx| v.forget_file(file, cx));
+                    if view.read(cx).files.is_empty() {
+                        this.close_tab(i, cx);
+                    }
+                }
+                this.reload(cx);
             },
             cx,
         );
@@ -916,7 +978,7 @@ impl Workspace {
         let id = self.rows[ix].id;
         let m = e.modifiers();
         if e.click_count() == 2 {
-            self.open_paper(id, cx);
+            self.open_paper(id, None, cx);
             return;
         }
         if m.shift
@@ -1125,6 +1187,7 @@ impl Render for Workspace {
             .child(body)
             .children(self.render_mark_menu(cx))
             .children(self.render_import_menu(cx))
+            .children(self.render_file_menu(cx))
             .children(
                 self.modal
                     .as_ref()

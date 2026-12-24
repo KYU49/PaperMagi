@@ -4,10 +4,12 @@ use gpui::*;
 use gpui_component::{Theme, ThemeMode};
 use std::borrow::Cow;
 
-/// 蛍光ペンの黄。選んでいるものを示す。
-pub const PEN: u32 = 0xffe45c;
-/// 一覧で選んでいる行。PDFのハイライトと見分けられるように、`PEN` より薄くする。
-pub const SELECTED: u32 = 0xfffbe0;
+/// 選んでいるタブなどの下線。
+pub const ACCENT: u32 = 0xab1c23;
+/// 選んでいる項目（左の欄、メニュー、ボタン）の背景。
+pub const PICKED: u32 = 0xf6dcdd;
+/// 一覧で選んでいる行。面積が広いので、`PICKED` より薄くする。
+pub const SELECTED: u32 = 0xfcf0f0;
 pub const INK: u32 = 0x17191c;
 pub const MUTED: u32 = 0x62676c;
 pub const HOVER: u32 = 0xf2f3f3;
@@ -83,10 +85,10 @@ pub fn init(cx: &mut App) {
     t.list_active = color(SELECTED);
     t.accent = hover;
     t.accent_foreground = ink;
-    t.drop_target = color(PEN).opacity(0.35);
+    t.drop_target = color(ACCENT).opacity(0.12);
     t.ring = color(LEADER);
     t.caret = ink;
-    t.selection = color(PEN);
+    t.selection = color(0xf0c4c6);
     t.popover = paper;
     t.radius = px(4.);
 }

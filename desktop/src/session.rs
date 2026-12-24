@@ -5,16 +5,22 @@ use papermagi_core::{
     cache::Cache,
     library::Library,
     metadata::ReqwestClient,
+    model::PaperFile,
     paths,
     repository::Repository,
     storage::{StorageBackend, local_fs::LocalFsBackend},
     sync::FolderSyncCoordinator,
 };
 use papermagi_pdf::PdfEngine;
-use std::{future::Future, path::Path, sync::Arc};
+use std::{
+    future::Future,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use tokio::{runtime::Handle, task::JoinHandle};
 
 pub struct Session {
+    folder: PathBuf,
     pub library: Library,
     /// pdfiumがなくても、一覧や書誌の整理はできるようにする。
     pub pdf: Option<PdfEngine>,
@@ -39,11 +45,21 @@ impl Session {
             library = library.with_text_extractor(Arc::new(engine.clone()));
         }
         Ok(Self {
+            folder: std::path::absolute(folder).unwrap_or_else(|_| folder.into()),
             library,
             pdf,
             http: ReqwestClient::new(None).ok(),
             runtime,
         })
+    }
+
+    /// PDFの場所。他のアプリに渡すためのもので、読み書きには `library` を使う。
+    pub async fn pdf_path(&self, file: &PaperFile) -> papermagi_core::Result<PathBuf> {
+        let path = self.library.locate_pdf(file).await?;
+        let path = path.ok_or_else(|| papermagi_core::Error::NotFound(file.path.clone()))?;
+        let mut out = self.folder.clone();
+        out.extend(path.as_str().split('/'));
+        Ok(out)
     }
 
     /// UIを止めないように、別のスレッドで動かす。

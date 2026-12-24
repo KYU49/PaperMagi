@@ -10,7 +10,8 @@ use gpui_component::{
 
 pub const SIDEBAR_WIDTH: f32 = 212.;
 /// 一覧の右の欄と、PDFの右の書誌情報の幅。
-pub const DETAIL_WIDTH: f32 = 304.;
+/// 右の欄の幅。書誌情報と注釈で同じにして、切り替えてもPDFがずれないようにする。
+pub const DETAIL_WIDTH: f32 = 320.;
 pub const TAB_HEIGHT: f32 = 42.;
 pub const TOOLBAR_HEIGHT: f32 = 46.;
 pub const ROW_HEIGHT: f32 = 34.;
@@ -77,7 +78,7 @@ pub fn symbol_button(
         })
 }
 
-/// 選んでいる間、蛍光ペンの色が付くアイコンのボタン。
+/// 選んでいる間、背景に色が付くアイコンのボタン。
 pub fn toggle_button(
     id: impl Into<ElementId>,
     name: &str,
@@ -86,7 +87,7 @@ pub fn toggle_button(
     cx: &App,
 ) -> Stateful<Div> {
     icon_button(id, name, on.then_some(cx.theme().foreground), tooltip, cx)
-        .when(on, |d| d.bg(theme::color(theme::PEN)))
+        .when(on, |d| d.bg(theme::color(theme::PICKED)))
 }
 
 /// 色の見本。選んでいるものは枠で示す。
@@ -124,24 +125,41 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Ki
     }
 }
 
-/// 選んでいるものに、蛍光ペンで線を引いた文字。
-pub fn pen(text: impl Into<SharedString>, on: bool, cx: &App) -> Div {
+/// 選んでいるものに下線を引いた文字。
+fn underlined(text: impl Into<SharedString>, on: bool, cx: &App) -> Div {
+    let text = text.into();
     div()
         .relative()
         .min_w_0()
-        .when(!on, |d| d.text_color(cx.theme().muted_foreground))
+        // 太字にしたときに幅が変わって周りがずれないように、いつも太字の幅を取っておく
+        .child(
+            div()
+                .invisible()
+                .truncate()
+                .font_weight(FontWeight::BOLD)
+                .child(text.clone()),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .truncate()
+                .text_center()
+                .when(on, |d| d.font_weight(FontWeight::BOLD))
+                .when(!on, |d| d.text_color(cx.theme().muted_foreground))
+                .child(text),
+        )
         .when(on, |d| {
-            d.font_weight(FontWeight::BOLD).child(
+            d.child(
                 div()
                     .absolute()
-                    .left(px(-3.))
-                    .right(px(-3.))
-                    .bottom(px(1.))
-                    .h(px(9.))
-                    .bg(theme::color(theme::PEN)),
+                    .left_0()
+                    .right_0()
+                    .bottom(px(-3.))
+                    .h(px(2.))
+                    .bg(theme::color(theme::ACCENT)),
             )
         })
-        .child(div().relative().truncate().child(text.into()))
 }
 
 /// 表示を切り替える文字（タブ、本文と補足、注釈と書誌情報）。
@@ -163,7 +181,7 @@ pub fn switch(
         .rounded(cx.theme().radius)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .child(pen(label, on, cx))
+        .child(underlined(label, on, cx))
 }
 
 /// 押して選ぶ行（左の分類、メニュー、候補）の土台。
@@ -193,7 +211,7 @@ pub fn nav_row(
     selected: bool,
     cx: &App,
 ) -> Stateful<Div> {
-    choice_row(id, selected.then_some(theme::PEN), cx)
+    choice_row(id, selected.then_some(theme::PICKED), cx)
         .pl(px(14. * depth as f32))
         .pr(px(10.))
         .child(

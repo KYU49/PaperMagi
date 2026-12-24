@@ -50,31 +50,31 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let v = view.read(cx);
-        let paper = v.paper_id;
         let muted = cx.theme().muted_foreground;
-        let foreground = cx.theme().foreground;
-        let (ids, later) = self.marks_of(paper);
-        let mut symbols = self.mark_icons(ids, usize::MAX);
-        if later {
-            symbols.push(ui::icon("bookmark", foreground).size(px(14.)));
-        }
-        if symbols.is_empty() {
-            symbols.push(ui::mark_icon(None));
-        }
         let mut bar = div()
             .flex()
             .flex_none()
             .items_center()
             .h(px(ui::TOOLBAR_HEIGHT))
-            .px_3()
-            .child(
-                ui::symbol_button("reader-marks", self.mark_hint(), cx)
-                    .px(px(6.))
-                    .children(symbols)
-                    .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
-                        this.open_mark_menu(vec![paper], e.position(), cx);
-                    })),
+            .px_3();
+        for (id, icon, tip, tool) in [
+            ("hand", "hand", tr!("reader.tool_hand"), Tool::Hand),
+            (
+                "text",
+                "mouse-pointer-2",
+                tr!("reader.tool_text"),
+                Tool::Text,
+            ),
+            ("area", "square-dashed", tr!("reader.tool_area"), Tool::Area),
+            ("pin", "message-square", tr!("reader.tool_note"), Tool::Pin),
+        ] {
+            let entity = view.clone();
+            bar = bar.child(
+                ui::toggle_button(id, icon, v.tool() == tool, tip, cx)
+                    .on_click(move |_, _, cx| entity.update(cx, |v, cx| v.set_tool(tool, cx))),
             );
+        }
+        bar = bar.child(div().w_2());
         if v.has_outline() {
             let entity = view.clone();
             bar = bar.child(
@@ -104,16 +104,6 @@ impl Workspace {
                     },
                 ));
             }
-        }
-        for (id, icon, tip, tool) in [
-            ("area", "square-dashed", tr!("note.area"), Tool::Area),
-            ("pin", "map-pin", tr!("note.pin"), Tool::Pin),
-        ] {
-            let entity = view.clone();
-            bar = bar.child(
-                ui::toggle_button(id, icon, v.tool() == tool, tip, cx)
-                    .on_click(move |_, _, cx| entity.update(cx, |v, cx| v.set_tool(tool, cx))),
-            );
         }
         let zoom = |id: &'static str, name, tip, f: fn(&mut PdfView, &mut Context<PdfView>)| {
             let entity = view.clone();

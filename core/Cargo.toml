@@ -8,7 +8,7 @@ rust-version.workspace = true
 default = ["native"]
 # Desktop向け: ローカルFS、SQLiteキャッシュ、HTTP通信。
 # Web (wasm32) では無効にし、同じTraitの別実装を差し込む。
-native = ["dep:rusqlite", "dep:reqwest", "dep:dirs"]
+native = ["dep:rusqlite", "dep:reqwest", "dep:dirs", "dep:trash"]
 
 [dependencies]
 async-lock = "3"
@@ -30,6 +30,9 @@ unicode-normalization = "0.1"
 dirs = { version = "6", optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
 rusqlite = { version = "0.44", features = ["bundled"], optional = true }
+
+[target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
+trash = { version = "5.4", optional = true } # OSのゴミ箱に入れる
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 uuid = { version = "1", features = ["js"] }

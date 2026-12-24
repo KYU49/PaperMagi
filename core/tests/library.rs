@@ -663,3 +663,39 @@ async fn attached_pdf_becomes_main_only_once() {
     let roles: Vec<_> = p.files.iter().map(|f| f.role).collect();
     assert_eq!(roles, [FileRole::Main, FileRole::Supporting]);
 }
+
+#[tokio::test]
+async fn trashes_one_pdf_and_keeps_the_paper() {
+    let s = memory();
+    let lib = device(&s).await;
+    let p = import(&lib, "paper.pdf").await;
+    let c = lib
+        .prepare_import(fixture("japanese.pdf"), "si.pdf", None)
+        .await
+        .unwrap();
+    let to = ImportAction::MergeInto { paper_id: p.id };
+    let p = lib.commit_import(c, to).await.unwrap();
+    let (main, si) = (p.files[0].clone(), p.files[1].clone());
+    assert_eq!(names(&s).await.len(), 2);
+    assert_eq!(search(&lib, Scope::All, "siRNA hepato"), [p.id]);
+
+    lib.trash_file(p.id, main.id).await.unwrap();
+    assert_eq!(names(&s).await.len(), 1);
+    let left = lib.repository().paper(p.id).await.unwrap();
+    assert!(left.deleted_at.is_none());
+    assert_eq!(
+        left.active_files().map(|f| f.id).collect::<Vec<_>>(),
+        [si.id]
+    );
+    // 本文検索にも出なくなる
+    assert!(search(&lib, Scope::All, "hepato").is_empty());
+    // 2回目は何もしない
+    lib.trash_file(p.id, main.id).await.unwrap();
+
+    // 空いた名前を別の論文が使っていても、完全に削除したときに巻き込まない
+    let q = import(&lib, "paper.pdf").await;
+    assert_eq!(q.files[0].path, main.path);
+    lib.trash(p.id).await.unwrap();
+    lib.purge(p.id).await.unwrap();
+    assert!(lib.read_pdf(&q.files[0]).await.is_ok());
+}

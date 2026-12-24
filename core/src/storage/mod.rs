@@ -125,4 +125,9 @@ pub trait StorageBackend: MaybeSendSync {
     async fn rename(&self, from: &RelPath, to: &RelPath) -> Result<()>;
     /// すでになくても成功とする。
     async fn remove(&self, path: &RelPath) -> Result<()>;
+    /// 利用者が後から戻せるように、OSのゴミ箱に入れる。ゴミ箱のない環境では消す。
+    /// すでになくても成功とする。
+    async fn trash(&self, path: &RelPath) -> Result<()> {
+        self.remove(path).await
+    }
 }

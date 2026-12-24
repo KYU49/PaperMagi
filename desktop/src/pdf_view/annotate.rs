@@ -41,6 +41,8 @@ impl EventEmitter<PdfEvent> for PdfView {}
 /// マウスで何をするか。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Tool {
+    /// つかんで動かす。
+    Hand,
     /// 文字を選ぶ。
     #[default]
     Text,
@@ -60,8 +62,19 @@ struct Spot {
 
 #[derive(Clone, Copy)]
 enum Drag {
-    Text { page: usize, anchor: usize },
-    Area { from: Spot, to: Spot },
+    /// つかんだ位置と、そのときのスクロール位置。
+    Pan {
+        from: Point<Pixels>,
+        offset: Point<Pixels>,
+    },
+    Text {
+        page: usize,
+        anchor: usize,
+    },
+    Area {
+        from: Spot,
+        to: Spot,
+    },
 }
 
 struct Selection {
@@ -82,6 +95,8 @@ pub(super) struct Annotating {
     /// 今表示しているPDFに、すでに書き込まれている注釈の見た目。
     in_pdf: HashMap<String, (AnnotationKind, String)>,
     pub(super) tool: Tool,
+    /// 注釈を置き終わったら戻るツール。
+    base: Tool,
     drag: Option<Drag>,
     selection: Option<Selection>,
     /// 操作のメニューを出しているハイライト。
@@ -105,6 +120,8 @@ impl Annotating {
     pub(super) fn reset(&mut self) {
         *self = Self {
             notes: std::mem::take(&mut self.notes),
+            tool: self.base,
+            base: self.base,
             ..Self::default()
         };
     }
@@ -374,23 +391,28 @@ impl PdfView {
 
     /// 書き込み待ちがあれば、すぐに書き込む。`wait` なら終わるまで待つ（アプリの終了時）。
     pub fn flush(&mut self, wait: bool) {
-        self.ann.timer = None;
-        let Some(file) = self.files.get(self.file).map(|f| f.id) else {
+        let Some(write) = self.pending_write() else {
             return;
-        };
-        if !std::mem::take(&mut self.ann.dirty) || self.ann.refused {
-            return;
-        }
-        let (session, paper) = (self.session.clone(), self.paper_id);
-        let write = async move {
-            // 書き込めなくても、JSONには残っている。次に開いたときに書き込む
-            let _ = session.library.write_annotations(paper, file).await;
         };
         if wait {
             self.session.block_on(write);
         } else {
             self.session.spawn(write);
         }
+    }
+
+    /// 書き込み待ちの注釈を書き込む処理。
+    pub fn pending_write(&mut self) -> Option<impl Future<Output = ()> + Send + use<>> {
+        self.ann.timer = None;
+        let file = self.files.get(self.file).map(|f| f.id)?;
+        if !std::mem::take(&mut self.ann.dirty) || self.ann.refused {
+            return None;
+        }
+        let (session, paper) = (self.session.clone(), self.paper_id);
+        Some(async move {
+            // 書き込めなくても、JSONには残っている。次に開いたときに書き込む
+            let _ = session.library.write_annotations(paper, file).await;
+        })
     }
 
     // ---- 追加 ----
@@ -510,10 +532,14 @@ impl PdfView {
     // ---- マウス ----
 
     pub fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
-        self.ann.tool = if self.ann.tool == tool {
-            Tool::Text
-        } else {
-            tool
+        self.ann.tool = match tool {
+            Tool::Hand | Tool::Text => {
+                self.ann.base = tool;
+                tool
+            }
+            // もう一度押したら、やめる
+            Tool::Area | Tool::Pin if self.ann.tool == tool => self.ann.base,
+            Tool::Area | Tool::Pin => tool,
         };
         self.clear_selection(cx);
     }
@@ -586,10 +612,19 @@ impl PdfView {
     ) {
         window.focus(&self.focus, cx);
         self.clear_selection(cx);
+        if self.ann.tool == Tool::Hand {
+            self.ann.drag = Some(Drag::Pan {
+                from: e.position,
+                offset: self.scroll.offset(),
+            });
+            self.ann.cursor = CursorStyle::ClosedHand;
+            return;
+        }
         let Some(spot) = self.locate(e.position, false) else {
             return;
         };
         match self.ann.tool {
+            Tool::Hand => {}
             Tool::Area => {
                 self.ann.drag = Some(Drag::Area {
                     from: spot,
@@ -629,6 +664,14 @@ impl PdfView {
             self.mouse_up(None, cx);
         }
         match self.ann.drag {
+            Some(Drag::Pan { from, offset }) => {
+                let (to, max) = (offset + e.position - from, self.scroll.max_offset());
+                self.scroll.set_offset(point(
+                    to.x.clamp(-max.x, px(0.)),
+                    to.y.clamp(-max.y, px(0.)),
+                ));
+                cx.notify();
+            }
             Some(Drag::Text { page, anchor }) => {
                 let (Some(mut spot), Some(chars)) = (
                     self.locate(e.position, true),
@@ -678,14 +721,22 @@ impl PdfView {
     }
 
     fn cursor_at(&self, at: Point<Pixels>) -> CursorStyle {
+        let hand = self.ann.tool == Tool::Hand;
         let Some(spot) = self.locate(at, false) else {
-            return CursorStyle::Arrow;
+            return if hand {
+                CursorStyle::OpenHand
+            } else {
+                CursorStyle::Arrow
+            };
         };
-        if self.ann.tool != Tool::Text {
+        if matches!(self.ann.tool, Tool::Area | Tool::Pin) {
             return CursorStyle::Crosshair;
         }
         if self.note_at(spot).is_some() {
             return CursorStyle::PointingHand;
+        }
+        if hand {
+            return CursorStyle::OpenHand;
         }
         let text = self
             .chars
@@ -700,8 +751,13 @@ impl PdfView {
 
     /// `at` は、ボタンを離した位置。
     pub(super) fn mouse_up(&mut self, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
-        match self.ann.drag.take() {
-            Some(Drag::Text { .. }) if self.ann.selection.is_none() => {
+        let drag = self.ann.drag.take();
+        if let Some(p) = at {
+            self.ann.cursor = self.cursor_at(p);
+        }
+        match drag {
+            Some(Drag::Pan { offset, .. }) if offset != self.scroll.offset() => {}
+            Some(Drag::Text { .. } | Drag::Pan { .. }) if self.ann.selection.is_none() => {
                 // 動かさずに離したので、クリックとみなす
                 let spot = at.and_then(|p| self.locate(p, false));
                 self.ann.menu = spot.and_then(|s| self.note_at(s)).map(|a| a.id.clone());
@@ -734,7 +790,7 @@ impl PdfView {
             }
             _ => return,
         };
-        self.ann.tool = Tool::Text;
+        self.ann.tool = self.ann.base;
         self.create(page, kind, color, true, window, cx);
     }
 
