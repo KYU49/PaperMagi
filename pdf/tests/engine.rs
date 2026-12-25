@@ -22,6 +22,15 @@ fn fixture(name: &str) -> Vec<u8> {
     .unwrap()
 }
 
+/// 保存先を切り替えて、もう一度始めたとき。
+#[test]
+fn starts_again() {
+    LazyLock::force(&ENGINE);
+    let again = PdfEngine::start().unwrap();
+    let doc = block_on(again.open(fixture("paper.pdf"))).unwrap();
+    assert_eq!(doc.info.pages.len(), 2);
+}
+
 #[test]
 fn extracts_japanese_text_that_pdf_extract_cannot() {
     let pages = block_on(ENGINE.extract_text(fixture("japanese.pdf"))).unwrap();

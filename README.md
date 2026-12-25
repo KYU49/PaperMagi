@@ -33,6 +33,19 @@ python papermagi-web/serve_web.py    # 自分のPCの中だけで配り、ブラ
 
 `papermagi-web/files` は静的なファイルだけなので、HTTPSのWebサイトに置いても動きます。論文のデータがそのサイトに送られることはありません。
 
+## Android版を動かす
+
+Android 11以降（64ビット）のスマホとタブレットで、論文の整理、検索、PDFの表示、注釈、引用、取り込み、訳文の表示ができます。ほかのアプリの「共有」から、PDFやDOIを追加できます。AIチャットと翻訳の実行はできません。
+
+ビルドには、Rust、Python、Android Studio（SDKとNDK）が必要です。
+
+```sh
+rustup target add aarch64-linux-android
+python tools/build_android.py --out papermagi-android
+```
+
+できた `PaperMagi.apk` をスマホに送って開くと、インストールできます。Google Driveにつなぐときは、先にデスクトップ版で設定を済ませ、「接続の設定を書き出す」で作ったファイルを読み込みます。
+
 ## Google Driveに直接つなぐ
 
 同期アプリを入れていないPCでも、Google Driveの中のライブラリを直接読み書きできます。開始画面か設定の「Google Driveに接続」を押し、画面の手順に沿って設定します。自分のGoogle Cloudにログイン用の設定を作るので、開発者のサーバーは通りません。Googleアカウントだけで、無料の範囲で使えます。

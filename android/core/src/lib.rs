@@ -104,6 +104,16 @@ pub fn prepare(vault: Arc<dyn Vault>) {
     secrets::use_vault(Kept(vault));
 }
 
+/// 環境変数を設定する。ほかの関数より先に呼ぶ。
+///
+/// Kotlinの `Os.setenv` は使えない。arm64のライブラリを変換して動かす端末（x86のChromebookや
+/// 仮想の端末）では、Rustの部分が別のlibcを使うので、届かない。
+#[uniffi::export]
+pub fn set_environment(name: &str, value: &str) {
+    // SAFETY: アプリの起動の最初に、ほかのスレッドがRustの部分を使い始める前に呼ぶ
+    unsafe { std::env::set_var(name, value) };
+}
+
 /// 表示する言語（`ja` など）。エラーの説明に使う。
 #[uniffi::export]
 pub fn set_language(locale: &str) {
@@ -221,8 +231,8 @@ pub fn check_client_id(text: &str) -> Result<String> {
 
 /// 書き出した設定にあるクライアントID。Android版は、デスクトップ版と同じものを使う。
 #[uniffi::export]
-pub fn import_drive_settings(data: &[u8]) -> Result<String> {
-    let id = DriveSettings::import(data)?.desktop_client_id;
+pub fn import_drive_settings(data: Vec<u8>) -> Result<String> {
+    let id = DriveSettings::import(&data)?.desktop_client_id;
     if id.is_empty() {
         return Err(DriveSettings::missing().into());
     }

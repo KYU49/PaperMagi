@@ -117,6 +117,7 @@ authors = "Authors"
 year = "Year"
 journal = "Journal"
 opened = "Opened"
+added = "Added"
 
 [date]
 today = "Today"
@@ -453,3 +454,16 @@ invalid_grant = "Your sign-in has expired. Sign in again. If this keeps happenin
 invalid_client = "The client ID or client secret is wrong. Copy them again from Google Cloud."
 login = "Could not sign in to Google: %{detail}"
 other = "Google Drive returned an error: %{detail}"
+
+[android]
+welcome = "Choose where to keep your papers."
+allow_title = "Allow access to files"
+allow_body = "PaperMagi needs this to save papers in the folder you choose. Turn on the switch on the next screen."
+not_local = "This folder cannot be used. Choose a folder on this device."
+place = "Library location"
+drive_about = "Enter the client ID and client secret you use in the desktop app."
+sort = "Sort"
+no_notes = "No annotations"
+previous = "Previous"
+next = "Next"
+menu = "Menu"

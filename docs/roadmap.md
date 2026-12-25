@@ -64,7 +64,8 @@
 - [x] Google Drive APIでの接続（`decisions/0018-google-drive.md`）。Web版とデスクトップ版。模擬のGoogleで確認済み
 - [ ] Google Driveの確認: 本物のGoogle Cloud、SafariとFirefox
 - [x] ClaudeのArtifactで動くWeb版の試作（`decisions/0019-artifact.md`）。論文はブラウザの中に保存する
-- [ ] Android版
+- [x] Android版（`decisions/0022-android.md`）。仮想の端末で確認済み
+- [ ] Android版の確認: 実際のスマホ、本物のGoogle Drive
 
 ## Phase 5: Wordとの連携
 

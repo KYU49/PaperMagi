@@ -53,6 +53,9 @@ fn every_language_matches_japanese() {
 fn every_key_in_code_exists() {
     let ja = &load()["ja"];
     let key = regex::Regex::new(r#"\b(?:tr?!|tr)\(\s*"([a-z_]+\.[a-z_]+)""#).unwrap();
+    // Kotlinでは `tr(if (a) "x.y" else "x.z")` とも書くので、文言の分類で始まる文字列をすべて見る
+    let literal = regex::Regex::new(r#""(([a-z_]+)\.[a-z_]+)""#).unwrap();
+    let sections: BTreeSet<_> = ja.keys().filter_map(|k| k.split('.').next()).collect();
     let mut used = BTreeSet::new();
     let mut dirs: Vec<std::path::PathBuf> = [
         "core/src",
@@ -61,6 +64,8 @@ fn every_key_in_code_exists() {
         "app/src",
         "web/src",
         "web/app/src",
+        "android/core/src",
+        "android/app/src/main/java",
     ]
     .iter()
     .map(|d| concat!(env!("CARGO_MANIFEST_DIR"), "/../").to_owned() + d)
@@ -72,12 +77,17 @@ fn every_key_in_code_exists() {
             // `web/app/src/worker/pkg` は、ビルドで作られるもの
             if path.is_dir() && !path.ends_with("worker/pkg") {
                 dirs.push(path);
-            } else if path
-                .extension()
-                .is_some_and(|e| e == "rs" || e == "ts" || e == "tsx")
-            {
+                continue;
+            }
+            let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if ["rs", "ts", "tsx", "kt"].contains(&extension) {
                 let code = std::fs::read_to_string(&path).unwrap();
                 used.extend(key.captures_iter(&code).map(|c| c[1].to_owned()));
+                if extension == "kt" {
+                    let found = literal.captures_iter(&code);
+                    let found = found.filter(|c| sections.contains(&c[2]));
+                    used.extend(found.map(|c| c[1].to_owned()));
+                }
             }
         }
     }

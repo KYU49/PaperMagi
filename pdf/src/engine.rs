@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         mpsc::{Receiver, Sender, channel},
     },
     thread,
@@ -85,7 +85,21 @@ fn candidates() -> Vec<PathBuf> {
 
 impl PdfEngine {
     /// pdfiumを読み込んで、専用のスレッドを始める。
+    ///
+    /// pdfiumは1つのプロセスで1回しか初期化できないので、2回目からは同じものを返す。
+    /// Android版は、保存先を切り替えるたびに呼ぶ。
     pub fn start() -> Result<Self, PdfError> {
+        static STARTED: Mutex<Option<PdfEngine>> = Mutex::new(None);
+        let mut started = STARTED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(engine) = &*started {
+            return Ok(engine.clone());
+        }
+        let engine = Self::spawn()?;
+        *started = Some(engine.clone());
+        Ok(engine)
+    }
+
+    fn spawn() -> Result<Self, PdfError> {
         let path = candidates().into_iter().find(|p| p.is_file());
         let (tx, rx) = channel();
         let (ready_tx, ready_rx) = channel();

@@ -1,0 +1,6 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+# tools/build_android.py が作る
+/app/generated/

@@ -117,6 +117,7 @@ authors = "저자"
 year = "연도"
 journal = "저널"
 opened = "최근 열람"
+added = "추가한 날짜"
 
 [date]
 today = "오늘"
@@ -449,3 +450,16 @@ invalid_grant = "로그인이 만료되었습니다. 다시 로그인하세요. 
 invalid_client = "클라이언트 ID 또는 클라이언트 보안 비밀번호가 다릅니다. Google Cloud에서 다시 복사하세요."
 login = "Google에 로그인할 수 없습니다: %{detail}"
 other = "Google Drive에서 오류가 발생했습니다: %{detail}"
+
+[android]
+welcome = "논문을 저장할 위치를 선택하세요."
+allow_title = "파일 접근을 허용하세요"
+allow_body = "선택한 폴더에 논문을 저장하는 데 필요합니다. 다음 화면에서 스위치를 켜세요."
+not_local = "이 폴더는 사용할 수 없습니다. 기기의 폴더를 선택하세요"
+place = "저장 위치"
+drive_about = "데스크톱 버전에서 사용하는 클라이언트 ID와 클라이언트 보안 비밀번호를 입력하세요."
+sort = "정렬"
+no_notes = "주석이 없습니다"
+previous = "이전"
+next = "다음"
+menu = "메뉴"

@@ -118,6 +118,7 @@ authors = "著者"
 year = "年"
 journal = "雑誌名"
 opened = "最終閲覧"
+added = "追加日"
 
 [date]
 today = "今日"
@@ -454,3 +455,16 @@ invalid_grant = "ログインの有効期限が切れました。もう一度ロ
 invalid_client = "クライアントIDかクライアントシークレットが違います。Google Cloudの画面からコピーし直してください。"
 login = "Googleにログインできませんでした: %{detail}"
 other = "Google Driveでエラーが発生しました: %{detail}"
+
+[android]
+welcome = "論文の保存先を選択してください。"
+allow_title = "ファイルへのアクセスを許可してください"
+allow_body = "選択したフォルダに論文を保存するために必要です。次の画面でスイッチをオンにしてください。"
+not_local = "このフォルダは使用できません。端末内のフォルダを選択してください"
+place = "保存先"
+drive_about = "デスクトップ版で使用しているクライアントIDとクライアントシークレットを入力してください。"
+sort = "並べ替え"
+no_notes = "注釈はありません"
+previous = "前へ"
+next = "次へ"
+menu = "メニュー"

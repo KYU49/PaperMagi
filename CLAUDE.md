@@ -1,6 +1,6 @@
 # PaperMagi 開発メモ
 
-ユーザー自身の同期フォルダにデータを置く論文管理ソフト。Rustの `core` を、Desktop（GPUI）・Web（wasm）・将来のAndroid（UniFFI）で共有する。
+ユーザー自身の同期フォルダにデータを置く論文管理ソフト。Rustの `core` を、Desktop（GPUI）・Web（wasm）・Android（UniFFIとJetpack Compose）で共有する。画面からの操作など、画面に近い共通の処理は `app` に置く。
 
 - 仕様: `docs/spec.md` / 決定の理由: `docs/decisions/` / 進み具合と残作業: `docs/roadmap.md`
 - 確認: `cargo test` と `cargo clippy --all-targets -- -D warnings`
@@ -8,6 +8,7 @@
 - 最初に `python tools/fetch_pdfium.py` を実行する（`papermagi-pdf` のテストに必要）
 - デスクトップ版: `cargo run -p papermagi-desktop -- <試験用フォルダ>`。Rust 1.100以降が必要。`cargo test` の対象には入らないので、変更したら `cargo clippy -p papermagi-desktop -- -D warnings` も実行し、画面で確かめる
 - Web版: `python tools/build_web.py --dev` でRustの部分を作り、`cd web/app && npm run dev` で開く（http://127.0.0.1:5180/ 。`?opfs` を付けると、フォルダの代わりにブラウザの中の `test-library` を使う）。wasm32に対応したclangが必要（Android NDKのものを自動で探す）
+- Android版: `python tools/build_android.py --dev --install` で作り、つないだ端末に入れる（`docs/decisions/0022-android.md`）。Android SDKとNDK、Android Studioが必要。`cargo test` の対象には入らないので、変更したら `cargo clippy -p papermagi-android -- -D warnings` も実行する
 - Google Driveの確認: `node tools/fake_google.ts` で、模擬のGoogleを手元で動かす（使い方はファイルの先頭）
 - Artifact版: `python tools/build_web.py --artifact` で `web/app/dist-artifact` に作る（`docs/decisions/0019-artifact.md`）
 - Web版向けの確認: `cargo check -p papermagi-core --no-default-features --target wasm32-unknown-unknown`、`cd web/app && npm run check`。`core`、`pdf`、`web` を変えたら `build_web.py` も通す
@@ -32,5 +33,5 @@
 - 「正本」という語は使わない（多義的なため）。「元データ」などと書く。
 - 仕様に関わる決定をしたら `docs/decisions/` に追加する。
 - UIのスレッドで時間のかかる処理をしない。`Workspace::run` か `Session::spawn` で別のスレッドに渡す。
-- **同じ機能のUI部品は共通化する。** 新しい部品を作る前に `desktop/src/ui.rs` を確認し、同じ役割のもの（ボタン、一覧の行、タブ、入力欄、ダイアログなど）があれば使うか広げる。色は `desktop/src/theme.rs`、寸法は `ui.rs` で定義し、画面ごとに書かない。Web版は `web/app/src/ui.tsx` と `styles.css`。画面を変えるときは、両方を合わせる。
-- **画面とエラーの文言をコードに直接書かない。** `locales/ja.toml` と `en.toml` の両方に足し、画面では `tr!`（Web版は `tr`）、それ以外では `t!` を使う（揃っていなければ `cargo test` が失敗する）。CLIとログは日本語のままでよい。ほかの言語は `tools/translate_locales.py` で訳す（`docs/decisions/0008-languages.md`）。
+- **同じ機能のUI部品は共通化する。** 新しい部品を作る前に `desktop/src/ui.rs` を確認し、同じ役割のもの（ボタン、一覧の行、タブ、入力欄、ダイアログなど）があれば使うか広げる。色は `desktop/src/theme.rs`、寸法は `ui.rs` で定義し、画面ごとに書かない。Web版は `web/app/src/ui.tsx` と `styles.css`、Android版は `Ui.kt`。画面を変えるときは、全部を合わせる。
+- **画面とエラーの文言をコードに直接書かない。** `locales/ja.toml` と `en.toml` の両方に足し、画面では `tr!`（Web版とAndroid版は `tr`）、それ以外では `t!` を使う（揃っていなければ `cargo test` が失敗する）。CLIとログは日本語のままでよい。ほかの言語は `tools/translate_locales.py` で訳す（`docs/decisions/0008-languages.md`）。

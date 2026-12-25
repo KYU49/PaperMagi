@@ -1,0 +1,213 @@
+// 1つの論文の書誌情報、ラベル、メモ、ファイル。
+
+package app.papermagi
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlinx.coroutines.delay
+
+/** 入力が止まってから、メモを保存するまでの時間（ミリ秒）。 */
+private const val MEMO_DELAY = 1500L
+
+/** 削除したPDFが、ゴミ箱に残る日数。Google Driveでは、Googleのゴミ箱を使う。 */
+private fun trashDays() = if (Store.place is Place.Drive) 30 else 7
+
+@Composable
+fun DetailScreen(id: String) {
+    // PDFから戻ったときなどに、読み直す
+    LaunchedEffect(id) { Store.attempt { Store.loadDetail(id) } }
+    val paper = Store.detail?.takeIf { it.id == id }
+    val trashed = Store.shown.type == "trash"
+    Page("", {
+        if (paper == null) return@Page
+        if (!trashed) PicButton(R.drawable.ic_bookmark, tr("mark.change")) { Store.popup = Popup.MarksOf(listOf(id)) }
+        PicButton(R.drawable.ic_quote, tr("cite.title")) { Store.open(Screen.Cite(listOf(id))) }
+        PicButton(R.drawable.ic_pencil, tr("paper.edit")) { Store.open(Screen.Edit(id)) }
+        if (trashed) {
+            PicButton(R.drawable.ic_restore, tr("list.restore")) {
+                Store.back()
+                Store.change("restore", "ids" to listOf(id))
+            }
+        } else {
+            PicButton(R.drawable.ic_trash, tr("paper.trash_file")) {
+                Store.popup = Popup.Confirm(tr("list.to_trash", "n" to 1), paper.title, tr("paper.trash_file")) {
+                    Store.back()
+                    Store.toTrash(listOf(id))
+                }
+            }
+        }
+    }) {
+        if (paper != null) Scroll { Body(paper) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Body(p: Paper) {
+    val context = LocalContext.current
+    val named = p.files.any { !it.main }
+    SelectionContainer { Text(p.title.ifBlank { tr("list.no_title") }, style = MaterialTheme.typography.titleLarge) }
+    Text(p.authors, Modifier.padding(top = 8.dp))
+    val rest = listOf(p.journal, p.issued).filter { it.isNotBlank() }
+    if (rest.isNotEmpty()) Text(rest.joinToString("  "), color = Muted)
+    p.doi?.let { Link("DOI $it") { context.show("https://doi.org/$it") } }
+    p.pmid?.let { Link("PMID $it") { context.show("https://pubmed.ncbi.nlm.nih.gov/$it") } }
+    if (p.marks.isNotEmpty() || p.later) {
+        FlowRow(Modifier.padding(top = 10.dp), Arrangement.spacedBy(14.dp)) {
+            for (m in Store.marks) if (m.id in p.marks) {
+                Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                    MarkPic(m.shape, m.color)
+                    Text(m.name, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            if (p.later) Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                Pic(R.drawable.ic_bookmark, tint = Muted, size = 16.dp)
+                Text(tr("scope.read_later"), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+
+    FieldTitle(tr("paper.files"))
+    if (p.files.isEmpty()) Text(tr("paper.no_pdf"), color = Muted)
+    for (f in p.files) FileLine(p, f, named)
+
+    FieldTitle(tr("label.title"))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (l in Store.labels) if (l.id in p.labels) {
+            Surface(shape = RoundedCornerShape(8.dp), color = Hover) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(l.shown, Modifier.padding(start = 12.dp))
+                    PicButton(R.drawable.ic_x, tr("label.remove"), tint = Muted) {
+                        Store.popup = Popup.Confirm(tr("label.remove_title", "name" to l.shown), null, tr("label.remove")) {
+                            Store.change("remove_label", "id" to p.id, "label" to l.id)
+                        }
+                    }
+                }
+            }
+        }
+        Surface({ Store.popup = Popup.AddLabel(listOf(p.id)) }, shape = RoundedCornerShape(8.dp), color = Hover) {
+            Box(Modifier.padding(13.dp)) { Pic(R.drawable.ic_plus, tr("label.add"), Muted) }
+        }
+    }
+
+    Memo(p)
+
+    val notes = p.notes.filter { a -> !a.deleted && a.text.isNotBlank() && p.files.any { it.id == a.file } }
+    if (notes.isNotEmpty()) FieldTitle(tr("reader.notes"))
+    for (a in notes.sortedWith(compareBy({ it.page }, { it.created }))) NoteLine(a) {
+        val file = p.files.first { it.id == a.file }
+        Store.openPdf(p, file)
+        (Store.screens.last() as Screen.Pdf).reader.showWhenReady(a)
+    }
+    p.abstract?.let {
+        FieldTitle(tr("paper.abstract"))
+        SelectionContainer { Text(it) }
+    }
+    if (p.keywords.isNotEmpty()) {
+        FieldTitle(tr("paper.keywords"))
+        Text(p.keywords.joinToString(", "))
+    }
+}
+
+@Composable
+private fun Link(text: String, onClick: () -> Unit) =
+    Text(text, Modifier.clickable(onClick = onClick).padding(vertical = 4.dp), color = Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+@Composable
+fun NoteLine(a: Note, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).clickable(onClick = onClick).padding(vertical = 7.dp).height(IntrinsicSize.Min),
+    Arrangement.spacedBy(10.dp),
+) {
+    Box(Modifier.width(4.dp).fillMaxHeight().background(hex(a.color), RoundedCornerShape(2.dp)))
+    val quoted = a.kind.text("text").orEmpty()
+    Text(a.text.ifBlank { quoted }, Modifier.weight(1f), color = if (a.text.isBlank()) Muted else Ink, maxLines = 6, overflow = TextOverflow.Ellipsis)
+    Text(a.page.toString(), color = Muted, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun FileLine(p: Paper, f: PaperFile, named: Boolean) = Box {
+    var menu by remember { mutableStateOf(false) }
+    Choice(
+        Modifier.background(Hover, RoundedCornerShape(8.dp)),
+        padding = PaddingValues(14.dp, 13.dp),
+        onLongClick = { menu = true },
+        onClick = { Store.openPdf(p, f) },
+    ) {
+        Pic(R.drawable.ic_file, tint = Accent)
+        if (named) Text(tr(if (f.main) "paper.main" else "paper.supporting"), color = Muted, maxLines = 1)
+        Text(f.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+    DropdownMenu(menu, { menu = false }) {
+        Item(tr("paper.trash_file")) {
+            menu = false
+            val body = "${f.name}\n${tr("web.trash_days", "n" to trashDays())}"
+            Store.popup = Popup.Confirm(tr("paper.trash_title"), body, tr("paper.trash_file")) {
+                Store.change("delete_file", "id" to p.id, "file" to f.id)
+            }
+        }
+    }
+}
+
+/** 論文全体のメモ。保存のボタンはなく、書くと自動で保存する。 */
+@Composable
+private fun Memo(p: Paper) {
+    var saved by remember(p.id) { mutableStateOf(p.memo) }
+    var text by remember(p.id) { mutableStateOf(p.memo) }
+    // 他の端末での変更。書きかけの文章は置き換えない
+    LaunchedEffect(p.memo) {
+        if (p.memo != saved && text.trim() == saved) {
+            saved = p.memo
+            text = p.memo
+        }
+    }
+    val save by rememberUpdatedState {
+        val next = text.trim()
+        if (next != saved) {
+            val before = saved
+            saved = next
+            Store.scope.launchSaving({ Store.run("set_memo", "id" to p.id, "text" to next) }) { saved = before }
+        }
+    }
+    LaunchedEffect(text) {
+        delay(MEMO_DELAY)
+        save()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { save() }
+    DisposableEffect(p.id) { onDispose { save() } }
+    FieldTitle(tr("paper.memo"))
+    Field(text, { text = it }, lines = 3)
+}

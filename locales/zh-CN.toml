@@ -117,6 +117,7 @@ authors = "作者"
 year = "年份"
 journal = "期刊"
 opened = "上次阅读"
+added = "添加日期"
 
 [date]
 today = "今天"
@@ -449,3 +450,16 @@ invalid_grant = "登录已过期。请重新登录。如果反复过期，请在
 invalid_client = "客户端 ID 或客户端密钥有误。请从 Google Cloud 重新复制。"
 login = "无法登录 Google：%{detail}"
 other = "Google Drive 返回错误：%{detail}"
+
+[android]
+welcome = "请选择论文的保存位置。"
+allow_title = "请允许访问文件"
+allow_body = "需要此权限才能将论文保存到所选文件夹。请在下一个界面中打开开关。"
+not_local = "无法使用此文件夹。请选择设备上的文件夹"
+place = "保存位置"
+drive_about = "请输入桌面版中使用的客户端 ID 和客户端密钥。"
+sort = "排序"
+no_notes = "没有批注"
+previous = "上一个"
+next = "下一个"
+menu = "菜单"
