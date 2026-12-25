@@ -274,6 +274,9 @@ impl Workspace {
             Item::new("link", tr!("import.identifier"), |this, w, cx| {
                 this.ask_identifiers(w, cx)
             }),
+            Item::new("file-plus", tr!("mendeley.title"), |this, _, cx| {
+                this.open_mendeley(None, cx)
+            }),
             Item::new("refresh-cw", tr!("folder.check"), |this, _, cx| {
                 this.sync(cx)
             }),

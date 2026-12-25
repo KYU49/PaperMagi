@@ -13,6 +13,7 @@ mod info;
 mod list;
 mod marks;
 mod memo;
+mod mendeley;
 mod merge;
 mod models;
 mod network_settings;
@@ -155,6 +156,8 @@ enum Modal {
     OpenLinks(Vec<OpenLink>),
     /// 重複した論文の統合。
     Merge(merge::MergeDialog),
+    /// Mendeley Desktopから取り込む内容の確認。
+    Mendeley(mendeley::MendeleyDialog),
     ConfirmPurge(Vec<Uuid>),
     RemoveLabel {
         paper: Uuid,
@@ -251,6 +254,8 @@ pub struct Workspace {
     /// マークを選ぶメニューの対象と、出す位置。
     mark_menu: Option<(Vec<Uuid>, Point<Pixels>)>,
     /// 追加の方法を選ぶメニューを出す位置。
+    /// Mendeley Desktopから取り込んでいる間だけ `Some`。
+    mendeley: Option<mendeley::Importing>,
     import_menu: Option<Point<Pixels>>,
     /// 保存先を選ぶメニューを出す位置。
     library_menu: Option<Point<Pixels>>,
@@ -410,6 +415,7 @@ impl Workspace {
             jobs: translate::Jobs::default(),
             downloads: HashMap::new(),
             mark_menu: None,
+            mendeley: None,
             import_menu: None,
             library_menu: None,
             signing_in: None,
@@ -1383,7 +1389,8 @@ impl Workspace {
     fn render_status(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let message = self
             .render_login_status(cx)
-            .or_else(|| self.render_message(cx))?;
+            .or_else(|| self.render_message(cx))
+            .or_else(|| self.render_importing(cx))?;
         // 右下では気づきにくいので、中央に出す
         Some(
             div()

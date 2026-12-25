@@ -120,6 +120,7 @@ Google DriveやOneDriveの同期フォルダ上でSQLite（特にWALモード）
 * **既存ソフトからの移行インポート:**
 
   * Zotero / Mendeley / EndNote 等からの移行を想定し、**BibTeX (`.bib`) / RIS (`.ris`) / CSL-JSON** の一括インポートに対応する。ファイルに書かれたPDFも追加する（決定0011）。
+  * Mendeley Desktop（旧版）は、手元のデータベースから、フォルダ、PDF、ハイライトとコメント（位置、色、日時）ごと取り込む（決定0025）。
 
 * **重複検知・マージ機能:**
 

@@ -11,7 +11,7 @@
 //! ```
 //!
 //! `std::fs` を使ってよいのは `storage::local_fs` と、同期対象外の端末ローカル領域を
-//! 扱う `paths` と `download` だけ。理由は `storage` モジュールの説明を参照。
+//! 扱う `paths` と `download`、ほかのソフトのデータを読む `mendeley` だけ。理由は `storage` モジュールの説明を参照。
 
 pub mod agents_md;
 pub mod annotations;
@@ -24,6 +24,8 @@ pub mod error;
 pub mod filename;
 pub mod form;
 pub mod identifiers;
+#[cfg(feature = "native")]
+pub mod mendeley;
 pub mod metadata;
 pub mod model;
 #[cfg(feature = "native")]

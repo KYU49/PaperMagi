@@ -8,7 +8,7 @@ rust-version.workspace = true
 default = ["native"]
 # Desktop向け: ローカルFS、HTTP通信、OSのゴミ箱。
 # Web (wasm32) では無効にし、同じTraitの別実装（`web/`）を差し込む。
-native = ["library", "dep:reqwest", "dep:dirs", "dep:notify", "dep:trash", "dep:windows-registry"]
+native = ["library", "rusqlite/serialize", "dep:aes", "dep:reqwest", "dep:dirs", "dep:notify", "dep:trash", "dep:windows-registry"]
 # 一覧・検索・取り込みなどの操作（`library`）。Web版でも使う。
 library = ["dep:rusqlite"]
 
@@ -30,6 +30,7 @@ sha2 = "0.10"
 thiserror = "2"
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 unicode-normalization = "0.1"
+aes = { version = "0.8", optional = true } # Mendeley Desktopのデータの復号
 dirs = { version = "6", optional = true }
 notify = { version = "8", optional = true } # 同期フォルダの変更の監視
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots"], optional = true }

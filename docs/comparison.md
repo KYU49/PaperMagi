@@ -11,7 +11,6 @@
 | 機能 | どう便利か | ほかのソフト | 作るときの見通し |
 | --- | --- | --- | --- |
 | **ブラウザからの取り込み** | 論文のページを開いてボタンを押すだけで、書誌情報とPDFが入る。今はPDFを保存してから入れ直すか、DOIをコピーする必要がある | [Zotero Connector][z-start]、[Mendeley Web Importer][m-ref] | ChromeとEdge、Firefoxの拡張機能を作る。ページに書かれたDOIを読み、デスクトップ版に渡す |
-| **Mendeleyからの、注釈つきの引っ越し** | ハイライトとコメントを、位置、色、日付のまま移せる。今は書誌情報とPDFだけ | [Zotero][z-mendeley] | 位置つきのデータを読む方法が2つある。Mendeley Desktop（旧版）の手元のデータベースを読むか、ログインして[公式のAPI][m-api]で読む |
 
 ### 優先度: 中
 
@@ -47,13 +46,13 @@
 
 ## おすすめの順番
 
-1. Mendeleyからの、注釈つきの引っ越し。Mendeleyを使っているなら、先に要る
-2. ブラウザからの取り込み。いちばん効果が大きいが、拡張機能を別に作って配る必要がある
+ブラウザからの取り込み。いちばん効果が大きいが、拡張機能を別に作って配る必要がある。
 
 ## この比較から追加したもの
 
 - [公開版のPDFの取得][z-oa]と、[撤回された論文の通知][z-retract]（2026-12-25、`docs/decisions/0023-retraction-and-open-pdf.md`）
 - [重複の一覧と統合][z-dup]（2026-12-25、`docs/decisions/0024-merging-duplicates.md`）
+- [Mendeleyからの、注釈つきの引っ越し][z-mendeley]（2026-12-25、`docs/decisions/0025-mendeley.md`）
 
 ## 確認できていないこと
 
@@ -63,7 +62,6 @@
 [z-add]: https://www.zotero.org/support/adding_items_to_zotero
 [z-search]: https://www.zotero.org/support/searching
 [z-mendeley]: https://www.zotero.org/support/kb/mendeley_import
-[m-api]: https://dev.mendeley.com/methods/
 [z-dup]: https://www.zotero.org/support/duplicate_detection
 [z-related]: https://www.zotero.org/support/related
 [z-notes]: https://www.zotero.org/support/notes

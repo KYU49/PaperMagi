@@ -47,23 +47,8 @@ pub struct References {
 
 impl References {
     fn push(&mut self, name: &str, mut item: Item) {
-        let b = &mut item.biblio;
-        b.title = plain_text(&b.title);
-        for v in [
-            &mut b.container_title,
-            &mut b.container_title_short,
-            &mut b.volume,
-            &mut b.issue,
-            &mut b.page,
-            &mut b.publisher,
-            &mut b.abstract_text,
-        ] {
-            *v = v.as_deref().map(plain_text).filter(|s| !s.is_empty());
-        }
-        if b.container_title_short == b.container_title {
-            b.container_title_short = None;
-        }
-        if b.title.is_empty() {
+        clean(&mut item.biblio);
+        if item.biblio.title.is_empty() {
             self.problems
                 .push(t!("references.no_title", name = name).into_owned());
         } else {
@@ -110,7 +95,26 @@ fn decode(data: &[u8]) -> String {
 
 // ---- 共通 ----
 
-fn some(s: impl AsRef<str>) -> Option<String> {
+/// 書式のタグや余分な空白を除く。
+pub(crate) fn clean(b: &mut Biblio) {
+    b.title = plain_text(&b.title);
+    for v in [
+        &mut b.container_title,
+        &mut b.container_title_short,
+        &mut b.volume,
+        &mut b.issue,
+        &mut b.page,
+        &mut b.publisher,
+        &mut b.abstract_text,
+    ] {
+        *v = v.as_deref().map(plain_text).filter(|s| !s.is_empty());
+    }
+    if b.container_title_short == b.container_title {
+        b.container_title_short = None;
+    }
+}
+
+pub(crate) fn some(s: impl AsRef<str>) -> Option<String> {
     let s = s.as_ref().trim();
     (!s.is_empty()).then(|| s.to_owned())
 }
@@ -122,7 +126,7 @@ fn literal(name: &str) -> Option<Author> {
     })
 }
 
-fn person(family: &str, given: &str) -> Option<Author> {
+pub(crate) fn person(family: &str, given: &str) -> Option<Author> {
     match (some(family), some(given)) {
         (Some(f), Some(g)) => Some(Author {
             family: Some(f),
@@ -134,7 +138,7 @@ fn person(family: &str, given: &str) -> Option<Author> {
     }
 }
 
-fn doi(s: &str) -> Option<String> {
+pub(crate) fn doi(s: &str) -> Option<String> {
     match identifiers::parse(&plain_entities(s)) {
         Some(Identifier::Doi(d)) => Some(d),
         _ => None,
@@ -149,7 +153,7 @@ fn plain_entities(s: &str) -> String {
 }
 
 /// `https://doi.org/` のURLだけをDOIとして読む。出版社のURLは、余分な文字が付くことがある。
-fn doi_from_url(url: &str) -> Option<String> {
+pub(crate) fn doi_from_url(url: &str) -> Option<String> {
     let url = url.trim();
     if !url.contains("doi.org/") {
         return None;
@@ -211,7 +215,7 @@ pub fn find_pdf(folder: &Path, link: &Link) -> Option<PathBuf> {
     })
 }
 
-fn pmid(s: &str) -> Option<String> {
+pub(crate) fn pmid(s: &str) -> Option<String> {
     match identifiers::parse(s) {
         Some(Identifier::Pmid(p)) => Some(p),
         _ => None,

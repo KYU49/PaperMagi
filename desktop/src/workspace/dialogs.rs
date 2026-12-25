@@ -247,6 +247,9 @@ impl Workspace {
             Modal::Merge(d) => card
                 .child(closable(tr!("merge.title")))
                 .child(self.render_merge(d, cx)),
+            Modal::Mendeley(d) => card
+                .child(closable(tr!("mendeley.title")))
+                .child(self.render_mendeley(d, cx)),
             Modal::OpenLinks(links) => card
                 .child(closable(tr!("pdf.links_title")))
                 .child(tr!("pdf.links_body"))

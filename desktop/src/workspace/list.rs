@@ -325,6 +325,14 @@ impl Workspace {
                     },
                 )),
             )
+            .child(
+                ui::menu_item("mendeley", tr!("mendeley.title"), cx).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.import_menu = None;
+                        this.open_mendeley(None, cx);
+                    },
+                )),
+            )
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.import_menu = None;
                 cx.notify();

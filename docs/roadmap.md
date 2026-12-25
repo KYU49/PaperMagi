@@ -47,6 +47,7 @@
 
 - [x] 引用のコピー（CSL、13種類の書式と `.csl` の追加）、BibTeX / RIS / CSL-JSONの書き出し（`decisions/0010-citation.md`）
 - [x] BibTeX / RIS / CSL-JSONの取り込み（`decisions/0011-reference-import.md`）
+- [x] Mendeley Desktopからの、PDFと注釈つきの取り込み（`decisions/0025-mendeley.md`）
 - [ ] 取り込みの確認: Zotero、Mendeley、EndNoteから実際に書き出したファイル
 - [x] 文献ファイルに書かれたPDFと、Mendeley・JabRefのコレクションの取り込み
 - [x] 論文全体のメモと、文献ファイルのキーワードとメモの取り込み

@@ -30,8 +30,12 @@ use std::{
 use uuid::Uuid;
 
 mod duplicates;
+#[cfg(feature = "native")]
+mod mendeley;
 
 pub use duplicates::{DuplicateChoices, DuplicateDetail, Merged};
+#[cfg(feature = "native")]
+pub use mendeley::{MendeleyImport, MendeleyPdfs};
 
 pub struct Library {
     repo: Repository,
@@ -906,40 +910,55 @@ impl Library {
         let mut written = vec![];
         if !already {
             let id = Uuid::now_v7();
-            let template = self.repo.settings().await?.pdf_filename_template;
-            let path = self.choose_name(&template, &paper, role, id, None).await?;
-            // PDFを先に書く。JSONを先に書くと、途中で止まったときに存在しないPDFを指してしまう
-            self.repo.storage().write_atomic(&path, &c.data).await?;
-            if !a.pages.is_empty() {
-                let text_path = match role {
-                    FileRole::Main => layout::text(paper.id),
-                    FileRole::Supporting => layout::supporting_text(paper.id, id),
-                };
-                let text = a.pages.join("\u{c}\n");
-                written.push(
-                    self.repo
-                        .storage()
-                        .write_atomic(&text_path, text.as_bytes())
-                        .await?,
-                );
-            }
-            paper.files.push(PaperFile {
-                id,
-                role,
-                path: path.to_string(),
-                original_name: c.file_name,
-                original_sha256: a.sha256.clone(),
-                content_fingerprint: a.content_fingerprint.clone(),
-                page_count: a.page_count,
-                protection: a.protection,
-                added_at: now(),
-                deleted_at: None,
-                extra: Map::new(),
-            });
+            written.extend(
+                self.store_pdf(&mut paper, role, id, c.file_name, &c.data, a)
+                    .await?,
+            );
         }
         self.save_paper(&mut paper).await?;
         self.reflect(written, vec![]).await?;
         Ok(paper)
+    }
+
+    /// PDFと抽出した本文を同期フォルダに書き、`paper` に加える。論文のJSONはまだ書かない。
+    /// `editing` の鍵を取ってから呼ぶ。本文を書いたら、反映するファイルを返す。
+    async fn store_pdf(
+        &self,
+        paper: &mut Paper,
+        role: FileRole,
+        id: Uuid,
+        original_name: String,
+        data: &[u8],
+        a: &PdfAnalysis,
+    ) -> Result<Option<FileMeta>> {
+        let template = self.repo.settings().await?.pdf_filename_template;
+        let path = self.choose_name(&template, paper, role, id, None).await?;
+        // PDFを先に書く。JSONを先に書くと、途中で止まったときに存在しないPDFを指してしまう
+        self.repo.storage().write_atomic(&path, data).await?;
+        let mut written = None;
+        if !a.pages.is_empty() {
+            let text_path = match role {
+                FileRole::Main => layout::text(paper.id),
+                FileRole::Supporting => layout::supporting_text(paper.id, id),
+            };
+            let text = a.pages.join("\u{c}\n");
+            let storage = self.repo.storage();
+            written = Some(storage.write_atomic(&text_path, text.as_bytes()).await?);
+        }
+        paper.files.push(PaperFile {
+            id,
+            role,
+            path: path.to_string(),
+            original_name,
+            original_sha256: a.sha256.clone(),
+            content_fingerprint: a.content_fingerprint.clone(),
+            page_count: a.page_count,
+            protection: a.protection,
+            added_at: now(),
+            deleted_at: None,
+            extra: Map::new(),
+        });
+        Ok(written)
     }
 
     /// テキストのないPDFから抽出し直す。抽出できた数を返す。
@@ -1117,7 +1136,8 @@ impl Library {
         Ok(true)
     }
 
-    fn known_papers(&self) -> Result<KnownPapers> {
+    /// `except` の論文を除いた索引。
+    fn known_papers(&self, except: &BTreeSet<Uuid>) -> Result<KnownPapers> {
         let mut known = KnownPapers::default();
         // ゴミ箱の論文より、使っている論文を優先して見つける
         for scope in [Scope::All, Scope::Trash] {
@@ -1125,7 +1145,8 @@ impl Library {
                 scope,
                 ..Default::default()
             };
-            for r in self.cache().list(&query)? {
+            let rows = self.cache().list(&query)?;
+            for r in rows.into_iter().filter(|r| !except.contains(&r.id)) {
                 let paper = KnownPaper {
                     id: r.id,
                     authors: r.authors,
@@ -1155,7 +1176,7 @@ impl Library {
             problems: parsed.problems,
             ..Default::default()
         };
-        let mut known = self.known_papers()?;
+        let mut known = self.known_papers(&BTreeSet::new())?;
         let mut written = vec![];
         let mut missing = 0;
         let mut labels = None;

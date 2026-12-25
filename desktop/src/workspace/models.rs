@@ -10,7 +10,7 @@ pub(super) struct Download {
     _running: Running,
 }
 
-fn size_text(bytes: u64) -> String {
+pub(super) fn size_text(bytes: u64) -> String {
     let mb = bytes as f64 / 1e6;
     if mb < 1000.0 {
         format!("{mb:.0} MB")

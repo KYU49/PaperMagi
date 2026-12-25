@@ -7,6 +7,7 @@ use papermagi_core::{
     citation::{self, ExportFormat},
     filename, identifiers,
     library::{self, ImportAction, Library, SyncReport},
+    mendeley,
     metadata::ReqwestClient,
     model::FileRole,
     paths,
@@ -109,6 +110,16 @@ enum Command {
         keep: Uuid,
         #[arg(required = true)]
         others: Vec<Uuid>,
+    },
+    /// Mendeley Desktopの論文、PDF、注釈を取り込む。--apply がなければ数を表示するだけ
+    ImportMendeley {
+        /// データベースか、それが入っているフォルダ（省略時は標準の場所）
+        path: Option<PathBuf>,
+        /// 未読の論文を「あとで読む」に入れる
+        #[arg(long)]
+        unread: bool,
+        #[arg(long)]
+        apply: bool,
     },
     /// 撤回された論文がないかを調べる
     CheckRetractions,
@@ -363,6 +374,32 @@ async fn run(cli: Cli) -> Result<()> {
                 lib.merge_papers(keep, id).await?;
             }
             println!("統合しました");
+        }
+        Command::ImportMendeley {
+            path,
+            unread,
+            apply,
+        } => {
+            let path = path.or_else(mendeley::find);
+            let path = path.ok_or_else(|| Error::NotFound("Mendeley Desktop".into()))?;
+            let contents = mendeley::open(&path)?;
+            println!("{:#?}", contents.summary());
+            if apply {
+                let r = lib.import_mendeley(contents, unread).await?;
+                let (added, known, moved) = (r.added, r.known, r.moved);
+                println!("追加 {added} / 登録済み {known} / PDFのないコメント {moved}");
+                let mut notes = 0;
+                for p in &r.pdfs {
+                    match lib.attach_mendeley(p).await {
+                        Ok((n, problems)) => {
+                            notes += n;
+                            problems.iter().for_each(|p| eprintln!("警告: {p}"));
+                        }
+                        Err(e) => eprintln!("警告: {e}"),
+                    }
+                }
+                println!("PDFのある論文 {} / 追加した注釈 {notes}", r.pdfs.len());
+            }
         }
         Command::CheckRetractions => {
             let http = http()?;
