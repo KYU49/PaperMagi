@@ -461,7 +461,7 @@ impl Workspace {
         // メニューを開いている間は、説明が重ならないようにする
         let library = match self.library_menu {
             Some(_) => SharedString::default(),
-            None => tr!("folder.other"),
+            None => self.library_place(),
         };
         div()
             .size_full()

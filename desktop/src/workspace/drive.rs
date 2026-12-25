@@ -583,6 +583,19 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| this.open_wizard(window, cx)))
     }
 
+    /// 開いているフォルダの場所。左下のボタンの説明に出す。
+    pub(super) fn library_place(&self) -> SharedString {
+        let Some(session) = &self.session else {
+            return tr!("folder.choose");
+        };
+        if session.drive.is_none() {
+            let path = self.config.library.as_ref();
+            return path.map_or_else(Default::default, |p| p.display().to_string().into());
+        }
+        let name = self.config.drive.as_ref().map(|d| d.folder.name.as_str());
+        format!("{}: {}", tr!("drive.title"), name.unwrap_or_default()).into()
+    }
+
     /// 左下のボタンで開く、保存先のメニュー。
     pub(super) fn render_library_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let at = self.library_menu?;

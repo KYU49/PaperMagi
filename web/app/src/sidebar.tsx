@@ -11,6 +11,7 @@ import {
   change,
   counts,
   labels,
+  libraryPlace,
   marks,
   menu,
   openSettings,
@@ -303,7 +304,7 @@ export function Sidebar({ width }: { width: number }) {
         {!labelsClosed.value && <Labels parent={null} depth={0} />}
       </div>
       <div class="sidebar-buttons">
-        <IconButton icon="folder" tip={tr("folder.other")} onClick={(e) => (menu.value = { type: "library", x: e.clientX, y: e.clientY })} />
+        <IconButton icon="folder" tip={libraryPlace()} onClick={(e) => (menu.value = { type: "library", x: e.clientX, y: e.clientY })} />
         <IconButton icon="refresh" tip={tr("folder.check")} onClick={() => void sync()} />
         <IconButton icon="settings" tip={tr("settings.title")} onClick={() => void openSettings()} />
       </div>

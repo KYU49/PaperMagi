@@ -99,6 +99,13 @@ export type Library =
 export const libraryName = (l: Library) => (l.type === "drive" ? l.folder.name : l.handle.name);
 
 export const folder = signal<Library | null>(null);
+
+/** 開いているフォルダ。左下のボタンの説明に出す。ブラウザからは、フォルダの名前しか分からない。 */
+export function libraryPlace(): string {
+  const l = folder.value;
+  if (!l || inArtifact) return tr("folder.other");
+  return l.type === "drive" ? `${tr("drive.title")}: ${libraryName(l)}` : libraryName(l);
+}
 /** 前に開いたが、許可やログインがまだの保存先。 */
 export const previous = signal<Library | null>(null);
 /** Google Driveのログインが切れている。 */
