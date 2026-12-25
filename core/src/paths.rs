@@ -7,11 +7,22 @@ use rust_i18n::t;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-/// OSごとのアプリ用データフォルダ。
+/// 実行ファイルの隣に設定の入った `data` があれば、それを使う。フォルダごと持ち運べる。
+/// なければ、OSごとのアプリ用データフォルダ。
 pub fn default_data_dir() -> Result<PathBuf> {
+    let exe = std::env::current_exe().ok();
+    if let Some(dir) = exe.as_deref().and_then(beside) {
+        return Ok(dir);
+    }
     dirs::data_local_dir()
         .map(|d| d.join("PaperMagi"))
         .ok_or_else(|| Error::Invalid(t!("error.no_data_dir").into_owned()))
+}
+
+/// 関係のない `data` を使わないように、`desktop.json` があるものだけを選ぶ。
+fn beside(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.with_file_name("data");
+    dir.join("desktop.json").is_file().then_some(dir)
 }
 
 /// 同期フォルダごとに分けたキャッシュDBの場所。
@@ -41,4 +52,21 @@ pub fn device_id(data_dir: &Path) -> Result<Uuid> {
     std::fs::create_dir_all(data_dir).map_err(err)?;
     std::fs::write(&file, id.to_string()).map_err(err)?;
     Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn data_beside_the_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("PaperMagi.exe");
+        let data = dir.path().join("data");
+        assert_eq!(beside(&exe), None);
+        std::fs::create_dir(&data).unwrap();
+        assert_eq!(beside(&exe), None);
+        std::fs::write(data.join("desktop.json"), "{}").unwrap();
+        assert_eq!(beside(&exe), Some(data));
+    }
 }

@@ -1,5 +1,8 @@
 //! PaperMagi デスクトップ版。
 
+// 配布用では、黒いウィンドウを出さない
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod ai;
 mod assets;
 mod config;
@@ -30,7 +33,18 @@ use workspace::{
 
 rust_i18n::i18n!("../locales", fallback = "en");
 
+/// 黒いウィンドウがないと、異常終了の理由がどこにも残らない。ファイルにも書く。
+fn log_panics() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let text = format!("{}\n{info}\n", chrono::Local::now().to_rfc3339());
+        let _ = std::fs::write(config::data_dir().join("crash.log"), text);
+        default(info);
+    }));
+}
+
 fn main() {
+    log_panics();
     let config = Config::load();
     let language = locale::resolve(config.language.as_deref());
     papermagi_core::set_locale(&language);
