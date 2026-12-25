@@ -95,7 +95,7 @@ fn every_key_in_code_exists() {
     assert!(missing.is_empty(), "文言がない: {missing:?}");
     // 名前を組み立てて使う項目
     let built = |k: &str| {
-        ["mark.", "field.", "language.", "scope.recently_added"]
+        ["mark.", "field.", "language."]
             .iter()
             .any(|p| k.starts_with(p))
     };

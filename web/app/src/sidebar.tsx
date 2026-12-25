@@ -241,6 +241,7 @@ export function Sidebar({ width }: { width: number }) {
   const scopes = [
     [tr("scope.all"), c.all, "all"],
     [tr("scope.read_later"), c.read_later, "read_later"],
+    [tr("scope.recently_added"), c.recently_added, "recently_added"],
     [tr("scope.recently_read"), c.recently_read, "recently_read"],
     [tr("scope.unsorted"), c.unsorted, "unsorted"],
     [tr("scope.metadata_only"), c.metadata_only, "metadata_only"],

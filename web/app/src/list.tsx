@@ -46,6 +46,7 @@ function scopeName(): string {
   const names = {
     all: tr("scope.all"),
     read_later: tr("scope.read_later"),
+    recently_added: tr("scope.recently_added"),
     recently_read: tr("scope.recently_read"),
     unsorted: tr("scope.unsorted"),
     metadata_only: tr("scope.metadata_only"),
@@ -179,6 +180,7 @@ function PaperRow({ row }: { row: Row }) {
       <div class="cell authors">{row.authors}</div>
       <div class="cell year">{row.year}</div>
       <div class="cell journal">{row.container_title}</div>
+      <div class="cell added">{shortDate(row.added_at)}</div>
       <div class="cell opened">{shortDate(row.last_read_at)}</div>
     </div>
   );
@@ -247,6 +249,7 @@ export function PaperList() {
           <Header column="authors" name={tr("column.authors")} sortKey="authors" />
           <Header column="year" name={tr("column.year")} sortKey="year" />
           <Header column="journal" name={tr("column.journal")} sortKey="container_title" />
+          <Header column="added" name={tr("column.added")} sortKey="added_at" />
           <Header column="opened" name={tr("column.opened")} sortKey="last_read_at" />
         </div>
         <Rows />

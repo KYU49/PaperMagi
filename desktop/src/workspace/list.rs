@@ -25,7 +25,7 @@ impl Workspace {
         match self.scope {
             Scope::All => tr!("scope.all"),
             Scope::ReadLater => tr!("scope.read_later"),
-            Scope::RecentlyAdded { .. } => tr!("scope.recently_added"),
+            Scope::RecentlyAdded => tr!("scope.recently_added"),
             Scope::RecentlyRead => tr!("scope.recently_read"),
             Scope::Unsorted => tr!("scope.unsorted"),
             Scope::MetadataOnly => tr!("scope.metadata_only"),
@@ -157,8 +157,9 @@ impl Workspace {
             .child(cell(2).child(r.authors))
             .child(cell(3).child(r.year.map(|y| y.to_string()).unwrap_or_default()))
             .child(cell(4).child(r.container_title.unwrap_or_default()))
+            .child(cell(5).child(locale::short_date_from(&r.added_at)))
             .child(
-                cell(5).child(
+                cell(6).child(
                     r.last_read_at
                         .as_deref()
                         .map(locale::short_date_from)
@@ -321,7 +322,8 @@ impl Workspace {
             .child(self.header_cell(2, tr!("column.authors"), SortKey::Authors, cx))
             .child(self.header_cell(3, tr!("column.year"), SortKey::Year, cx))
             .child(self.header_cell(4, tr!("column.journal"), SortKey::ContainerTitle, cx))
-            .child(self.header_cell(5, tr!("column.opened"), SortKey::LastReadAt, cx));
+            .child(self.header_cell(5, tr!("column.added"), SortKey::AddedAt, cx))
+            .child(self.header_cell(6, tr!("column.opened"), SortKey::LastReadAt, cx));
         let body = if self.rows.is_empty() {
             div()
                 .flex_1()

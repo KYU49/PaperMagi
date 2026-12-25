@@ -46,11 +46,15 @@ pub fn field<T: Composing>(state: &Entity<T>, input: impl IntoElement) -> Div {
                 }
                 // 文節を移しただけでは、入力欄が描き直されないことがある
                 window.request_animation_frame();
-                let Some(clause) = target_clause(window) else {
-                    return;
-                };
                 let bounds = state.update(cx, |s, cx| {
-                    let start = s.marked_text_range(window, cx)?.start;
+                    let marked = s.marked_text_range(window, cx)?;
+                    let start = marked.start;
+                    let clause = if cfg!(windows) {
+                        target_clause(window)
+                    } else {
+                        // macOSとWaylandでは、変換中の選択範囲が、選ばれている文節を表す
+                        within(&marked, &s.selected_text_range(true, window, cx)?.range)
+                    }?;
                     let text = s.text();
                     let byte = |n| byte_offset(&text, start + n);
                     s.bounds_of(&(byte(clause.start)..byte(clause.end)))
@@ -80,6 +84,13 @@ fn byte_offset(text: &str, utf16: usize) -> usize {
         n += c.len_utf16();
     }
     text.len()
+}
+
+/// 変換中の文字の中の、選択されている部分。カーソルがあるだけなら `None`。
+fn within(marked: &Range<usize>, selected: &Range<usize>) -> Option<Range<usize>> {
+    let start = selected.start.max(marked.start);
+    let end = selected.end.min(marked.end);
+    (start < end).then(|| start - marked.start..end - marked.start)
 }
 
 /// 変換中の文字ごとの属性から、選ばれている文節を探す。
@@ -138,7 +149,7 @@ fn target_clause(_: &Window) -> Option<Range<usize>> {
 #[cfg(test)]
 mod tests {
     // `super::*` だと、GPUIの `test` が標準の `#[test]` を隠す
-    use super::{byte_offset, find_target};
+    use super::{byte_offset, find_target, within};
 
     #[test]
     fn finds_the_selected_clause() {
@@ -146,6 +157,15 @@ mod tests {
         assert_eq!(find_target(&[0, 0, 0]), None);
         assert_eq!(find_target(&[2, 2, 1, 1, 2]), Some(2..4));
         assert_eq!(find_target(&[3, 3, 0]), Some(0..2));
+    }
+
+    #[test]
+    fn finds_the_clause_from_the_selection() {
+        assert_eq!(within(&(4..10), &(6..8)), Some(2..4));
+        assert_eq!(within(&(4..10), &(4..10)), Some(0..6));
+        // カーソルがあるだけのときと、変換していない文字を選んでいるとき
+        assert_eq!(within(&(4..10), &(10..10)), None);
+        assert_eq!(within(&(4..10), &(0..4)), None);
     }
 
     #[test]

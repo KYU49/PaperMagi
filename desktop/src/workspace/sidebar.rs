@@ -403,6 +403,11 @@ impl Workspace {
             (tr!("scope.all"), c.all, Scope::All),
             (tr!("scope.read_later"), c.read_later, Scope::ReadLater),
             (
+                tr!("scope.recently_added"),
+                c.recently_added,
+                Scope::RecentlyAdded,
+            ),
+            (
                 tr!("scope.recently_read"),
                 c.recently_read,
                 Scope::RecentlyRead,

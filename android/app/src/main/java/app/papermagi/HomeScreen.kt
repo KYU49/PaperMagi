@@ -166,7 +166,7 @@ private fun Sidebar(close: () -> Unit) {
     }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(10.dp)) {
         Text(Store.place?.name.orEmpty(), Modifier.padding(14.dp, 10.dp), fontWeight = FontWeight.Bold, fontSize = 17.sp)
-        for (type in listOf("all", "read_later", "recently_read", "unsorted", "metadata_only", "trash")) {
+        for (type in listOf("all", "read_later", "recently_added", "recently_read", "unsorted", "metadata_only", "trash")) {
             Entry(tr("scope.$type"), counts.optInt(type), Store.shown.type == type) { go(Scope(type)) }
         }
         Heading(tr("mark.title")) {

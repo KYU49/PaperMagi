@@ -50,6 +50,9 @@ pub struct Cache {
     db: Connection,
 }
 
+/// 「最近追加した」に入れる日数。
+const RECENT_DAYS: i64 = 14;
+
 /// 左ペインで選べる範囲。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
@@ -57,10 +60,8 @@ pub enum Scope {
     #[default]
     All,
     ReadLater,
-    /// 直近の日数以内に追加された論文。
-    RecentlyAdded {
-        days: u32,
-    },
+    /// 直近の [`RECENT_DAYS`] 日に追加された論文。
+    RecentlyAdded,
     RecentlyRead,
     Unsorted,
     MetadataOnly,
@@ -75,6 +76,7 @@ pub enum Scope {
 pub struct Counts {
     pub all: usize,
     pub read_later: usize,
+    pub recently_added: usize,
     pub recently_read: usize,
     pub unsorted: usize,
     pub metadata_only: usize,
@@ -501,9 +503,9 @@ impl Cache {
         match scope {
             Scope::All => {}
             Scope::ReadLater => conditions.push("p.is_read_later".into()),
-            Scope::RecentlyAdded { days } => {
+            Scope::RecentlyAdded => {
                 conditions.push("p.added_at >= ?".into());
-                args.push(ts(now() - chrono::Duration::days(days.into())).into());
+                args.push(ts(now() - chrono::Duration::days(RECENT_DAYS)).into());
             }
             Scope::RecentlyRead => conditions.push("p.last_read_at IS NOT NULL".into()),
             // 削除済みのラベルしか付いていない論文も「未整理」に入れる
@@ -556,6 +558,7 @@ impl Cache {
         Ok(Counts {
             all: count(Scope::All)?,
             read_later: count(Scope::ReadLater)?,
+            recently_added: count(Scope::RecentlyAdded)?,
             recently_read: count(Scope::RecentlyRead)?,
             unsorted: count(Scope::Unsorted)?,
             metadata_only: count(Scope::MetadataOnly)?,

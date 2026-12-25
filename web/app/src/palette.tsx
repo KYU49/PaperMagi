@@ -112,6 +112,7 @@ function commands(): Item[] {
     item("settings", tr("settings.title"), openSettings),
     go("scope", tr("scope.all"), { type: "all" }),
     go("scope", tr("scope.read_later"), { type: "read_later" }),
+    go("scope", tr("scope.recently_added"), { type: "recently_added" }),
     go("scope", tr("scope.recently_read"), { type: "recently_read" }),
     go("scope", tr("scope.unsorted"), { type: "unsorted" }),
     go("scope", tr("scope.metadata_only"), { type: "metadata_only" }),

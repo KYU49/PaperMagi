@@ -806,6 +806,7 @@ main {
   width: 17%;
 }
 
+.cell.added,
 .cell.opened {
   width: 92px;
 }

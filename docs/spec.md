@@ -144,7 +144,7 @@ Google DriveやOneDriveの同期フォルダ上でSQLite（特にWALモード）
 
   * **Read Later:** `is_read_later = true` の論文
 
-  * **Recently Added:** 直近（例：過去14日以内）に追加された論文
+  * **Recently Added:** 直近14日以内に追加された論文
 
   * **Recently Read:** 最近開いた論文（最終閲覧日時順）
 

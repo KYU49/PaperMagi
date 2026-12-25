@@ -101,6 +101,7 @@ export const opening = signal(false);
 const NO_COUNTS: Counts = {
   all: 0,
   read_later: 0,
+  recently_added: 0,
   recently_read: 0,
   unsorted: 0,
   metadata_only: 0,

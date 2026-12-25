@@ -311,6 +311,27 @@ async fn merging_keeps_pdf_after_purge() {
 }
 
 #[tokio::test]
+async fn recently_added_leaves_out_old_papers() {
+    let s = memory();
+    let a = device(&s).await;
+    let p = import(&a, "paper.pdf").await;
+    assert_eq!(search(&a, Scope::RecentlyAdded, ""), [p.id]);
+    assert_eq!(a.counts().unwrap().recently_added, 1);
+
+    let path = layout::paper(p.id);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&s.read(&path).await.unwrap()).unwrap();
+    json["added_at"] = "2020-01-02T03:04:05Z".into();
+    s.write_atomic(&path, json.to_string().as_bytes())
+        .await
+        .unwrap();
+    let b = device(&s).await;
+    assert_eq!(search(&b, Scope::All, ""), [p.id]);
+    assert!(search(&b, Scope::RecentlyAdded, "").is_empty());
+    assert_eq!(b.counts().unwrap().recently_added, 0);
+}
+
+#[tokio::test]
 async fn newest_reading_position_wins_across_devices() {
     let s = memory();
     let a = device(&s).await;

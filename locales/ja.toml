@@ -78,7 +78,7 @@ used = "%{n}件"
 [scope]
 all = "すべて"
 read_later = "あとで読む"
-recently_added = "最近追加"
+recently_added = "最近追加した"
 recently_read = "最近読んだ"
 unsorted = "ラベルなし"
 metadata_only = "PDFなし"

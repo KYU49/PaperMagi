@@ -8,7 +8,14 @@ export type Id = string;
 
 export type Scope =
   | {
-      type: "all" | "read_later" | "recently_read" | "unsorted" | "metadata_only" | "trash";
+      type:
+        | "all"
+        | "read_later"
+        | "recently_added"
+        | "recently_read"
+        | "unsorted"
+        | "metadata_only"
+        | "trash";
     }
   | { type: "label" | "mark"; value: Id };
 
@@ -38,12 +45,14 @@ export interface Row {
   mark_ids: Id[];
   is_read_later: boolean;
   has_pdf: boolean;
+  added_at: string;
   last_read_at: string | null;
 }
 
 export interface Counts {
   all: number;
   read_later: number;
+  recently_added: number;
   recently_read: number;
   unsorted: number;
   metadata_only: number;

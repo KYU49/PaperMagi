@@ -291,6 +291,7 @@ impl Workspace {
         for (name, scope) in [
             (tr!("scope.all"), Scope::All),
             (tr!("scope.read_later"), Scope::ReadLater),
+            (tr!("scope.recently_added"), Scope::RecentlyAdded),
             (tr!("scope.recently_read"), Scope::RecentlyRead),
             (tr!("scope.unsorted"), Scope::Unsorted),
             (tr!("scope.metadata_only"), Scope::MetadataOnly),

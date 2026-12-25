@@ -19,7 +19,7 @@
 
 - [x] pdfiumでの表示とテキスト抽出（日本語PDFの問題も解消）
 - [x] 標準フォルダ、階層ラベル、ドラッグでのラベル付け
-- [x] 一覧（並べ替え、検索、複数選択、複数のマーク、あとで読む）とゴミ箱
+- [x] 一覧（並べ替え、検索、複数選択、複数のマーク、あとで読む、最近追加した）とゴミ箱
 - [x] デザイン（論文リストの固定タブ、アコーディオン、注釈の引き出し線）
 - [x] 日本語と英語の表示
 - [x] 中国語（簡体字）と韓国語の表示
@@ -29,10 +29,11 @@
 - [x] 読んでいた位置の保存と復元
 - [x] PDF内検索（強調、Enterで移動、大文字小文字、正規表現、履歴）
 - [x] PDFの名前の設定、DOI / PMIDからの追加、重複の選択
-- [ ] 変換している文節の強調を、macOSとLinuxでも出す（Windowsは `desktop/src/ime.rs`）
+- [x] 変換している文節の強調（`desktop/src/ime.rs`）。LinuxのX11だけは、GPUIが文節の情報を捨てているので出せない
+- [ ] 文節の強調の確認: macOSと、LinuxのWayland
 - [ ] **macOSでの起動確認**（LinuxとWindowsは起動を確認）
 - [x] テキスト選択、ハイライト、囲み、ピン、メモ、PDFへの書き込み、他のアプリの注釈の取り込み（`decisions/0009-annotations.md`）
-- [ ] 書き込んだ注釈を、Adobe AcrobatやmacOSのプレビュー、スマホのアプリで確認
+- [ ] 書き込んだ注釈を、Adobe AcrobatやmacOSのプレビュー、スマホのアプリで確認（Firefoxでは確認済み）
 - [x] 開いている間に他のアプリで変わったPDFの読み直し（30秒ごとと、ウィンドウに戻ったとき）
 - [x] 書誌情報の手直し、DOI / PMIDからの自動入力
 - [x] 左の欄からのラベルの追加と削除
@@ -50,7 +51,8 @@
 - [x] MCPサーバー（`decisions/0014-mcp-server.md`）
 - [x] 論文ごとのAIチャット（`decisions/0015-ai-chat.md`）
 - [ ] AIチャットの確認: LM Studio、Ollama、OpenAIとの接続（llama-serverとGemma 4 E4Bでは確認済み）
-- [ ] MCPサーバーの確認: Claude Codeなどでの実際の会話。登録と接続は確認済み
+- [x] MCPサーバーの確認: 手元のモデル（Gemma 4 E4B）が、自分で検索と本文の読み取りを選んで答えた
+- [ ] MCPサーバーの確認: Claude Codeでの会話（接続と、4つの道具の認識は確認済み）
 - [x] 本文の翻訳、翻訳モデルのダウンロード、llama-serverの起動（`decisions/0016-translation.md`）
 - [ ] 翻訳の確認: いろいろな雑誌の論文での段落の切り出し、macOSとLinux、2Bと8Bのモデル
 - [x] AIチャットに使うモデルのダウンロードと起動
@@ -60,9 +62,11 @@
 ## Phase 4: Web版
 
 - [x] PC版のChromeとEdgeで動くWeb版（`decisions/0017-web.md`）。論文の整理、検索、PDFの表示、注釈、引用、取り込み、訳文の表示
-- [ ] Web版の確認: 実際の同期フォルダ、EdgeとmacOSのChrome
+- [x] Edgeでの確認（取り込み、表示、注釈の書き込み）
+- [ ] Web版の確認: 実際の同期フォルダ、macOSのChrome
 - [x] Google Drive APIでの接続（`decisions/0018-google-drive.md`）。Web版とデスクトップ版。模擬のGoogleで確認済み
-- [ ] Google Driveの確認: 本物のGoogle Cloud、SafariとFirefox
+- [x] Firefoxでの確認（模擬のGoogleへのログイン、表示、注釈）
+- [ ] Google Driveの確認: 本物のGoogle Cloud、Safari
 - [x] ClaudeのArtifactで動くWeb版の試作（`decisions/0019-artifact.md`）。論文はブラウザの中に保存する
 - [x] Android版（`decisions/0022-android.md`）。仮想の端末で確認済み
 - [ ] Android版の確認: 実際のスマホ、本物のGoogle Drive
@@ -78,3 +82,7 @@ EndNoteのように、Wordの中で文献を引用できるようにする（`de
 - [x] 引用の追加、削除、順番の変更に合わせて、番号と一覧を付け直す
 - [ ] 実際に書いている長い論文での確認
 - [ ] macOS版のWord（Office.jsのアドインが必要）
+
+## 次の候補
+
+ZoteroとMendeleyとの比較から選んだ機能の一覧は、[comparison.md](comparison.md) にある。どれを作るかは未定。
