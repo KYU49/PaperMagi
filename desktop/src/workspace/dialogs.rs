@@ -39,7 +39,7 @@ impl Workspace {
                     template: template.clone(),
                     network,
                     ai,
-                    translate: None,
+                    found: None,
                 });
                 this.check_settings(tab, cx);
                 cx.defer(move |cx| {
@@ -58,8 +58,11 @@ impl Workspace {
         match tab {
             SettingsTab::General => {}
             SettingsTab::Network => self.check_network(cx),
-            SettingsTab::Ai => self.check_ai(cx),
-            SettingsTab::Translate => self.check_translate(cx),
+            SettingsTab::Ai => {
+                self.check_models(cx);
+                self.check_ai(cx);
+            }
+            SettingsTab::Translate => self.check_models(cx),
         }
     }
 
@@ -365,7 +368,7 @@ impl Workspace {
                 template,
                 network,
                 ai,
-                translate,
+                found,
             } => {
                 let tabs = [
                     (
@@ -403,9 +406,9 @@ impl Workspace {
                             self.render_general_settings(template.as_deref(), cx)
                         }
                         SettingsTab::Network => self.render_network_settings(network, cx),
-                        SettingsTab::Ai => self.render_ai_settings(ai, cx),
+                        SettingsTab::Ai => self.render_ai_settings(ai, found.as_ref(), cx),
                         SettingsTab::Translate => {
-                            self.render_translate_settings(translate.as_ref(), cx)
+                            self.render_translate_settings(found.as_ref(), cx)
                         }
                     })
             }

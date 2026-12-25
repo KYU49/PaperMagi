@@ -2,7 +2,7 @@
 
 use papermagi_core::{
     chat::Server,
-    download::{Family, Model, find_models},
+    download::{Family, Kind, Model, find_models},
     model::Rect,
     repository::{Repository, layout},
     storage::local_fs::LocalFsBackend,
@@ -134,7 +134,7 @@ async fn download_resumes_and_is_checked() {
     let leak = |s: String| -> &'static str { s.leak() };
     let mut model = Model {
         name: "test",
-        family: Family::HyMt,
+        kind: Kind::Translate(Family::HyMt),
         url: leak(format!("{url}/a/model.gguf")),
         size: data.len() as u64,
         sha256: leak(format!("{:x}", Sha256::digest(&data))),
@@ -161,14 +161,31 @@ fn finds_models_one_folder_down() {
     let dir = tempfile::tempdir().unwrap();
     let sub = dir.path().join("plamo");
     std::fs::create_dir(&sub).unwrap();
-    std::fs::write(sub.join("a.gguf"), b"GGUF..plamo3..plamo-3-translate").unwrap();
-    std::fs::write(dir.path().join("b.gguf"), b"GGUF..gemma").unwrap();
-    std::fs::write(sub.join("a.gguf.part"), b"GGUF..plamo3..translate").unwrap();
-    let hy = dir.path().join("c.gguf");
-    std::fs::write(&hy, b"GGUF..hunyuan-dense..Hy MT3 1.8B 1118..Hy-MT3..").unwrap();
-    assert_eq!(find_models(dir.path()), [sub.join("a.gguf"), hy.clone()]);
-    assert_eq!(Family::of(&sub.join("a.gguf")), Some(Family::Plamo));
-    assert_eq!(Family::of(&hy), Some(Family::HyMt));
+    let write = |path: &std::path::Path, architecture: &str, name: &str| {
+        let mut data = b"GGUF....general.architecture\x08\0\0\0".to_vec();
+        data.extend((architecture.len() as u64).to_le_bytes());
+        data.extend(architecture.bytes().chain(name.bytes()));
+        std::fs::write(path, data).unwrap();
+    };
+    let (plamo, hy) = (sub.join("a.gguf"), dir.path().join("c.gguf"));
+    let gemma = dir.path().join("b.gguf");
+    write(&plamo, "plamo3", "PLaMo Translate");
+    write(&hy, "hunyuan-dense", "..Hy MT3 1.8B 1118..Hy-MT3..");
+    write(&gemma, "gemma4", &"Gemma".repeat(20));
+    // 使えないもの
+    write(&sub.join("a.gguf.part"), "plamo3", "translate");
+    write(&dir.path().join("mmproj.gguf"), "clip", "gemma4");
+    write(&dir.path().join("mtp-gemma.gguf"), "gemma4", "");
+    write(&dir.path().join("e.gguf"), "gemma-embedding", "gemma4");
+    std::fs::write(dir.path().join("f.gguf"), b"GGUF").unwrap();
+    assert_eq!(
+        find_models(dir.path()),
+        [
+            (plamo, Kind::Translate(Family::Plamo)),
+            (hy, Kind::Translate(Family::HyMt)),
+            (gemma, Kind::Chat)
+        ]
+    );
     assert!(find_models(&dir.path().join("none")).is_empty());
 }
 

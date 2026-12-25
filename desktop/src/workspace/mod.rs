@@ -13,6 +13,7 @@ mod info;
 mod list;
 mod marks;
 mod memo;
+mod models;
 mod network_settings;
 mod palette;
 mod reader;
@@ -23,7 +24,7 @@ mod translate_settings;
 use crate::{
     config::Config,
     ime,
-    llama::Found,
+    llama::{ChatServer, Found},
     locale,
     pdf_view::{ClearSelection, PdfEvent, PdfView},
     session::Session,
@@ -36,6 +37,7 @@ use gpui_component::{
     input::{Escape, InputEvent, InputState, TextareaState},
     resizable::{h_resizable, resizable_panel},
 };
+use models::Download;
 use papermagi_core::{
     cache::{Counts, ListQuery, PaperRow, Scope, SortKey},
     identifiers,
@@ -53,7 +55,7 @@ use std::{
     time::Duration,
 };
 use tokio::runtime::Handle;
-use translate_settings::{AfterLicense, Download};
+use translate_settings::AfterLicense;
 use uuid::Uuid;
 
 actions!(
@@ -166,8 +168,8 @@ enum Modal {
         template: Option<String>,
         network: Box<network_settings::NetworkSettings>,
         ai: Box<ai_settings::AiSettings>,
-        /// `None` は確認中。
-        translate: Option<Found>,
+        /// 手元にあるモデル。`None` は確認中。
+        found: Option<Found>,
     },
     /// 翻訳モデルの利用条件。
     License(AfterLicense),
@@ -233,6 +235,9 @@ pub struct Workspace {
     /// 読み込んだ、AIとの会話。
     chats: HashMap<Uuid, chat::Chat>,
     chat_input: Entity<TextareaState>,
+    chat_server: ChatServer,
+    /// 質問がしばらくないときに、`chat_server` を止める。
+    chat_idle: Option<Task<()>>,
     jobs: translate::Jobs,
     /// ダウンロード中の翻訳モデル。
     downloads: HashMap<usize, Download>,
@@ -393,6 +398,8 @@ impl Workspace {
             reader_side: ReaderSide::Notes,
             chats: HashMap::new(),
             chat_input,
+            chat_server: ChatServer::default(),
+            chat_idle: None,
             jobs: translate::Jobs::default(),
             downloads: HashMap::new(),
             mark_menu: None,

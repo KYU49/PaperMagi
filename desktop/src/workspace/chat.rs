@@ -1,7 +1,7 @@
 //! 開いている論文について、AIに質問する欄。
 
 use super::*;
-use crate::ai;
+use crate::{ai, llama};
 use gpui_component::{
     input::Textarea,
     text::{TextView, TextViewState},
@@ -10,6 +10,11 @@ use papermagi_core::{
     chat::{self, Delta, Finish, Message, Role},
     repository::layout,
 };
+
+/// 回答に使うトークン数。考えてから答えるモデルは、考えた分も使う。
+const ANSWER: usize = 8192;
+/// 最後の回答から、モデルを止めてメモリを空けるまでの時間。
+const IDLE: Duration = Duration::from_secs(5 * 60);
 
 struct Shown {
     message: Message,
@@ -117,14 +122,22 @@ impl Workspace {
         }
         chat.error = None;
         let messages = chat.to_save();
-        let config = self.config.ai.clone();
+        let (config, files) = (self.config.ai.clone(), self.config.translate.clone());
+        let local = self.chat_server.clone();
+        self.chat_idle = None;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let answer = self.runtime.spawn(async move {
             let repo = s.library.repository();
             let paper = repo.paper(id).await?;
             let text = repo.text(&layout::text(id)).await?;
             let instructions = chat::instructions(&paper.biblio, text.as_deref())?;
-            let server = ai::ready_server(config).await?;
+            let server = if config.local {
+                let asked: usize = messages.iter().map(|m| llama::tokens(&m.text)).sum();
+                let needed = llama::tokens(&instructions) + asked + ANSWER;
+                local.ready(files, config.local_model, needed).await?
+            } else {
+                ai::ready_server(config).await?
+            };
             server
                 .ask(&instructions, &messages, |d| {
                     let _ = tx.send(d);
@@ -201,6 +214,10 @@ impl Workspace {
         if let Some(chat) = self.chats.get_mut(&id) {
             chat.running = None;
             chat.error = error;
+            self.chat_idle = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(IDLE).await;
+                let _ = this.update(cx, |this, _| this.chat_server.stop());
+            }));
             if chat.at_bottom() {
                 chat.scroll.scroll_to_bottom();
             }
@@ -244,9 +261,17 @@ impl Workspace {
                 .messages
                 .last()
                 .is_none_or(|m| m.message.role == Role::User);
-        let model = match self.config.ai.model.as_str() {
-            "" => tr!("ai.auto_model"),
-            m => m.to_owned().into(),
+        let config = &self.config.ai;
+        let model = if config.local {
+            let file = config.local_model.as_ref().and_then(|p| p.file_stem());
+            file.unwrap_or_default().to_string_lossy().into_owned()
+        } else {
+            config.model.clone()
+        };
+        let model = if model.is_empty() {
+            tr!("ai.auto_model")
+        } else {
+            model.into()
         };
         let header = div()
             .flex()

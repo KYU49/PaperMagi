@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     ai::{self, Mcp},
     config::AiConfig,
+    llama::Found,
 };
 use gpui_component::{Disableable, Sizable, input::Input};
 use papermagi_core::chat::{DEFAULT_URL, base_url};
@@ -17,6 +18,8 @@ const SERVERS: [(&str, &str); 4] = [
 ];
 
 pub(super) struct AiSettings {
+    /// アプリが起動するモデルを使う。ほかの接続先と違い、選ぶとすぐに切り替わる。
+    local: bool,
     url: Entity<InputState>,
     model: Entity<InputState>,
     key: Entity<InputState>,
@@ -58,6 +61,7 @@ impl AiSettings {
             }),
         ];
         Self {
+            local: config.local,
             url,
             model,
             key,
@@ -80,6 +84,9 @@ impl Workspace {
         let Some(Modal::Settings { ai: form, .. }) = &mut self.modal else {
             return;
         };
+        if form.local {
+            return;
+        }
         let (url, key) = (value(&form.url, cx), form.typed_key(cx));
         let target = Some((url.clone(), key.clone()));
         if form.checked == target {
@@ -141,9 +148,12 @@ impl Workspace {
         };
         let key = form.typed_key(cx);
         self.config.ai = AiConfig {
+            local: false,
             url: url.clone(),
             model: value(&form.model, cx),
+            ..self.config.ai.clone()
         };
+        self.chat_server.stop();
         self.config.save();
         self.modal = None;
         self.run(
@@ -161,7 +171,12 @@ impl Workspace {
         );
     }
 
-    pub(super) fn render_ai_settings(&self, form: &AiSettings, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_ai_settings(
+        &self,
+        form: &AiSettings,
+        found: Option<&Found>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let theme = cx.theme();
         let (muted, danger) = (theme.muted_foreground, theme.danger);
         let (url, model) = (value(&form.url, cx), value(&form.model, cx));
@@ -214,24 +229,44 @@ impl Workspace {
                     .child(copy("mcp-json", tr!("ai.mcp_json"), m.json())),
             )
         });
-        div()
+        let local = ui::switch("ai-local", tr!("ai.local"), form.local, cx).on_click(cx.listener(
+            |this, _, _, cx| {
+                if let Some(Modal::Settings { ai: form, .. }) = &mut this.modal {
+                    form.local = true;
+                }
+                this.config.ai.local = true;
+                this.config.save();
+                cx.notify();
+            },
+        ));
+        let servers = SERVERS.map(|(name, address)| {
+            let on = !form.local && base_url(&url).as_deref() == Some(address);
+            let (input, model) = (form.url.clone(), form.model.clone());
+            let same = base_url(&url).as_deref() == Some(address);
+            ui::switch(name, name, on, cx).on_click(cx.listener(move |this, _, window, cx| {
+                if let Some(Modal::Settings { ai: form, .. }) = &mut this.modal {
+                    form.local = false;
+                }
+                if !same {
+                    input.update(cx, |i, cx| i.set_value(address, window, cx));
+                    model.update(cx, |i, cx| i.set_value("", window, cx));
+                }
+                this.check_ai(cx);
+                cx.notify();
+            }))
+        });
+        let base = div()
             .flex()
             .flex_col()
             .gap_2()
             .child(ui::field_title(tr!("ai.server")).pt_0())
-            .child(div().flex().children(SERVERS.map(|(name, address)| {
-                let on = base_url(&url).as_deref() == Some(address);
-                let (input, model) = (form.url.clone(), form.model.clone());
-                ui::switch(name, name, on, cx).on_click(cx.listener(move |this, _, window, cx| {
-                    if !on {
-                        input.update(cx, |i, cx| i.set_value(address, window, cx));
-                        model.update(cx, |i, cx| i.set_value("", window, cx));
-                    }
-                    this.check_ai(cx);
-                    cx.notify();
-                }))
-            })))
-            .child(field(&form.url))
+            .child(div().flex().child(local).children(servers));
+        if form.local {
+            return base
+                .child(div().pt_4().child(self.render_models(true, found, cx)))
+                .children(mcp);
+        }
+        base.child(field(&form.url))
             .child(ui::field_title(tr!("ai.key")))
             .child(key)
             .child(ui::field_title(tr!("ai.model")))

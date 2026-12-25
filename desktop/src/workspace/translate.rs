@@ -11,6 +11,9 @@ use papermagi_pdf::paragraphs::paragraphs;
 use std::{collections::VecDeque, sync::Mutex};
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
 
+/// 1段落ずつ訳すので、短くてよい。
+const CONTEXT: u32 = 8192;
+
 #[derive(Clone, Copy)]
 struct Job {
     paper: Uuid,
@@ -134,7 +137,7 @@ async fn work(
         let _ = tx.send(Event::Started(job, file, list.clone()));
         let running = match llama.take() {
             Some(l) => l,
-            None => Llama::start(&program, &model).await?,
+            None => Llama::start(&program, &model, CONTEXT).await?,
         };
         let mut translator = Translator::new(running.server.clone(), family);
         let mut done = vec![false; list.len()];
@@ -225,8 +228,9 @@ impl Workspace {
                 if !this.jobs.active || !same {
                     return;
                 }
-                match (found.program, found.model, found.family) {
-                    (_, _, Some(f)) if f.needs_agreement() && !this.config.translate.license => {
+                let model = found.translator(this.config.translate.model.as_ref());
+                match (found.program, model) {
+                    (_, Some((_, f))) if f.needs_agreement() && !this.config.translate.license => {
                         let jobs: Vec<Job> = this.jobs.lock().drain(..).collect();
                         this.stop_jobs(cx);
                         let asked: Vec<Job> = jobs.into_iter().filter(|j| !j.auto).collect();
@@ -237,7 +241,7 @@ impl Workspace {
                             this.modal = Some(Modal::License(next));
                         }
                     }
-                    (Some(program), Some(model), Some(family)) => {
+                    (Some(program), Some((model, family))) => {
                         this.run_jobs(s, (program, model, family), cx)
                     }
                     _ => {

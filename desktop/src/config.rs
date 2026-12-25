@@ -10,6 +10,12 @@ const MAX_HISTORY: usize = 30;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AiConfig {
+    /// アプリが起動する `llama-server` を使う。前の版の設定には項目がなく、そのときは接続先を使う。
+    #[serde(default)]
+    pub local: bool,
+    /// `local` のときに使うモデル。`None` は、保存先にあるものを使う。
+    #[serde(default)]
+    pub local_model: Option<PathBuf>,
     pub url: String,
     /// 空なら、使えるものを自動で選ぶ。
     pub model: String,
@@ -18,6 +24,8 @@ pub struct AiConfig {
 impl Default for AiConfig {
     fn default() -> Self {
         Self {
+            local: true,
+            local_model: None,
             url: chat::DEFAULT_URL.into(),
             model: String::new(),
         }
@@ -28,11 +36,11 @@ impl Default for AiConfig {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TranslateConfig {
-    /// モデルの保存先。
+    /// モデルの保存先。質問用のモデルにも使う。
     pub models_dir: Option<PathBuf>,
     /// 使うモデル。`None` は、保存先にあるものを使う。
     pub model: Option<PathBuf>,
-    /// `llama-server` の場所。`None` は、OSに登録された場所から探す。
+    /// `llama-server` の場所。質問用にも使う。`None` は、OSに登録された場所から探す。
     pub program: Option<PathBuf>,
     /// 追加した論文を自動で翻訳する。
     pub auto: bool,

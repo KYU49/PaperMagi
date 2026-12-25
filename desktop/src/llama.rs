@@ -1,9 +1,10 @@
-//! 翻訳に使う `llama-server` を探し、使う間だけ動かす。
+//! 翻訳と質問に使う `llama-server` を探し、使う間だけ動かす。
 
 use crate::config::{TranslateConfig, data_dir};
 use papermagi_core::{
+    Error,
     chat::Server,
-    download::{self, Family},
+    download::{self, Family, Kind},
 };
 use rust_i18n::t;
 use std::{
@@ -11,9 +12,13 @@ use std::{
     net::TcpListener,
     path::{Path, PathBuf},
     process::Stdio,
+    sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::process::{Child, Command};
+use tokio::{
+    process::{Child, Command},
+    sync::Mutex,
+};
 use uuid::Uuid;
 
 /// llama.cppの配布ページ。`MODELS` のモデルが動くことを確かめた版。
@@ -21,14 +26,40 @@ pub const PAGE: &str = "https://github.com/ggml-org/llama.cpp/releases/tag/b1336
 /// モデルを読み込むのを待つ時間。
 const START_LIMIT: Duration = Duration::from_secs(300);
 
-/// この端末にある、翻訳に必要なもの。
+/// この端末にある、AIを動かすのに必要なもの。
 #[derive(Clone, Default)]
 pub struct Found {
-    pub models: Vec<PathBuf>,
-    /// 使うモデル。
-    pub model: Option<PathBuf>,
-    pub family: Option<Family>,
+    /// 小さい順。
+    pub models: Vec<(PathBuf, Kind)>,
     pub program: Option<PathBuf>,
+}
+
+impl Found {
+    /// 使うモデル。選んだものがなければ、おすすめ（[`download::MODELS`] の順）か、一番小さいもの。
+    fn pick(&self, chosen: Option<&PathBuf>, wanted: impl Fn(Kind) -> bool) -> Option<&PathBuf> {
+        let list = || self.models.iter().filter(|m| wanted(m.1)).map(|m| &m.0);
+        list()
+            .find(|p| Some(*p) == chosen)
+            .or_else(|| {
+                let mut known = download::MODELS.iter();
+                known.find_map(|m| list().find(|p| m.is(p)))
+            })
+            .or_else(|| list().next())
+    }
+
+    pub fn translator(&self, chosen: Option<&PathBuf>) -> Option<(PathBuf, Family)> {
+        let path = self.pick(chosen, |k| k != Kind::Chat)?;
+        let kind = self.models.iter().find(|(p, _)| p == path)?.1;
+        match kind {
+            Kind::Translate(family) => Some((path.clone(), family)),
+            Kind::Chat => None,
+        }
+    }
+
+    /// 質問に使うモデル。
+    pub fn chat(&self, chosen: Option<&PathBuf>) -> Option<PathBuf> {
+        self.pick(chosen, |k| k == Kind::Chat).cloned()
+    }
 }
 
 pub fn models_dir(config: &TranslateConfig) -> PathBuf {
@@ -43,21 +74,86 @@ pub fn is_program(path: &Path) -> bool {
 
 /// ファイルを調べるので、画面のスレッドでは呼ばない。
 pub fn find(config: &TranslateConfig) -> Found {
-    let models = download::find_models(&models_dir(config));
-    let chosen = config.model.clone().filter(|m| models.contains(m));
     let name = format!("llama-server{}", std::env::consts::EXE_SUFFIX);
     let path = std::env::var_os("PATH").unwrap_or_default();
     let program = config.program.clone().filter(|p| is_program(p));
-    let model = chosen.or_else(|| models.first().cloned());
     Found {
-        family: model.as_deref().and_then(Family::of),
-        model,
-        models,
+        models: download::find_models(&models_dir(config)),
         program: program.or_else(|| {
             let mut dirs = std::env::split_paths(&path);
             dirs.find_map(|d| Some(d.join(&name)).filter(|p| p.is_file()))
         }),
     }
+}
+
+/// 質問用に動かしておく `llama-server`。読み込みに時間がかかるので、続けて質問する間は止めない。
+#[derive(Clone, Default)]
+pub struct ChatServer(Arc<Mutex<Option<Started>>>);
+
+struct Started {
+    model: PathBuf,
+    context: u32,
+    llama: Llama,
+}
+
+impl ChatServer {
+    /// `tokens` を読める大きさで動かし、接続先を返す。
+    pub async fn ready(
+        &self,
+        config: TranslateConfig,
+        chosen: Option<PathBuf>,
+        tokens: usize,
+    ) -> papermagi_core::Result<Server> {
+        let invalid = |s: std::borrow::Cow<str>| Error::Invalid(s.into_owned());
+        let files = tokio::task::spawn_blocking(move || find(&config)).await;
+        let found = files.map_err(|e| Error::Invalid(e.to_string()))?;
+        let model = found.chat(chosen.as_ref());
+        let model = model.ok_or_else(|| invalid(t!("error.ai_no_model")))?;
+        let program = found.program;
+        let program = program.ok_or_else(|| invalid(t!("error.ai_no_program")))?;
+
+        let mut slot = self.0.lock().await;
+        if let Some(s) = &*slot
+            && s.model == model
+            && s.context as usize >= tokens
+            && s.llama.server.models().await.is_ok()
+        {
+            return Ok(s.llama.server.clone());
+        }
+        // 前のモデルのメモリを空けてから読み込む
+        *slot = None;
+        let context = context(tokens);
+        let llama = Llama::start(&program, &model, context).await;
+        let llama = llama.map_err(Error::Invalid)?;
+        let server = llama.server.clone();
+        *slot = Some(Started {
+            model,
+            context,
+            llama,
+        });
+        Ok(server)
+    }
+
+    /// 止めてメモリを空ける。答えている途中なら何もしない。
+    pub fn stop(&self) {
+        if let Ok(mut slot) = self.0.try_lock() {
+            *slot = None;
+        }
+    }
+}
+
+/// 読み込める長さ。長いほどメモリを使うので、足りる中で一番短くする。
+fn context(tokens: usize) -> u32 {
+    let sizes = [16_384, 32_768, 65_536, 131_072];
+    let fits = sizes.into_iter().find(|n| *n as usize >= tokens);
+    fits.unwrap_or(131_072)
+}
+
+/// 文章のおよそのトークン数。足りないと質問できないので、多めに見積もる。
+pub fn tokens(text: &str) -> usize {
+    let ascii = text.bytes().filter(u8::is_ascii).count();
+    let other = text.chars().filter(|c| !c.is_ascii()).count();
+    ascii / 3 + other
 }
 
 /// 動いている `llama-server`。捨てると止まる。
@@ -69,22 +165,25 @@ pub struct Llama {
 }
 
 impl Llama {
-    /// モデルを読み込み、使えるようになるまで待つ。
-    pub async fn start(program: &Path, model: &Path) -> Result<Self, String> {
+    /// モデルを読み込み、使えるようになるまで待つ。`context` は、1回に読み書きできるトークン数。
+    pub async fn start(program: &Path, model: &Path, context: u32) -> Result<Self, String> {
         let failed = |e: std::io::Error| t!("error.llama", detail = e).into_owned();
         // 空いている番号を調べてから渡す
         let port = TcpListener::bind(("127.0.0.1", 0)).and_then(|l| l.local_addr());
         let port = port.map_err(failed)?.port();
         // 手元のほかのプログラムやWebページから使われないようにする
         let key = Uuid::new_v4().to_string();
-        let log = data_dir().join("llama-server.log");
+        let log = data_dir().join(format!(
+            "llama-server-{}.log",
+            model.file_stem().unwrap_or_default().to_string_lossy()
+        ));
         let out = File::create(&log).map_err(failed)?;
         let mut command = Command::new(program);
         command
             .arg("-m")
             .arg(model)
             .args(["--host", "127.0.0.1", "--port", &port.to_string()])
-            .args(["-c", "8192", "-np", "1", "--jinja"])
+            .args(["-c", &context.to_string(), "-np", "1", "--jinja"])
             .env("LLAMA_API_KEY", &key)
             .stdin(Stdio::null())
             .stdout(out.try_clone().map_err(failed)?)
@@ -188,5 +287,13 @@ mod tests {
         assert_eq!(reason(old), t!("error.llama_old"));
         let other = "loading\n0.44 E srv out of memory\nbye";
         assert!(reason(other).contains("out of memory"));
+    }
+
+    #[test]
+    fn context_fits_the_paper() {
+        assert_eq!(tokens("abc 日本"), 3);
+        assert_eq!(context(100), 16_384);
+        assert_eq!(context(16_385), 32_768);
+        assert_eq!(context(1_000_000), 131_072);
     }
 }

@@ -48,11 +48,11 @@
 - [x] 論文全体のメモと、文献ファイルのキーワードとメモの取り込み
 - [x] MCPサーバー（`decisions/0014-mcp-server.md`）
 - [x] 論文ごとのAIチャット（`decisions/0015-ai-chat.md`）
-- [ ] AIチャットの確認: 実際のモデル（llama-server、LM Studio、Ollama、OpenAI）との接続。模擬のサーバーでは確認済み
+- [ ] AIチャットの確認: LM Studio、Ollama、OpenAIとの接続（llama-serverとGemma 4 E4Bでは確認済み）
 - [ ] MCPサーバーの確認: Claude Codeなどでの実際の会話。登録と接続は確認済み
 - [x] 本文の翻訳、翻訳モデルのダウンロード、llama-serverの起動（`decisions/0016-translation.md`）
 - [ ] 翻訳の確認: いろいろな雑誌の論文での段落の切り出し、macOSとLinux、2Bと8Bのモデル
-- [ ] AIチャットに使うモデルのダウンロードと起動
+- [x] AIチャットに使うモデルのダウンロードと起動
 - [x] プロキシと、OSに登録された証明書（`decisions/0020-proxy.md`）。模擬のプロキシで確認済み
 - [ ] プロキシの確認: 実際の大学や会社のネットワーク
 
