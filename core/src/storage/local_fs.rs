@@ -11,7 +11,7 @@ use rust_i18n::t;
 use std::{
     fs,
     io::{ErrorKind, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
 
@@ -73,6 +73,30 @@ impl LocalFsBackend {
         }
         Ok(out)
     }
+}
+
+/// 変更の監視。捨てると止まる。
+pub struct Watcher {
+    _inner: notify::RecommendedWatcher,
+}
+
+/// フォルダの中が変わるたびに `changed` を呼ぶ。自分の書き込みでも呼ばれる。
+///
+/// ネットワーク上のフォルダなどでは監視できず、知らせが届かないこともある。定期的な確認も続けること。
+pub fn watch(folder: &Path, changed: impl Fn() + Send + 'static) -> Option<Watcher> {
+    use notify::Watcher as _;
+    let mut watcher = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
+        // 読んだだけの知らせは除く。同期のたびに自分で読むので、繰り返しになってしまう。
+        // 知らせが多すぎて届かなかったときは、エラーになる
+        if e.map_or(true, |e| !e.kind.is_access()) {
+            changed();
+        }
+    })
+    .ok()?;
+    watcher
+        .watch(folder, notify::RecursiveMode::Recursive)
+        .ok()?;
+    Some(Watcher { _inner: watcher })
 }
 
 fn io(path: &RelPath, e: std::io::Error) -> Error {

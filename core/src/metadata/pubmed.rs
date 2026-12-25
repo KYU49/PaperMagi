@@ -86,6 +86,12 @@ pub fn parse(xml: &str, pmid: &str) -> Result<Biblio> {
         })
         .collect();
 
+    let keywords = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("Keyword"))
+        .filter_map(text)
+        .collect();
+
     // 参考文献の一覧にもArticleIdがあるので、論文自身の分だけを見る
     let doi = doc
         .descendants()
@@ -116,6 +122,7 @@ pub fn parse(xml: &str, pmid: &str) -> Result<Biblio> {
         doi,
         pmid: Some(pmid.to_owned()),
         abstract_text: non_empty(sections.join("\n")),
+        keywords,
         extra: Default::default(),
     })
 }

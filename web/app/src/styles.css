@@ -339,6 +339,10 @@ textarea {
   resize: none;
 }
 
+.detail textarea {
+  min-height: 58px;
+}
+
 .field-title {
   padding: 16px 0 4px;
   font-weight: 700;

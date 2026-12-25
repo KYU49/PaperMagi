@@ -44,6 +44,8 @@ pub struct Paper {
     pub mark_ids: Vec<Uuid>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_read_later: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memo: Option<Memo>,
     #[serde(default)]
     pub files: Vec<PaperFile>,
     pub added_at: Timestamp,
@@ -68,6 +70,7 @@ impl Paper {
             label_ids: vec![],
             mark_ids: vec![],
             is_read_later: false,
+            memo: None,
             files: vec![],
             added_at: t,
             updated_at: t,
@@ -77,10 +80,40 @@ impl Paper {
         }
     }
 
+    /// 論文のメモ。なければ空。
+    pub fn memo(&self) -> &str {
+        self.memo.as_ref().map_or("", |m| &m.text)
+    }
+
+    pub fn set_memo(&mut self, text: &str) {
+        let text = text.trim();
+        if text != self.memo() {
+            // 消したときも、消した時刻を残す。他の端末の古いメモが戻ってこないようにするため
+            let memo = self.memo.get_or_insert_with(|| Memo {
+                text: String::new(),
+                updated_at: now(),
+                extra: Map::new(),
+            });
+            memo.text = text.to_owned();
+            memo.updated_at = touch(memo.updated_at);
+        }
+    }
+
     /// 削除されていない紐付きファイル。
     pub fn active_files(&self) -> impl Iterator<Item = &PaperFile> {
         self.files.iter().filter(|f| f.deleted_at.is_none())
     }
+}
+
+/// 論文全体のメモ。手で書いた文章を失わないように、論文のほかの項目とは別に日時を持ち、
+/// 端末の間で別々に比べる。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Memo {
+    #[serde(default)]
+    pub text: String,
+    pub updated_at: Timestamp,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 /// 書誌情報。CSL-JSONに変換しやすい項目名と粒度にしている。
@@ -114,6 +147,8 @@ pub struct Biblio {
     pub pmid: Option<String>,
     #[serde(rename = "abstract", skip_serializing_if = "Option::is_none")]
     pub abstract_text: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -146,6 +181,9 @@ impl Biblio {
         fill(&mut self.doi, &other.doi);
         fill(&mut self.pmid, &other.pmid);
         fill(&mut self.abstract_text, &other.abstract_text);
+        if self.keywords.is_empty() {
+            self.keywords.clone_from(&other.keywords);
+        }
         for (k, v) in &other.extra {
             self.extra.entry(k.clone()).or_insert_with(|| v.clone());
         }

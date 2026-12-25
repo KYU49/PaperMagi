@@ -23,6 +23,7 @@ pub(super) struct BiblioEditor {
     title: Entity<TextareaState>,
     authors: Entity<TextareaState>,
     abstract_text: Entity<TextareaState>,
+    keywords: Entity<InputState>,
     lines: [Entity<InputState>; LINES],
     error: Option<SharedString>,
 }
@@ -50,6 +51,7 @@ impl BiblioEditor {
             title: area(&self.title),
             authors: area(&self.authors),
             abstract_text: area(&self.abstract_text),
+            keywords: self.keywords.read(cx).value().to_string(),
             ..Default::default()
         };
         for (value, input) in lines(&mut f).into_iter().zip(&self.lines) {
@@ -66,6 +68,8 @@ impl BiblioEditor {
         ] {
             area.update(cx, |i, cx| i.set_value(value.clone(), window, cx));
         }
+        self.keywords
+            .update(cx, |i, cx| i.set_value(f.keywords.clone(), window, cx));
         for (value, input) in lines(&mut f).into_iter().zip(&self.lines) {
             input.update(cx, |i, cx| i.set_value(value.clone(), window, cx));
         }
@@ -89,6 +93,7 @@ impl Workspace {
             title,
             authors,
             abstract_text,
+            keywords: cx.new(|cx| InputState::new(window, cx)),
             lines: std::array::from_fn(|_| cx.new(|cx| InputState::new(window, cx))),
             error: None,
         };
@@ -273,7 +278,12 @@ impl Workspace {
                             .child(identifier(PMID, "PMID"))
                             .child(field(6, tr!("edit.publisher"))),
                     )
-                    .child(area(tr!("paper.abstract"), &e.abstract_text)),
+                    .child(area(tr!("paper.abstract"), &e.abstract_text))
+                    .child(
+                        div()
+                            .child(label(tr!("paper.keywords")))
+                            .child(ime::field(&e.keywords, Input::new(&e.keywords).small())),
+                    ),
             )
             .children(e.error.clone().map(|t| div().pt_2().child(t)))
             .child(

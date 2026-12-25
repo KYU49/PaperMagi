@@ -12,6 +12,7 @@ mod edit;
 mod info;
 mod list;
 mod marks;
+mod memo;
 mod network_settings;
 mod palette;
 mod reader;
@@ -134,6 +135,8 @@ fn is_reference_file(path: &Path) -> bool {
     })
 }
 
+/// 同期フォルダの変更の知らせを受けてから、読み直すまでの時間。
+const SETTLE: Duration = Duration::from_secs(1);
 /// 並べ替えの初期状態（追加した日の新しい順）。
 const DEFAULT_SORT: (SortKey, bool) = (SortKey::AddedAt, false);
 
@@ -253,6 +256,7 @@ pub struct Workspace {
 
     list_search: Entity<InputState>,
     label_input: Entity<InputState>,
+    memo: memo::MemoBox,
     pdf_search: Entity<InputState>,
     template_input: Entity<InputState>,
     identifiers_input: Entity<TextareaState>,
@@ -293,6 +297,7 @@ impl Workspace {
                 for t in &this.tabs {
                     t.view.update(cx, |v, _| v.flush(true));
                 }
+                this.save_memo_now(cx);
                 this.stop_jobs(cx);
                 async {}
             }),
@@ -348,7 +353,7 @@ impl Workspace {
                 },
             ),
         ];
-        // 他の端末での変更を取り込む
+        // 変更の知らせが届かないフォルダや、Google Driveのために、定期的にも確かめる
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -403,6 +408,7 @@ impl Workspace {
             busy: 0,
             list_search,
             label_input,
+            memo: memo::MemoBox::new(window, cx),
             pdf_search,
             template_input,
             identifiers_input,
@@ -530,9 +536,21 @@ impl Workspace {
         );
     }
 
-    fn opened(&mut self, session: Session, cx: &mut Context<Self>) {
+    fn opened(&mut self, mut session: Session, cx: &mut Context<Self>) {
         self.stop_jobs(cx);
         self.close_all_tabs(cx);
+        if let Some(mut changes) = session.watch() {
+            cx.spawn(async move |this, cx| {
+                while changes.recv().await.is_some() {
+                    // 同期ソフトは、いくつものファイルを続けて書き込む
+                    cx.background_executor().timer(SETTLE).await;
+                    if this.update(cx, |this, cx| this.sync(cx)).is_err() {
+                        return;
+                    }
+                }
+            })
+            .detach();
+        }
         self.session = Some(Arc::new(session));
         self.signing_in = None;
         self.config.save();
@@ -651,6 +669,7 @@ impl Workspace {
         };
         let (Some(s), Some(id)) = (self.session.clone(), id) else {
             self.detail = None;
+            self.show_memo(cx);
             cx.notify();
             return;
         };
@@ -664,6 +683,7 @@ impl Workspace {
             },
             |this, result, cx| {
                 this.detail = result.ok();
+                this.show_memo(cx);
                 if let (Some(d), Some(v)) = (&this.detail, this.active_view())
                     && v.read(cx).paper_id == d.paper.id
                 {

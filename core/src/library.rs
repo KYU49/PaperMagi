@@ -122,6 +122,7 @@ pub struct KnownReference {
     /// 論文にPDFが1つもないときに、足せるPDF。書誌情報と違い、[`Library::attach_pdf`] で足す。
     pub pdfs: Vec<LinkedPdf>,
     biblio: Biblio,
+    memo: String,
 }
 
 /// `b` では空で、`other` には入っている項目の名前。
@@ -153,6 +154,10 @@ fn missing_fields(b: &Biblio, other: &Biblio) -> Vec<String> {
         (
             lacks(&b.abstract_text, &other.abstract_text),
             t!("paper.abstract"),
+        ),
+        (
+            b.keywords.is_empty() && !other.keywords.is_empty(),
+            t!("paper.keywords"),
         ),
     ]
     .into_iter()
@@ -1007,6 +1012,7 @@ impl Library {
             biblio,
             groups,
             pdfs,
+            memo,
         } in parsed.items
         {
             let mut found = vec![];
@@ -1026,6 +1032,9 @@ impl Library {
                     Ok(p) => {
                         out.known += 1;
                         let mut fields = missing_fields(&p.biblio, &biblio);
+                        if p.memo().is_empty() && !memo.is_empty() {
+                            fields.push(t!("paper.memo").into_owned());
+                        }
                         let mut pdfs = vec![];
                         if p.active_files().next().is_none() {
                             pdfs.extend(linked(id));
@@ -1040,6 +1049,7 @@ impl Library {
                                 fields,
                                 pdfs,
                                 biblio,
+                                memo,
                             });
                         }
                         continue;
@@ -1050,6 +1060,7 @@ impl Library {
                 }
             }
             let mut paper = Paper::new(biblio);
+            paper.set_memo(&memo);
             if !groups.is_empty() {
                 let set = match &mut labels {
                     Some(set) => set,
@@ -1117,8 +1128,13 @@ impl Library {
     pub async fn fill_references(&self, list: Vec<KnownReference>) -> Result<usize> {
         let mut changed = BTreeSet::new();
         for k in list {
-            self.update_paper(k.paper_id, |p| p.biblio.fill_from(&k.biblio))
-                .await?;
+            self.update_paper(k.paper_id, |p| {
+                p.biblio.fill_from(&k.biblio);
+                if p.memo().is_empty() {
+                    p.set_memo(&k.memo);
+                }
+            })
+            .await?;
             changed.insert(k.paper_id);
         }
         Ok(changed.len())
@@ -1135,6 +1151,9 @@ impl Library {
         let mut target = self.repo.paper(keep).await?;
         target.biblio.fill_from(&source.biblio);
         target.is_read_later |= source.is_read_later;
+        if !target.memo().contains(source.memo()) {
+            target.set_memo(&format!("{}\n\n{}", target.memo(), source.memo()));
+        }
         for l in &source.label_ids {
             if !target.label_ids.contains(l) {
                 target.label_ids.push(*l);
@@ -1219,6 +1238,10 @@ impl Library {
 
     pub async fn set_read_later(&self, id: Uuid, value: bool) -> Result<Paper> {
         self.update_paper(id, |p| p.is_read_later = value).await
+    }
+
+    pub async fn set_memo(&self, id: Uuid, text: &str) -> Result<Paper> {
+        self.update_paper(id, |p| p.set_memo(text)).await
     }
 
     /// `parent` の下にラベルを作る。同じ名前のラベルがあれば、それを返す。

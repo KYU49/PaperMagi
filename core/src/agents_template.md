@@ -35,7 +35,8 @@
 
 `papers/<paper_id>.json`
 
-- `biblio`: `type`, `title`, `authors[]`（`family` / `given`、または `literal`）, `container_title`, `container_title_short`（略誌名）, `issued`（`year` / `month` / `day`）, `volume`, `issue`, `page`, `publisher`, `doi`, `pmid`, `abstract`。分からない項目は省略される
+- `biblio`: `type`, `title`, `authors[]`（`family` / `given`、または `literal`）, `container_title`, `container_title_short`（略誌名）, `issued`（`year` / `month` / `day`）, `volume`, `issue`, `page`, `publisher`, `doi`, `pmid`, `abstract`, `keywords[]`。分からない項目は省略される
+- `memo.text`: 論文全体のメモ（なければ省略）
 - `label_ids[]`, `mark_ids[]`（なければ省略）, `is_read_later`（`true` のときだけある）
 - `files[]`: `id`, `role`（`main` / `supporting`）, `path`, `original_name`, `page_count`
 - `deleted_at` がある論文はゴミ箱の中にあるので、特に求められない限り除く。`files[]` と `annotations[]` の各項目も同じ
@@ -71,7 +72,7 @@
 
 ### 全文検索の書き方
 
-`meta_fts`（書誌）、`notes_fts`（メモ）、`body_fts`（本文）の `rowid` は `papers.rowid` と同じです。元の文章は入っていないので、該当箇所は `texts/` で確認してください。
+`meta_fts`（書誌と、論文全体のメモ）、`notes_fts`（PDFの注釈のメモ）、`body_fts`（本文）の `rowid` は `papers.rowid` と同じです。元の文章は入っていないので、該当箇所は `texts/` で確認してください。
 
 日本語は2文字ずつに分けて登録しています。**日本語の検索語は、1文字ずつずらした2文字の並びにして `"` で囲みます。**
 

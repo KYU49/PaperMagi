@@ -282,6 +282,7 @@ impl Server {
             "in_trash": paper.deleted_at.map(|_| true),
             "biblio": paper.biblio,
             "labels": paper.label_ids.iter().filter_map(|l| labels.path(*l)).collect::<Vec<_>>(),
+            "memo": Some(paper.memo()).filter(|m| !m.is_empty()),
             "notes": notes.collect::<Vec<_>>(),
             "files": files,
             "has_translation": translated,

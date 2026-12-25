@@ -1,7 +1,10 @@
 //! 1つの論文の書誌情報、ラベル、メモ。一覧の右の欄と、PDFの右側の両方で使う。
 
 use super::*;
-use gpui_component::{Sizable, input::Input};
+use gpui_component::{
+    Sizable,
+    input::{Input, Textarea},
+};
 use papermagi_core::model::{Annotation, FileRole};
 
 /// 表示するメモ。書いてある順（ページ順）に並べる。
@@ -165,10 +168,17 @@ impl Workspace {
             Input::new(&self.label_input).small(),
         )));
 
-        // PDFを開いている間は、メモはページの横に出ている
+        out = out
+            .child(ui::field_title(tr!("paper.memo")))
+            .child(ime::field(
+                &self.memo.input,
+                Textarea::new(&self.memo.input),
+            ));
+
+        // PDFを開いている間は、注釈はページの横に出ている
         let notes = visible_notes(d);
         if !reading && !notes.is_empty() {
-            out = out.child(ui::field_title(tr!("paper.notes"))).child(
+            out = out.child(ui::field_title(tr!("reader.notes"))).child(
                 div()
                     .flex()
                     .flex_col()
@@ -233,6 +243,11 @@ impl Workspace {
             out = out
                 .child(ui::field_title(tr!("paper.abstract")))
                 .child(div().child(a.clone()));
+        }
+        if !b.keywords.is_empty() {
+            out = out
+                .child(ui::field_title(tr!("paper.keywords")))
+                .child(div().child(b.keywords.join(", ")));
         }
         out
     }

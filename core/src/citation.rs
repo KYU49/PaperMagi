@@ -474,6 +474,7 @@ fn bibtex(papers: &[&Paper]) -> String {
             // DOIの下線は、エスケープするとリンクが切れる
             ("doi", b.doi.clone()),
             ("pmid", b.pmid.clone()),
+            ("keywords", Some(tex(&keywords(b)))),
         ];
         out += &format!("@{entry}{{{}", cite_key(b, &mut used));
         for (name, value) in fields {
@@ -484,6 +485,11 @@ fn bibtex(papers: &[&Paper]) -> String {
         out += "\n}\n\n";
     }
     out
+}
+
+fn keywords(b: &Biblio) -> String {
+    let comma = b.keywords.iter().any(|k| k.contains(','));
+    b.keywords.join(if comma { "; " } else { ", " })
 }
 
 fn tex(s: &str) -> String {
@@ -601,5 +607,8 @@ fn ris(b: &Biblio) -> String {
         put("AN", p);
     }
     put("AB", &text(&b.abstract_text));
+    for k in &b.keywords {
+        put("KW", k);
+    }
     out + "ER  - \r\n\r\n"
 }

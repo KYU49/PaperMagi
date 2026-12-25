@@ -396,3 +396,53 @@ async fn pdfs_and_groups_come_with_the_file() {
     let r = lib.import_references(file, Some(dir.path())).await.unwrap();
     assert_eq!((r.added, r.pdfs.len(), r.fillable.len()), (0, 0, 0));
 }
+
+#[test]
+fn keywords_and_memos() {
+    let read = |s: &str| {
+        let mut r = references::parse(s.as_bytes()).unwrap();
+        assert!(r.problems.is_empty(), "{:?}", r.problems);
+        let item = r.items.remove(0);
+        (item.biblio.keywords, item.memo)
+    };
+    let (keywords, memo) = read(
+        "@article{a, title={T}, keywords={siRNA, 2,3-butanediol,Lipid},\n note={Publisher: ACS},\n \
+         annote={First line\n continues \\& ends.\n\nSecond.}}",
+    );
+    assert_eq!(keywords, ["siRNA", "2,3-butanediol", "Lipid"]);
+    assert_eq!(memo, "First line continues & ends.\nSecond.");
+
+    let (keywords, memo) = read(
+        "TY  - JOUR\nTI  - T\nKW  - RNA, Small Interfering\nLipids\nKW  - Lipids\n\
+         N1  - <div><h1>Check</h1><p>A &amp; B</p></div>\nN1  - Journal Article\nEngland\n\
+         RN  - Mine\nER  - \n",
+    );
+    assert_eq!(keywords, ["RNA, Small Interfering", "Lipids"]);
+    assert_eq!(memo, "Check\nA & B\n\nMine");
+
+    let (keywords, memo) = read(r#"[{"type":"book","title":"T","keyword":"a, b","annote":"M"}]"#);
+    assert_eq!(keywords, ["a", "b"]);
+    assert_eq!(memo, "M");
+}
+
+#[tokio::test]
+async fn memos_are_kept_and_offered_for_known_papers() {
+    let lib = library().await;
+    let first = "@article{a, title={One}, year=2020, annote={From file}}";
+    lib.import_references(first.as_bytes(), None).await.unwrap();
+    let id = lib.list(&Default::default()).unwrap()[0].id;
+    let paper = lib.repository().paper(id).await.unwrap();
+    assert_eq!(paper.memo(), "From file");
+
+    // 手で書いたメモは変えない。消したメモは、選んだときだけ戻る
+    lib.set_memo(id, "手書き").await.unwrap();
+    let r = lib.import_references(first.as_bytes(), None).await.unwrap();
+    assert_eq!((r.known, r.fillable.len()), (1, 0));
+    lib.set_memo(id, " ").await.unwrap();
+    let r = lib.import_references(first.as_bytes(), None).await.unwrap();
+    lib.fill_references(r.fillable).await.unwrap();
+    assert_eq!(
+        lib.repository().paper(id).await.unwrap().memo(),
+        "From file"
+    );
+}

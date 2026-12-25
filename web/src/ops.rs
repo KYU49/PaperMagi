@@ -57,6 +57,10 @@ pub enum Op {
         ids: Vec<Uuid>,
         on: bool,
     },
+    SetMemo {
+        id: Uuid,
+        text: String,
+    },
     AddLabel {
         ids: Vec<Uuid>,
         path: String,
@@ -325,6 +329,10 @@ impl App {
                 for id in ids {
                     lib.set_read_later(id, on).await?;
                 }
+                Value::Null
+            }
+            Op::SetMemo { id, text } => {
+                lib.set_memo(id, &text).await?;
                 Value::Null
             }
             Op::AddLabel { ids, path } => {

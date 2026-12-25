@@ -115,7 +115,8 @@ fn union<T: serde::Serialize, K: Ord>(
     map.into_values().collect()
 }
 
-/// 項目は新しい方を採用する。紐付きPDFは、片方で追加したものが失われないように両方残す。
+/// 項目は新しい方を採用する。メモは、メモの日時で比べる。紐付きPDFは、片方で追加したものが
+/// 失われないように両方残す。
 pub fn merge_papers(a: Paper, b: Paper) -> Paper {
     let (mut win, lose) = newer(a, b, |p| p.updated_at);
     let at = |f: &PaperFile| f.deleted_at.unwrap_or(f.added_at);
@@ -127,6 +128,10 @@ pub fn merge_papers(a: Paper, b: Paper) -> Paper {
             None => win.files.push(f),
         }
     }
+    win.memo = match (win.memo, lose.memo) {
+        (Some(a), Some(b)) => Some(newer(a, b, |m| m.updated_at).0),
+        (a, b) => a.or(b),
+    };
     win
 }
 
@@ -252,5 +257,20 @@ mod tests {
         );
         a.updated_at = touch(a.updated_at);
         assert_eq!(merge_papers(b, a).biblio.title, "A");
+    }
+
+    #[test]
+    fn a_memo_survives_a_later_change_of_the_paper() {
+        let old = Paper::new(Biblio::default());
+        let (mut a, mut b) = (old.clone(), old);
+        a.set_memo("memo");
+        b.is_read_later = true;
+        b.updated_at = touch(touch(a.updated_at));
+        let merged = merge_papers(b.clone(), a.clone());
+        assert_eq!((merged.memo(), merged.is_read_later), ("memo", true));
+        // 後から消したメモは戻らない
+        b.memo = a.memo.clone();
+        b.set_memo("");
+        assert_eq!(merge_papers(a, b).memo(), "");
     }
 }

@@ -67,6 +67,21 @@ async fn import_search_and_rebuild() {
 }
 
 #[tokio::test]
+async fn memos_and_keywords_are_searchable() {
+    let s = memory();
+    let lib = device(&s).await;
+    let p = import(&lib, "paper.pdf").await;
+    lib.set_memo(p.id, "実験の手順を確認する").await.unwrap();
+    let keywords = |p: &mut Paper| p.biblio.keywords = vec!["Lipofection".into()];
+    lib.update_paper(p.id, keywords).await.unwrap();
+    for q in ["手順", "lipofection 確認"] {
+        assert_eq!(search(&lib, Scope::All, q), [p.id], "{q}");
+    }
+    lib.set_memo(p.id, "").await.unwrap();
+    assert!(search(&lib, Scope::All, "手順").is_empty());
+}
+
+#[tokio::test]
 async fn japanese_notes_are_searchable() {
     let s = memory();
     let lib = device(&s).await;

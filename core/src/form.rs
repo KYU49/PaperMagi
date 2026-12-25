@@ -37,6 +37,8 @@ pub struct Form {
     pub doi: String,
     pub pmid: String,
     pub abstract_text: String,
+    /// `;` で区切る。
+    pub keywords: String,
 }
 
 fn author_line(a: &Author) -> String {
@@ -65,6 +67,32 @@ fn parse_author(line: &str) -> Option<Author> {
             ..Default::default()
         },
     })
+}
+
+/// `;` で区切る。なければカンマで区切るが、`2,3-` のような数字の間のカンマは語の一部とみなす。
+pub fn split_keywords(s: &str) -> Vec<String> {
+    let strong = |c| matches!(c, ';' | '；' | '、' | '\n');
+    let chars: Vec<char> = s.chars().collect();
+    let any = chars.iter().copied().any(strong);
+    let digit = |i: Option<usize>| {
+        let c = i.and_then(|i| chars.get(i));
+        c.is_some_and(char::is_ascii_digit)
+    };
+    let (mut out, mut word) = (vec![], String::new());
+    for (i, c) in chars.iter().copied().chain([';']).enumerate() {
+        let comma =
+            !any && matches!(c, ',' | '，') && !(digit(i.checked_sub(1)) && digit(Some(i + 1)));
+        if strong(c) || comma {
+            let k = word.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !k.is_empty() && !out.contains(&k) {
+                out.push(k);
+            }
+            word.clear();
+        } else {
+            word.push(c);
+        }
+    }
+    out
 }
 
 fn parse_date(s: &str) -> Result<Option<IssuedDate>> {
@@ -126,6 +154,7 @@ impl From<&Biblio> for Form {
             doi: text(&b.doi),
             pmid: text(&b.pmid),
             abstract_text: text(&b.abstract_text),
+            keywords: b.keywords.join("; "),
         }
     }
 }
@@ -172,6 +201,9 @@ impl Form {
         b.doi = doi;
         b.pmid = pmid;
         b.abstract_text = Some(self.abstract_text.trim().to_owned()).filter(|s| !s.is_empty());
+        if self.keywords != b.keywords.join("; ") {
+            b.keywords = split_keywords(&self.keywords);
+        }
         Ok(())
     }
 }
@@ -203,6 +235,18 @@ mod tests {
         Form::from(&before).apply(&mut b).unwrap();
         assert_eq!(b, before);
         assert_eq!(b.authors[1].literal.as_deref(), Some("Example Consortium"));
+    }
+
+    #[test]
+    fn keywords() {
+        let split = |s| split_keywords(s).join("|");
+        assert_eq!(split("siRNA; DDS，肝臓;;siRNA"), "siRNA|DDS，肝臓");
+        assert_eq!(
+            split("RNA, 2,3-butanediol, lipid"),
+            "RNA|2,3-butanediol|lipid"
+        );
+        assert_eq!(split("核酸、  脂質 "), "核酸|脂質");
+        assert_eq!(split(" "), "");
     }
 
     #[test]

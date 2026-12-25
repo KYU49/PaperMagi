@@ -12,7 +12,7 @@ use std::{collections::HashMap, path::Path};
 use uuid::Uuid;
 
 /// テーブル定義を変えたら上げる。古いキャッシュは捨てて作り直す。
-const CACHE_VERSION: u32 = 4;
+const CACHE_VERSION: u32 = 5;
 
 /// 外部のAIエージェントも読むので、変更したら `agents_md` の説明も直す。
 pub const SCHEMA: &str = "
@@ -20,7 +20,7 @@ CREATE TABLE synced_files (path TEXT PRIMARY KEY, revision TEXT NOT NULL) WITHOU
 CREATE TABLE papers (
   rowid INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE,
   title TEXT NOT NULL, authors TEXT NOT NULL, year INTEGER, container_title TEXT,
-  doi TEXT, pmid TEXT, abstract TEXT,
+  doi TEXT, pmid TEXT, abstract TEXT, keywords TEXT NOT NULL, memo TEXT NOT NULL,
   is_read_later INTEGER NOT NULL, has_pdf INTEGER NOT NULL,
   added_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, last_read_at TEXT
 );
@@ -39,7 +39,7 @@ CREATE TABLE files (
 CREATE INDEX files_paper ON files(paper_id);
 CREATE INDEX files_hash ON files(original_sha256);
 CREATE INDEX files_fingerprint ON files(content_fingerprint);
-CREATE VIRTUAL TABLE meta_fts USING fts5(title, authors, container_title, abstract, content='', contentless_delete=1);
+CREATE VIRTUAL TABLE meta_fts USING fts5(title, authors, container_title, abstract, keywords, memo, content='', contentless_delete=1);
 CREATE VIRTUAL TABLE notes_fts USING fts5(notes, content='', contentless_delete=1);
 CREATE VIRTUAL TABLE body_fts USING fts5(body, content='', contentless_delete=1);
 ";
@@ -277,14 +277,15 @@ impl Cache {
             .map(Author::display)
             .collect::<Vec<_>>()
             .join(", ");
+        let keywords = b.keywords.join("; ");
         self.db
             .prepare_cached(
                 "INSERT INTO papers (id, title, authors, year, container_title, doi, pmid, abstract,
-                   is_read_later, has_pdf, added_at, updated_at, deleted_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+                   is_read_later, has_pdf, added_at, updated_at, deleted_at, keywords, memo)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
                  ON CONFLICT(id) DO UPDATE SET title=?2, authors=?3, year=?4, container_title=?5, doi=?6,
                    pmid=?7, abstract=?8, is_read_later=?9, has_pdf=?10, added_at=?11,
-                   updated_at=?12, deleted_at=?13",
+                   updated_at=?12, deleted_at=?13, keywords=?14, memo=?15",
             )?
             .execute(params![
                 id,
@@ -300,6 +301,8 @@ impl Cache {
                 ts(p.added_at),
                 ts(p.updated_at),
                 p.deleted_at.map(ts),
+                keywords,
+                p.memo(),
             ])?;
         for (table, ids) in [("paper_labels", &p.label_ids), ("paper_marks", &p.mark_ids)] {
             self.db
@@ -342,7 +345,8 @@ impl Cache {
             .execute("DELETE FROM meta_fts WHERE rowid = ?1", [row])?;
         self.db
             .prepare_cached(
-                "INSERT INTO meta_fts (rowid, title, authors, container_title, abstract) VALUES (?1,?2,?3,?4,?5)",
+                "INSERT INTO meta_fts (rowid, title, authors, container_title, abstract, keywords, memo)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
             )?
             .execute(params![
                 row,
@@ -350,6 +354,8 @@ impl Cache {
                 text_index::index_text(&authors),
                 text_index::index_text(&journal),
                 text_index::index_text(b.abstract_text.as_deref().unwrap_or_default()),
+                text_index::index_text(&keywords),
+                text_index::index_text(p.memo()),
             ])?;
         Ok(())
     }

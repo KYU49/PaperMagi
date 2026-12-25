@@ -4,6 +4,7 @@ import { useState } from "preact/hooks";
 import type { Author, Paper } from "./api";
 import { tr } from "./i18n";
 import { Marks } from "./list";
+import { Memo } from "./memo";
 import {
   active,
   activeFiles,
@@ -54,7 +55,7 @@ export function Detail() {
   const files = activeFiles(paper);
   // 補足資料がなければ、本文であることは書かなくても分かる
   const named = files.some((f) => f.role === "supporting");
-  // PDFを開いている間は、メモはページの横に出ている
+  // PDFを開いている間は、注釈はページの横に出ている
   const notes = active.value
     ? []
     : d.notes
@@ -119,7 +120,9 @@ export function Detail() {
         }}
       />
 
-      {notes.length > 0 && <FieldTitle>{tr("paper.notes")}</FieldTitle>}
+      <Memo key={id} id={id} text={paper.memo?.text ?? ""} />
+
+      {notes.length > 0 && <FieldTitle>{tr("reader.notes")}</FieldTitle>}
       {notes.map((a) => (
         <div key={a.id} class="note-line">
           <span style={{ background: a.color }} />
@@ -154,6 +157,12 @@ export function Detail() {
         <>
           <FieldTitle>{tr("paper.abstract")}</FieldTitle>
           <div>{b.abstract}</div>
+        </>
+      )}
+      {b.keywords && (
+        <>
+          <FieldTitle>{tr("paper.keywords")}</FieldTitle>
+          <div>{b.keywords.join(", ")}</div>
         </>
       )}
     </div>

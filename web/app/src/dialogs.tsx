@@ -342,6 +342,7 @@ function Editor({ id }: { id: Id }) {
           {field("publisher", tr("edit.publisher"))}
         </div>
         {area("abstract_text", tr("paper.abstract"))}
+        {field("keywords", tr("paper.keywords"))}
       </div>
       {message && <div>{message}</div>}
       <div class="buttons">

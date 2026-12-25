@@ -94,10 +94,12 @@ export interface Paper {
     doi?: string;
     pmid?: string;
     abstract?: string;
+    keywords?: string[];
   };
   label_ids: Id[];
   mark_ids?: Id[];
   is_read_later?: boolean;
+  memo?: { text: string };
   files: PaperFile[];
 }
 
@@ -203,6 +205,7 @@ export interface Form {
   doi: string;
   pmid: string;
   abstract_text: string;
+  keywords: string;
 }
 
 export interface Copyable {
@@ -238,6 +241,7 @@ export interface Ops {
   paper: [{ id: Id }, { paper: Paper; notes: Annotation[] }];
   set_mark: [{ ids: Id[]; mark: Id; on: boolean }, null];
   set_read_later: [{ ids: Id[]; on: boolean }, null];
+  set_memo: [{ id: Id; text: string }, null];
   add_label: [{ ids: Id[]; path: string }, null];
   remove_label: [{ id: Id; label: Id }, null];
   trash: [{ ids: Id[] }, null];

@@ -37,7 +37,7 @@
 - [x] 左の欄からのラベルの追加と削除
 - [x] ラベルの並べ替えと名前の変更（`decisions/0013-moving-labels.md`）
 - [x] コマンドパレット（Ctrl+K）、見開き表示
-- [ ] フォルダの変更監視（今は30秒ごとと、ウィンドウに戻ったときに確認）
+- [x] フォルダの変更監視（約1秒で反映。知らせが届かないフォルダのために、30秒ごとと、ウィンドウに戻ったときにも確認）
 
 ## Phase 3: 引用とAI
 
@@ -45,7 +45,7 @@
 - [x] BibTeX / RIS / CSL-JSONの取り込み（`decisions/0011-reference-import.md`）
 - [ ] 取り込みの確認: Zotero、Mendeley、EndNoteから実際に書き出したファイル
 - [x] 文献ファイルに書かれたPDFと、Mendeley・JabRefのコレクションの取り込み
-- [ ] 文献ファイルのキーワードとメモの取り込み（メモは、論文全体に付ける場所が先にいる）
+- [x] 論文全体のメモと、文献ファイルのキーワードとメモの取り込み
 - [x] MCPサーバー（`decisions/0014-mcp-server.md`）
 - [x] 論文ごとのAIチャット（`decisions/0015-ai-chat.md`）
 - [ ] AIチャットの確認: 実際のモデル（llama-server、LM Studio、Ollama、OpenAI）との接続。模擬のサーバーでは確認済み

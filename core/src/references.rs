@@ -5,6 +5,7 @@
 
 use crate::{
     Error, Result,
+    form::split_keywords,
     identifiers::{self, Identifier},
     metadata::plain_text,
     model::{Author, Biblio, IssuedDate},
@@ -29,6 +30,8 @@ pub struct Item {
     /// コレクション（フォルダ）。`親/子` の形。
     pub groups: Vec<String>,
     pub pdfs: Vec<Link>,
+    /// 利用者が書いたメモ。なければ空。
+    pub memo: String,
 }
 
 /// PDFの場所。書き方がソフトによって違い、どれが場所かは中身だけでは決まらないので、
@@ -293,10 +296,12 @@ fn csl_json(text: &str) -> Result<References> {
                 .and_then(|s| pmid(&s))
                 .or_else(|| identifiers::detect_pmid(&[text("note")?])),
             abstract_text: text("abstract"),
+            keywords: text("keyword").map_or(vec![], |s| split_keywords(&s)),
             extra: Default::default(),
         };
         let item = Item {
             biblio: b,
+            memo: text("annote").map(|s| memo(&s)).unwrap_or_default(),
             ..Default::default()
         };
         out.push(&name, item);
@@ -349,6 +354,7 @@ fn ris(text: &str) -> References {
             let item = Item {
                 biblio: ris_biblio(fields),
                 pdfs: ris_pdfs(fields),
+                memo: ris_memo(fields),
                 ..Default::default()
             };
             out.push(&count.to_string(), item);
@@ -376,7 +382,7 @@ fn ris(text: &str) -> References {
             // 長い抄録などは、途中で改行されていることがある
             None => {
                 if let Some((_, value)) = fields.last_mut() {
-                    value.push(' ');
+                    value.push('\n');
                     value.push_str(line.trim());
                 }
             }
@@ -402,6 +408,36 @@ fn ris_pdfs(fields: &[(String, String)]) -> Vec<Link> {
         }
     }
     out
+}
+
+/// `RN` はEndNoteの、`N1` はZoteroなどのメモ。
+fn ris_memo(fields: &[(String, String)]) -> String {
+    let notes = fields.iter().filter(|(tag, value)| match tag.as_str() {
+        "RN" => true,
+        // PubMedから取り込んだときに、EndNoteが自動で入れる文章
+        "N1" => !["Journal Article", "PMID", "eng\n"]
+            .iter()
+            .any(|s| value.contains(s)),
+        _ => false,
+    });
+    let notes: Vec<String> = notes.map(|(_, v)| memo(v)).collect();
+    notes.join("\n\n").trim().to_owned()
+}
+
+/// メモの文章。Zoteroのメモは、HTMLで書かれている。
+fn memo(s: &str) -> String {
+    static BREAK: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)<br[^<>]*>|</(?:p|div|li|h\d|tr|blockquote)>").unwrap());
+    let s = BREAK.replace_all(s, "\n");
+    let mut out = String::new();
+    for line in s.lines().map(plain_text) {
+        // 空の行は、続けて1つまで
+        if !line.is_empty() || !(out.is_empty() || out.ends_with("\n\n")) {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    out.trim().to_owned()
 }
 
 fn ris_biblio(fields: &[(String, String)]) -> Biblio {
@@ -479,6 +515,19 @@ fn ris_biblio(fields: &[(String, String)]) -> Biblio {
             .and_then(|s| pmid(&s))
             .or_else(|| all(&["N1", "UR"]).find_map(|s| identifiers::detect_pmid(&[s]))),
         abstract_text: first(&["AB", "N2"]),
+        keywords: {
+            // `RNA, Small Interfering` のような語があるので、カンマでは分けない。
+            // 1つの項目に、改行で並べるソフトもある
+            let mut out: Vec<String> = vec![];
+            for k in all(&["KW"]) {
+                for k in k.split(['\n', ';']).filter_map(some) {
+                    if !out.contains(&k) {
+                        out.push(k);
+                    }
+                }
+            }
+            out
+        },
         extra: Default::default(),
     }
 }
@@ -510,6 +559,7 @@ fn bibtex(text: &str) -> References {
                 let item = Item {
                     biblio: bib_biblio(&kind, &f),
                     groups: bib_groups(&f),
+                    memo: bib_memo(&f),
                     pdfs: f.get("file").map(|s| bib_pdfs(s)).unwrap_or_default(),
                 };
                 out.push(key, item);
@@ -649,6 +699,18 @@ impl<'a> Bib<'a> {
     }
 }
 
+/// メモ。`note` には、Zoteroなどが書誌情報の残りを入れるので読まない。
+fn bib_memo(f: &Fields) -> String {
+    let notes = ["annote", "annotation", "comment"]
+        .iter()
+        .filter_map(|n| f.get(*n));
+    // 1行の長さで折り返しただけの改行と、段落の区切りを見分ける
+    static PARAGRAPH: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\n\s*\n|\\par\b|\\\\").unwrap());
+    let notes = notes.flat_map(|s| PARAGRAPH.split(s)).map(detex);
+    memo(&notes.collect::<Vec<_>>().join("\n"))
+}
+
 /// MendeleyとJabRefのコレクション。
 fn bib_groups(f: &Fields) -> Vec<String> {
     let names = ["mendeley-groups", "groups"]
@@ -763,6 +825,7 @@ fn bib_biblio(kind: &str, f: &Fields) -> Biblio {
             .and_then(|s| pmid(&s))
             .or_else(|| identifiers::detect_pmid(&[text(&["note", "annote"])?])),
         abstract_text: text(&["abstract"]),
+        keywords: text(&["keywords", "keyword"]).map_or(vec![], |s| split_keywords(&s)),
         extra: Default::default(),
     }
 }

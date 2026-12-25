@@ -52,6 +52,7 @@ pub fn parse(body: &str) -> Result<Biblio> {
         doi: text("DOI").map(|d| d.to_lowercase()),
         pmid: None,
         abstract_text: m["abstract"].as_str().map(plain_text).and_then(non_empty),
+        keywords: vec![],
         extra: Default::default(),
     })
 }

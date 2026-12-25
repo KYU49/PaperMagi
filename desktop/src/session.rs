@@ -11,7 +11,11 @@ use papermagi_core::{
     model::PaperFile,
     paths,
     repository::Repository,
-    storage::{StorageBackend, drive::DriveBackend, local_fs::LocalFsBackend},
+    storage::{
+        StorageBackend,
+        drive::DriveBackend,
+        local_fs::{self, LocalFsBackend},
+    },
     sync::FolderSyncCoordinator,
 };
 use papermagi_pdf::PdfEngine;
@@ -20,7 +24,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tokio::{runtime::Handle, task::JoinHandle};
+use tokio::{runtime::Handle, sync::mpsc, task::JoinHandle};
 use uuid::Uuid;
 
 pub struct Session {
@@ -34,6 +38,7 @@ pub struct Session {
     pub pdf: Option<PdfEngine>,
     pub http: Option<ReqwestClient>,
     runtime: Handle,
+    watcher: Option<local_fs::Watcher>,
 }
 
 impl Session {
@@ -82,7 +87,19 @@ impl Session {
             pdf,
             http: ReqwestClient::new(None).ok(),
             runtime,
+            watcher: None,
         })
+    }
+
+    /// 同期フォルダの変更の知らせ。フォルダを閉じると終わる。Google Driveにはない。
+    pub fn watch(&mut self) -> Option<mpsc::Receiver<()>> {
+        // 続けて何度も変わるので、1つにまとめて知らせる
+        let (tx, rx) = mpsc::channel(1);
+        let changed = move || {
+            let _ = tx.try_send(());
+        };
+        self.watcher = local_fs::watch(self.folder.as_ref()?, changed);
+        self.watcher.is_some().then_some(rx)
     }
 
     /// PDFの場所。他のアプリに渡すためのもので、読み書きには `library` を使う。
