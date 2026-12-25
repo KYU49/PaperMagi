@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -81,13 +82,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.res.ResourcesCompat
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 private enum class Sheet { Notes, Outline }
 
@@ -195,14 +196,17 @@ private fun SelectionMenu(reader: Reader, modifier: Modifier) = Surface(
 @Composable
 private fun NoteList(reader: Reader, close: () -> Unit) = ModalBottomSheet(close, containerColor = White) {
     val pages = reader.pdf?.pages ?: return@ModalBottomSheet
+    LaunchedEffect(Unit) { Store.attempt { Store.loadDetail(reader.paper) } }
+    val paper = Store.detail?.takeIf { it.id == reader.paper }
     val notes = reader.notes.filter { it.page in 1..pages.size }
         .map { it to (pages[it.page - 1].boxes(it).firstOrNull()?.top ?: 0f) }
         .sortedWith(compareBy({ it.first.page }, { it.second }))
-    if (notes.isEmpty()) {
-        Text(tr("android.no_notes"), Modifier.padding(24.dp, 12.dp, 24.dp, 40.dp), color = Muted)
-        return@ModalBottomSheet
-    }
-    LazyColumn(Modifier.padding(horizontal = 20.dp)) {
+    LazyColumn(Modifier.padding(horizontal = 20.dp).imePadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        if (paper != null) item {
+            Memo(paper)
+            FieldTitle(tr("reader.notes"))
+        }
+        if (notes.isEmpty()) item { Text(tr("android.no_notes"), color = Muted) }
         items(notes, { it.first.id }) { (a, y) ->
             NoteLine(a) {
                 close()

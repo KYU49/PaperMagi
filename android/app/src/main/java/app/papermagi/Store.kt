@@ -56,6 +56,8 @@ sealed interface Popup {
     data class Identifiers(val text: String = "") : Popup
     /** 取得できなかったPDFの、題名とURL。 */
     data class Links(val list: List<Pair<String, String>>) : Popup
+    /** 重複の統合。`groups` の先頭が、今出している組。 */
+    data class Merge(val groups: List<Group>, val papers: List<Candidate>, val keep: String, val chosen: Boolean) : Popup
     data class MarksOf(val ids: List<String>) : Popup
     data class AddLabel(val ids: List<String>) : Popup
     /** `label` は名前を変えるラベル。なければ `parent` の下に作る。 */
@@ -303,6 +305,11 @@ object Store {
         if (screens.any { it is Screen.Detail && it.id == id }) detail = found
     }
 
+    /** 同じ欄は、注釈の一覧と論文の画面の両方にある。 */
+    fun memoChanged(id: String, text: String) {
+        detail = detail?.let { if (it.id == id) it.copy(memo = text) else it }
+    }
+
     suspend fun reload() {
         if (core == null) return
         attempt {
@@ -485,6 +492,26 @@ object Store {
             if (links.isNotEmpty() && popup == null) popup = Popup.Links(links)
             reload()
         }
+    }
+
+    /** 2件以上選んでいればその論文、そうでなければ重複していそうな組を順に出す。 */
+    fun askMerge(ids: List<String>) {
+        launch {
+            val chosen = ids.size > 1
+            showGroup(if (chosen) listOf(Group(ids, emptyList(), false)) else duplicates(), chosen)
+        }
+    }
+
+    suspend fun duplicates() = (run("duplicates") as JSONArray).map(::Group)
+
+    /** 先頭の組を出す。なければ閉じる。 */
+    suspend fun showGroup(groups: List<Group>, chosen: Boolean) {
+        val first = groups.firstOrNull() ?: run {
+            popup = null
+            return
+        }
+        val c = run("duplicate_choices", "ids" to first.ids) as JSONObject
+        popup = Popup.Merge(groups, c.getJSONArray("papers").map(::Candidate), c.getString("keep"), chosen)
     }
 
     private fun report(added: Int, known: Int, problems: List<String>, asking: Boolean = false) {

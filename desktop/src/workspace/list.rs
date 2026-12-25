@@ -30,6 +30,7 @@ impl Workspace {
             Scope::Unsorted => tr!("scope.unsorted"),
             Scope::MetadataOnly => tr!("scope.metadata_only"),
             Scope::Retracted => tr!("scope.retracted"),
+            Scope::Duplicates => tr!("scope.duplicates"),
             Scope::Trash => tr!("scope.trash"),
             Scope::Label(id) => self.labels.path(id).unwrap_or_default().into(),
             Scope::Mark(id) => self
@@ -226,6 +227,16 @@ impl Workspace {
                 )
             })
             .child(div().flex_1());
+        if n > 1 && self.scope != Scope::Trash
+            || self.scope == Scope::Duplicates && !self.rows.is_empty()
+        {
+            bar = bar.child(button("merge", tr!("merge.merge"), Kind::Quiet).on_click(
+                cx.listener(|this, _, _, cx| {
+                    let ids = this.chosen();
+                    this.open_merge(ids, cx);
+                }),
+            ));
+        }
         if n > 0 && self.scope == Scope::Trash {
             bar = bar
                 .child(

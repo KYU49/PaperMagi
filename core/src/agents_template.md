@@ -38,6 +38,8 @@
 - `biblio`: `type`, `title`, `authors[]`（`family` / `given`、または `literal`）, `container_title`, `container_title_short`（略誌名）, `issued`（`year` / `month` / `day`）, `volume`, `issue`, `page`, `publisher`, `doi`, `pmid`, `abstract`, `keywords[]`, `retraction`（撤回された論文だけにある。`doi` は撤回を知らせる記事、`date` は撤回された日）。分からない項目は省略される
 - `memo.text`: 論文全体のメモ（なければ省略）
 - `label_ids[]`, `mark_ids[]`（なければ省略）, `is_read_later`（`true` のときだけある）
+- `merged_into`: 統合先の論文の `paper_id`。重複を統合してゴミ箱に入れた論文だけにある
+- `distinct_from[]`: 題名などが似ていても、重複ではないと利用者が決めた論文の `paper_id`（なければ省略）
 - `files[]`: `id`, `role`（`main` / `supporting`）, `path`, `original_name`, `page_count`
 - `deleted_at` がある論文はゴミ箱の中にあるので、特に求められない限り除く。`files[]` と `annotations[]` の各項目も同じ
 

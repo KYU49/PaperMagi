@@ -419,10 +419,12 @@ impl Workspace {
                 Scope::MetadataOnly,
             ),
             (tr!("scope.retracted"), c.retracted, Scope::Retracted),
+            (tr!("scope.duplicates"), c.duplicates, Scope::Duplicates),
             (tr!("scope.trash"), c.trash, Scope::Trash),
         ] {
-            // ほとんどのライブラリには1件もない
-            if scope == Scope::Retracted && count == 0 && self.scope != scope {
+            // ないことが多いので、あるときだけ出す
+            let rare = [Scope::Retracted, Scope::Duplicates].contains(&scope);
+            if rare && count == 0 && self.scope != scope {
                 continue;
             }
             items.push(self.scope_item(name, count, scope, cx));

@@ -43,14 +43,8 @@ struct WordSource(Arc<Session>, tokio::runtime::Handle);
 
 #[cfg(windows)]
 impl crate::word::Source for WordSource {
-    fn papers(&self, ids: &[Uuid]) -> Vec<Paper> {
-        self.1.block_on(async {
-            let mut out = vec![];
-            for id in ids {
-                out.extend(self.0.library.papers(&[*id]).await.unwrap_or_default());
-            }
-            out
-        })
+    fn papers(&self, ids: &[Uuid]) -> Vec<(Uuid, Paper)> {
+        self.1.block_on(self.0.library.current_papers(ids))
     }
 
     fn style(&self, id: &str) -> Result<Vec<u8>, String> {

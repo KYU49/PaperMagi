@@ -66,6 +66,7 @@ export type Modal =
   | { type: "references"; list: Fillable[] }
   | { type: "identifiers" }
   | { type: "links"; links: OpenLink[] }
+  | { type: "merge"; ids: Id[] }
   | { type: "purge"; ids: Id[] }
   | { type: "remove_label"; paper: Id; label: Label }
   | { type: "delete_label"; label: Label }
@@ -110,6 +111,7 @@ const NO_COUNTS: Counts = {
   unsorted: 0,
   metadata_only: 0,
   retracted: 0,
+  duplicates: 0,
   trash: 0,
   labels: {},
   marks: {},
@@ -658,6 +660,11 @@ export async function closeTab(reader: Reader) {
   await reader.close();
   // 開いた日などが変わっている
   if (!active.value) await attempt(() => Promise.all([refresh(), refreshState()]));
+}
+
+/** 論文のタブを閉じる。書きかけの注釈の保存が終わるまで待つ。 */
+export async function closePapers(ids: Id[]) {
+  for (const t of tabs.value.filter((t) => ids.includes(t.paper))) await closeTab(t);
 }
 
 async function closeAllTabs() {

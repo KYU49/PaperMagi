@@ -156,6 +156,7 @@ impl Workspace {
         };
         let width = match modal {
             Modal::Cite(_) => 900.,
+            Modal::Merge(_) => 720.,
             Modal::Edit(_) => 720.,
             Modal::Drive(_) => 640.,
             _ => 560.,
@@ -243,6 +244,9 @@ impl Workspace {
                             ),
                     )
             }
+            Modal::Merge(d) => card
+                .child(closable(tr!("merge.title")))
+                .child(self.render_merge(d, cx)),
             Modal::OpenLinks(links) => card
                 .child(closable(tr!("pdf.links_title")))
                 .child(tr!("pdf.links_body"))

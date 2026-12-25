@@ -8,6 +8,7 @@
 - [x] PDFの取り込み、DOI / PMIDの検出、重複検知、統合
 - [x] 書誌情報の取得（Crossref / PubMed / Semantic Scholar）
 - [x] 撤回された論文の通知と、公開版のPDFの取得（`decisions/0023-retraction-and-open-pdf.md`）
+- [x] 重複の一覧と統合、PDFの横に出す論文全体へのコメント（`decisions/0024-merging-duplicates.md`）
 - [x] PDFの名前の書式（プリセットと自作の書式）
 - [x] `AGENTS.md` の自動生成
 - [x] 動作確認用CLI

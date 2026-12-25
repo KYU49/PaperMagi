@@ -5,10 +5,14 @@ mod translated;
 
 pub use annotate::{PdfEvent, Tool};
 
-use crate::{locale, session::Session, theme, ui};
+use crate::{ime, locale, session::Session, theme, ui};
 use annotate::{Annotating, Overlay};
 use gpui::{prelude::*, *};
-use gpui_component::{ActiveTheme, ElementExt as _, scroll::ScrollableElement as _};
+use gpui_component::{
+    ActiveTheme, ElementExt as _,
+    input::{Textarea, TextareaState},
+    scroll::ScrollableElement as _,
+};
 use papermagi_core::{
     model::{Annotation, AnnotationKind, AnnotationStorage, FileRole, Paper, PaperFile},
     pdf::sha256_hex,
@@ -32,6 +36,8 @@ actions!(pdf, [CopySelection, Undo, ClearSelection]);
 const GAP: f32 = 14.0;
 /// ページの右に注釈を並べる幅。
 const NOTES_WIDTH: f32 = ui::DETAIL_WIDTH;
+/// 論文全体へのコメントの高さを覚えておく名前。
+const MEMO: &str = "memo";
 /// ページの端から注釈の文字までの、引き出し線の長さ。
 const LEADER_WIDTH: f32 = 56.0;
 /// 倍率1.0で、1ptを何論理ピクセルにするか。
@@ -113,6 +119,8 @@ pub struct PdfView {
     ann: Annotating,
     focus: FocusHandle,
     show_notes: bool,
+    /// 注釈の一番上に出す、論文全体へのコメントの入力欄。
+    memo: Option<Entity<TextareaState>>,
     /// 注釈の表示の高さ。描画してみないと分からないので、描画のたびに記録する。
     note_heights: HashMap<String, f32>,
     /// 初めて開いたPDFを、描画したときに幅に合わせる。
@@ -165,6 +173,7 @@ impl PdfView {
             ann: Annotating::default(),
             focus: cx.focus_handle(),
             show_notes: true,
+            memo: None,
             note_heights: HashMap::new(),
             fit_on_open: false,
             spread: false,
@@ -544,9 +553,11 @@ impl PdfView {
         cx.notify();
     }
 
-    pub fn set_show_notes(&mut self, show: bool, cx: &mut Context<Self>) {
-        if self.show_notes != show {
-            self.show_notes = show;
+    /// `memo` があれば、ページの横に注釈と並べて出す。
+    pub fn set_notes_panel(&mut self, memo: Option<Entity<TextareaState>>, cx: &mut Context<Self>) {
+        if self.memo != memo {
+            self.show_notes = memo.is_some();
+            self.memo = memo;
             cx.notify();
         }
     }
@@ -875,34 +886,21 @@ impl PdfView {
         let left = self.gaps() + self.widest() * s + LEADER_WIDTH - GAP;
         let (mut leaders, mut out) = (vec![], vec![]);
         let mut floor = 0.0_f32;
+        if let Some(memo) = &self.memo {
+            let content = div()
+                .occlude()
+                .child(ui::field_title(tr!("paper.memo")).pt_0())
+                .child(ime::field(memo, Textarea::new(memo)));
+            out.push(self.beside_page(MEMO.into(), left, GAP, content, cx));
+            floor = GAP + self.note_heights.get(MEMO).copied().unwrap_or(80.0) + 14.0;
+        }
         for (y, right, edge, a) in notes {
             let top = (y - 11.0).max(floor);
             let height = self.note_heights.get(&a.id).copied().unwrap_or(44.0);
             floor = top + height + 14.0;
             leaders.push((y, right, edge, top + 11.0, theme::parse(&a.color)));
-            let (view, id) = (cx.entity(), a.id.clone());
-            out.push(
-                div()
-                    .absolute()
-                    .left(px(left))
-                    .top(px(top))
-                    .w(px(NOTES_WIDTH - LEADER_WIDTH - 4.0))
-                    .child(self.render_note(a, cx))
-                    .on_prepaint(move |bounds, window, cx| {
-                        let h = f32::from(bounds.size.height);
-                        let known = view.read(cx).note_heights.get(&id).copied();
-                        if known.is_none_or(|k| (k - h).abs() > 0.5) {
-                            // 描画の途中では変更できないので、次の描画で反映する
-                            window.on_next_frame(move |_, cx| {
-                                view.update(cx, |v, cx| {
-                                    v.note_heights.insert(id, h);
-                                    cx.notify();
-                                });
-                            });
-                        }
-                    })
-                    .into_any_element(),
-            );
+            let note = self.render_note(a, cx);
+            out.push(self.beside_page(a.id.clone(), left, top, note, cx));
         }
         let lines = canvas(
             |_, _, _| (),
@@ -929,6 +927,38 @@ impl PdfView {
         .size_full();
         out.insert(0, lines.into_any_element());
         out
+    }
+
+    /// ページの右に置くもの。次のものを重ならないように並べるため、高さを覚えておく。
+    fn beside_page(
+        &self,
+        id: String,
+        left: f32,
+        top: f32,
+        content: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let view = cx.entity();
+        div()
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(NOTES_WIDTH - LEADER_WIDTH - 4.0))
+            .child(content)
+            .on_prepaint(move |bounds, window, cx| {
+                let h = f32::from(bounds.size.height);
+                let known = view.read(cx).note_heights.get(&id).copied();
+                if known.is_none_or(|k| (k - h).abs() > 0.5) {
+                    // 描画の途中では変更できないので、次の描画で反映する
+                    window.on_next_frame(move |_, cx| {
+                        view.update(cx, |v, cx| {
+                            v.note_heights.insert(id, h);
+                            cx.notify();
+                        });
+                    });
+                }
+            })
+            .into_any_element()
     }
 
     fn render_outline(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {

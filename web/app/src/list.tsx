@@ -52,6 +52,7 @@ function scopeName(): string {
     unsorted: tr("scope.unsorted"),
     metadata_only: tr("scope.metadata_only"),
     retracted: tr("scope.retracted"),
+    duplicates: tr("scope.duplicates"),
     trash: tr("scope.trash"),
   };
   return names[s.type];
@@ -98,6 +99,12 @@ function Toolbar() {
         </Button>
       )}
       <div class="grow" />
+      {((n > 1 && scope.value.type !== "trash") ||
+        (scope.value.type === "duplicates" && rows.value.length > 0)) && (
+        <Button onClick={() => (modal.value = { type: "merge", ids: chosen.value })}>
+          {tr("merge.merge")}
+        </Button>
+      )}
       {n > 0 &&
         (scope.value.type === "trash" ? (
           <>

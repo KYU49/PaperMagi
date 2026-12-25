@@ -892,6 +892,55 @@ main {
   padding-bottom: 8px;
 }
 
+.merge-reasons,
+.merge-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+
+.merge-papers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.merge-paper {
+  display: flex;
+  flex: none;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.merge-paper.on {
+  border-color: currentcolor;
+}
+
+.merge-paper > input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  accent-color: currentcolor;
+}
+
+.merge-paper > div {
+  min-width: 0;
+}
+
+.merge-memo {
+  display: -webkit-box;
+  padding-top: 4px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .open-links {
   display: flex;
   flex-direction: column;
@@ -1117,6 +1166,14 @@ main {
 .note {
   position: absolute;
   cursor: auto;
+}
+
+.paper-memo .field-title {
+  padding-top: 0;
+}
+
+.paper-memo textarea {
+  min-height: 58px;
 }
 
 .note-text {

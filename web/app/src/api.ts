@@ -16,6 +16,7 @@ export type Scope =
         | "unsorted"
         | "metadata_only"
         | "retracted"
+        | "duplicates"
         | "trash";
     }
   | { type: "label" | "mark"; value: Id };
@@ -59,9 +60,35 @@ export interface Counts {
   unsorted: number;
   metadata_only: number;
   retracted: number;
+  duplicates: number;
   trash: number;
   labels: Record<Id, number>;
   marks: Record<Id, number>;
+}
+
+/** 重複していそうな論文の組。 */
+export interface DuplicateGroup {
+  ids: Id[];
+  reasons: ("doi" | "pmid" | "same_file" | "same_content" | "title")[];
+  /** 確かめなくても、同じ論文だと言えるか。 */
+  certain: boolean;
+}
+
+export interface DuplicateChoices {
+  papers: {
+    id: Id;
+    title: string;
+    authors: string;
+    source: string;
+    doi: string | null;
+    labels: string[];
+    memo: string;
+    notes: number;
+    pdfs: number;
+    added_at: string;
+  }[];
+  /** 残すのに向いている論文。 */
+  keep: Id;
 }
 
 export interface Label {
@@ -285,6 +312,11 @@ export interface Ops {
   fill_references: [{ token: number; fill: boolean }, number];
   add_identifiers: [{ text: string }, Imported];
   find_pdfs: [{ ids: Id[] }, { text: string; failed: boolean; links: OpenLink[] }];
+  duplicates: [{}, DuplicateGroup[]];
+  duplicate_choices: [{ ids: Id[] }, DuplicateChoices];
+  merge: [{ keep: Id; others: Id[] }, null];
+  merge_certain: [{}, { n: number; error: string | null }];
+  keep_apart: [{ ids: Id[]; others: Id[] }, null];
   check_retractions: [Record<string, never>, { found: number; more: boolean }];
   form: [{ id: Id }, Form];
   save_form: [{ id: Id; form: Form }, null];

@@ -120,6 +120,9 @@ function commands(): Item[] {
     ...(counts.value.retracted > 0
       ? [go("scope", tr("scope.retracted"), { type: "retracted" })]
       : []),
+    ...(counts.value.duplicates > 0
+      ? [go("scope", tr("scope.duplicates"), { type: "duplicates" })]
+      : []),
     go("scope", tr("scope.trash"), { type: "trash" }),
     ...marks.value.map((m) => go("bookmark", m.name, { type: "mark", value: m.id })),
     ...labels.value.map((l) => go("tag", l.path, { type: "label", value: l.id })),

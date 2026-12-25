@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { run, type Id } from "./api";
 import { tr } from "./i18n";
-import { fail } from "./state";
+import { detail, fail } from "./state";
 import { FieldTitle } from "./ui";
 
 /** 入力が止まってから保存するまでの時間。 */
@@ -20,6 +20,11 @@ export function Memo({ id, text }: { id: Id; text: string }) {
     if (next === state.saved) return;
     const before = state.saved;
     state.saved = next;
+    // 同じ欄は、注釈の横と書誌情報の両方にある
+    const d = detail.value;
+    if (d?.paper.id === id) {
+      detail.value = { ...d, paper: { ...d.paper, memo: { ...d.paper.memo, text: next } } };
+    }
     run("set_memo", { id, text: next }).catch((e) => {
       state.saved = before;
       fail(e);

@@ -193,7 +193,7 @@ private fun FileLine(p: Paper, f: PaperFile, named: Boolean) = Box {
 
 /** 論文全体のメモ。保存のボタンはなく、書くと自動で保存する。 */
 @Composable
-private fun Memo(p: Paper) {
+fun Memo(p: Paper) {
     var saved by remember(p.id) { mutableStateOf(p.memo) }
     var text by remember(p.id) { mutableStateOf(p.memo) }
     // 他の端末での変更。書きかけの文章は置き換えない
@@ -208,6 +208,7 @@ private fun Memo(p: Paper) {
         if (next != saved) {
             val before = saved
             saved = next
+            Store.memoChanged(p.id, next)
             Store.scope.launchSaving({ Store.run("set_memo", "id" to p.id, "text" to next) }) { saved = before }
         }
     }

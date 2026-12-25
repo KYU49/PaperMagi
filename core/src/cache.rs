@@ -8,11 +8,15 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value as Sql};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::Path,
+};
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 /// テーブル定義を変えたら上げる。古いキャッシュは捨てて作り直す。
-const CACHE_VERSION: u32 = 6;
+const CACHE_VERSION: u32 = 7;
 
 /// 外部のAIエージェントも読むので、変更したら `agents_md` の説明も直す。
 pub const SCHEMA: &str = "
@@ -23,10 +27,12 @@ CREATE TABLE papers (
   doi TEXT, pmid TEXT, abstract TEXT, keywords TEXT NOT NULL, memo TEXT NOT NULL,
   is_read_later INTEGER NOT NULL, has_pdf INTEGER NOT NULL,
   added_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, last_read_at TEXT,
-  is_retracted INTEGER NOT NULL
+  is_retracted INTEGER NOT NULL, title_key TEXT NOT NULL
 );
 CREATE INDEX papers_doi ON papers(doi);
 CREATE INDEX papers_pmid ON papers(pmid);
+CREATE INDEX papers_title_key ON papers(title_key);
+CREATE TABLE distinct_papers (paper_id TEXT NOT NULL, other_id TEXT NOT NULL, PRIMARY KEY (paper_id, other_id)) WITHOUT ROWID;
 CREATE TABLE labels (id TEXT PRIMARY KEY, name TEXT NOT NULL, parent_id TEXT, path TEXT NOT NULL, sort_order REAL NOT NULL);
 CREATE TABLE paper_labels (paper_id TEXT NOT NULL, label_id TEXT NOT NULL, PRIMARY KEY (paper_id, label_id)) WITHOUT ROWID;
 CREATE INDEX paper_labels_label ON paper_labels(label_id);
@@ -72,6 +78,8 @@ pub enum Scope {
     MetadataOnly,
     /// 撤回された論文。
     Retracted,
+    /// 同じ論文が、ほかにも登録されていそうなもの。
+    Duplicates,
     Trash,
     /// 子孫のラベルが付いた論文も含む。
     Label(Uuid),
@@ -88,6 +96,7 @@ pub struct Counts {
     pub unsorted: usize,
     pub metadata_only: usize,
     pub retracted: usize,
+    pub duplicates: usize,
     pub trash: usize,
     /// 子孫のラベルが付いた論文も含む。1件もないラベルは入らない。
     pub labels: HashMap<Uuid, usize>,
@@ -292,12 +301,12 @@ impl Cache {
         self.db
             .prepare_cached(
                 "INSERT INTO papers (id, title, authors, year, container_title, doi, pmid, abstract,
-                   is_read_later, has_pdf, added_at, updated_at, deleted_at, keywords, memo, is_retracted)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
+                   is_read_later, has_pdf, added_at, updated_at, deleted_at, keywords, memo, is_retracted, title_key)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
                  ON CONFLICT(id) DO UPDATE SET title=?2, authors=?3, year=?4, container_title=?5, doi=?6,
                    pmid=?7, abstract=?8, is_read_later=?9, has_pdf=?10, added_at=?11,
                    updated_at=?12, deleted_at=?13, keywords=?14, memo=?15,
-                   is_retracted=?16",
+                   is_retracted=?16, title_key=?17",
             )?
             .execute(params![
                 id,
@@ -316,8 +325,13 @@ impl Cache {
                 keywords,
                 p.memo(),
                 b.retraction.is_some(),
+                title_key(&b.title),
             ])?;
-        for (table, ids) in [("paper_labels", &p.label_ids), ("paper_marks", &p.mark_ids)] {
+        for (table, ids) in [
+            ("paper_labels", &p.label_ids),
+            ("paper_marks", &p.mark_ids),
+            ("distinct_papers", &p.distinct_from),
+        ] {
             self.db
                 .execute(&format!("DELETE FROM {table} WHERE paper_id = ?1"), [&id])?;
             for x in ids {
@@ -542,7 +556,7 @@ impl Cache {
     }
 
     /// 分類の論文を選ぶ条件（SQLと引数）。すべて満たすものが対象になる。
-    fn scope_conditions(scope: Scope) -> (Vec<String>, Vec<Sql>) {
+    fn scope_conditions(&self, scope: Scope) -> Result<(Vec<String>, Vec<Sql>)> {
         let mut conditions: Vec<String> = vec![];
         let mut args: Vec<Sql> = vec![];
         if scope != Scope::Trash {
@@ -563,6 +577,12 @@ impl Cache {
             ),
             Scope::MetadataOnly => conditions.push("NOT p.has_pdf".into()),
             Scope::Retracted => conditions.push("p.is_retracted".into()),
+            Scope::Duplicates => {
+                let groups = self.duplicate_groups()?;
+                let ids = groups.iter().flat_map(|g| &g.ids);
+                let ids: Vec<_> = ids.map(|id| format!("'{id}'")).collect();
+                conditions.push(format!("p.id IN ({})", ids.join(",")));
+            }
             Scope::Trash => conditions.push("p.deleted_at IS NOT NULL".into()),
             Scope::Label(id) => {
                 conditions.push(
@@ -578,12 +598,12 @@ impl Cache {
                 args.push(id.to_string().into());
             }
         }
-        (conditions, args)
+        Ok((conditions, args))
     }
 
     pub fn counts(&self) -> Result<Counts> {
         let count = |scope| -> Result<usize> {
-            let (conditions, args) = Self::scope_conditions(scope);
+            let (conditions, args) = self.scope_conditions(scope)?;
             let filter = if conditions.is_empty() {
                 "1".to_owned()
             } else {
@@ -612,6 +632,7 @@ impl Cache {
             unsorted: count(Scope::Unsorted)?,
             metadata_only: count(Scope::MetadataOnly)?,
             retracted: count(Scope::Retracted)?,
+            duplicates: self.duplicate_groups()?.iter().map(|g| g.ids.len()).sum(),
             trash: count(Scope::Trash)?,
             // UNIONは同じ組を2度たどらないので、ラベルの親子が循環していても止まる
             labels: grouped(
@@ -630,7 +651,7 @@ impl Cache {
     }
 
     pub fn list(&self, q: &ListQuery) -> Result<Vec<PaperRow>> {
-        let (mut conditions, mut args) = Self::scope_conditions(q.scope);
+        let (mut conditions, mut args) = self.scope_conditions(q.scope)?;
         // 語ごとに調べるので、題名と本文に分かれて出てくる組み合わせでも見つかる
         let terms = text_index::match_expressions(&q.search);
         if terms.is_empty() && !q.search.trim().is_empty() {
@@ -714,14 +735,28 @@ impl Cache {
                 },
             ))
         })?;
-        rows.map(|row| {
-            let (id, row) = row?;
-            Ok(PaperRow {
-                id: parse_id(&id)?,
-                ..row
+        let mut out = rows
+            .map(|row| {
+                let (id, row) = row?;
+                Ok(PaperRow {
+                    id: parse_id(&id)?,
+                    ..row
+                })
             })
-        })
-        .collect()
+            .collect::<Result<Vec<_>>>()?;
+        if q.scope == Scope::Duplicates {
+            // 同じ論文どうしを隣に並べる。組は、先に出てくる論文の順
+            let mut group = HashMap::new();
+            for (i, g) in self.duplicate_groups()?.into_iter().enumerate() {
+                group.extend(g.ids.into_iter().map(|id| (id, i)));
+            }
+            let mut first = HashMap::new();
+            for (i, r) in out.iter().enumerate() {
+                first.entry(group.get(&r.id)).or_insert(i);
+            }
+            out.sort_by_key(|r| first[&group.get(&r.id)]);
+        }
+        Ok(out)
     }
 }
 
@@ -729,7 +764,8 @@ fn parse_id(s: &str) -> Result<Uuid> {
     Uuid::parse_str(s).map_err(|e| Error::Cache(e.to_string()))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DuplicateReason {
     Doi,
     Pmid,
@@ -737,4 +773,215 @@ pub enum DuplicateReason {
     SameFile,
     /// 注釈などは違うが、ページの内容が同じ。
     SameContent,
+    /// 題名が同じで、著者と年も食い違わない。
+    Title,
+}
+
+/// 同じ論文と思われるものの組。
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DuplicateGroup {
+    /// 先に追加した順。
+    pub ids: Vec<Uuid>,
+    pub reasons: Vec<DuplicateReason>,
+    /// DOIなどが同じで題名も合っていて、確かめなくても同じ論文だと言えるか。
+    pub certain: bool,
+}
+
+/// 記号、空白、大文字と小文字の違いを無視して題名を比べる。
+pub(crate) fn title_key(title: &str) -> String {
+    let letters = title.nfkc().filter(|c| c.is_alphanumeric());
+    letters.flat_map(char::to_lowercase).collect()
+}
+
+/// 題名だけで同じ論文とみなすのに必要な長さ。`Editorial` などの短い題名は、別の論文にもよくある。
+const LONG_TITLE: usize = 20;
+
+struct Candidate {
+    id: Uuid,
+    title: String,
+    first_author: String,
+    year: Option<i32>,
+    doi: Option<String>,
+    pmid: Option<String>,
+}
+
+impl Candidate {
+    fn conflicts(&self, o: &Self) -> bool {
+        let differ = |a: &Option<String>, b: &Option<String>| a.is_some() && b.is_some() && a != b;
+        differ(&self.doi, &o.doi) || differ(&self.pmid, &o.pmid)
+    }
+
+    fn same_title(&self, o: &Self) -> bool {
+        self.title.is_empty()
+            || o.title.is_empty()
+            || self.title.contains(&o.title)
+            || o.title.contains(&self.title)
+    }
+
+    /// 題名が同じ論文について、ほかの項目も合うか。
+    fn same_paper(&self, o: &Self) -> bool {
+        let words = |s: &str| -> Vec<String> {
+            let words = s.split(|c: char| !c.is_alphanumeric());
+            let words = words.filter(|w| w.chars().count() > 1);
+            words.map(str::to_lowercase).collect()
+        };
+        let (a, b) = (words(&self.first_author), words(&o.first_author));
+        // 姓が先に来る。下の名前だけが同じ人は多い
+        let author = a.first().zip(b.first());
+        let author = author.map(|(x, y)| b.contains(x) || a.contains(y));
+        // オンライン版と冊子で、年が1つずれることがある
+        let year = self.year.zip(o.year).map(|(a, b)| a.abs_diff(b) <= 1);
+        !self.conflicts(o)
+            && author != Some(false)
+            && year != Some(false)
+            && (self.title.chars().count() >= LONG_TITLE
+                || (author, year) == (Some(true), Some(true)))
+    }
+}
+
+/// つながったものを1つの組にする。
+struct Groups(Vec<usize>);
+
+impl Groups {
+    fn root(&self, mut i: usize) -> usize {
+        while self.0[i] != i {
+            i = self.0[i];
+        }
+        i
+    }
+
+    fn join(&mut self, a: usize, b: usize) {
+        let (a, b) = (self.root(a), self.root(b));
+        self.0[a.max(b)] = a.min(b);
+    }
+}
+
+impl Cache {
+    /// ゴミ箱以外の論文から、同じ論文と思われる組を探す。新しく追加したものを含む組から順に並べる。
+    pub fn duplicate_groups(&self) -> Result<Vec<DuplicateGroup>> {
+        let column = |c: &str| {
+            format!(
+                "SELECT {c}, id FROM papers WHERE deleted_at IS NULL AND {c} IN
+                   (SELECT {c} FROM papers WHERE deleted_at IS NULL AND {c} IS NOT NULL AND {c} != ''
+                    GROUP BY {c} HAVING count(*) > 1) ORDER BY {c}"
+            )
+        };
+        let file = |c: &str| {
+            format!(
+                "WITH f AS (SELECT DISTINCT {c} AS k, paper_id FROM files JOIN papers p ON p.id = paper_id
+                   WHERE role = 'main' AND p.deleted_at IS NULL AND {c} IS NOT NULL)
+                 SELECT k, paper_id FROM f
+                 WHERE k IN (SELECT k FROM f GROUP BY k HAVING count(*) > 1) ORDER BY k"
+            )
+        };
+        let mut buckets: Vec<(DuplicateReason, Vec<String>)> = vec![];
+        for (reason, sql) in [
+            (DuplicateReason::Doi, column("doi")),
+            (DuplicateReason::Pmid, column("pmid")),
+            (DuplicateReason::SameFile, file("original_sha256")),
+            (DuplicateReason::SameContent, file("content_fingerprint")),
+            (DuplicateReason::Title, column("title_key")),
+        ] {
+            let mut s = self.db.prepare_cached(&sql)?;
+            let rows = s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let mut last = None;
+            for row in rows {
+                let (key, id) = row?;
+                if last.as_ref() != Some(&key) {
+                    buckets.push((reason, vec![]));
+                    last = Some(key);
+                }
+                buckets.last_mut().expect("直前に足した").1.push(id);
+            }
+        }
+        if buckets.is_empty() {
+            return Ok(vec![]);
+        }
+
+        let mut index: HashMap<String, usize> = HashMap::new();
+        let mut papers: Vec<Candidate> = vec![];
+        let mut read = self.db.prepare_cached(
+            "SELECT title_key, authors, year, doi, pmid FROM papers WHERE id = ?1",
+        )?;
+        for id in buckets.iter().flat_map(|b| &b.1) {
+            if index.contains_key(id) {
+                continue;
+            }
+            let uuid = parse_id(id)?;
+            let c = read.query_row([id], |r| {
+                let authors: String = r.get(1)?;
+                Ok(Candidate {
+                    id: uuid,
+                    title: r.get(0)?,
+                    first_author: authors.split(", ").next().unwrap_or_default().to_owned(),
+                    year: r.get(2)?,
+                    doi: r.get(3)?,
+                    pmid: r.get(4)?,
+                })
+            })?;
+            index.insert(id.clone(), papers.len());
+            papers.push(c);
+        }
+        let mut distinct = HashSet::new();
+        let mut s = self
+            .db
+            .prepare_cached("SELECT paper_id, other_id FROM distinct_papers")?;
+        for row in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (a, b) = row?;
+            if let (Some(a), Some(b)) = (index.get(&a), index.get(&b)) {
+                distinct.insert((*a.min(b), *a.max(b)));
+            }
+        }
+
+        let mut all = Groups((0..papers.len()).collect());
+        let mut certain = Groups((0..papers.len()).collect());
+        let mut links = vec![];
+        for (reason, ids) in &buckets {
+            let ids: Vec<usize> = ids.iter().map(|id| index[id]).collect();
+            for (n, a) in ids.iter().enumerate() {
+                for b in &ids[n + 1..] {
+                    let (x, y) = (&papers[*a], &papers[*b]);
+                    if distinct.contains(&(*a.min(b), *a.max(b)))
+                        || (*reason == DuplicateReason::Title && !x.same_paper(y))
+                    {
+                        continue;
+                    }
+                    all.join(*a, *b);
+                    links.push((*a, *reason));
+                    if *reason != DuplicateReason::Title && !x.conflicts(y) && x.same_title(y) {
+                        certain.join(*a, *b);
+                    }
+                }
+            }
+        }
+        let mut groups: BTreeMap<usize, DuplicateGroup> = BTreeMap::new();
+        for (i, p) in papers.iter().enumerate() {
+            let g = groups.entry(all.root(i)).or_insert(DuplicateGroup {
+                ids: vec![],
+                reasons: vec![],
+                certain: true,
+            });
+            g.certain &= certain.root(i) == certain.root(all.root(i));
+            g.ids.push(p.id);
+        }
+        for (i, reason) in links {
+            if let Some(g) = groups.get_mut(&all.root(i))
+                && !g.reasons.contains(&reason)
+            {
+                g.reasons.push(reason);
+            }
+        }
+        let mut out: Vec<_> = groups.into_values().filter(|g| g.ids.len() > 1).collect();
+        for g in &mut out {
+            // UUIDは作った順に並ぶ
+            g.ids.sort();
+            g.reasons.sort();
+            // ファイルが同じなら、内容も同じ
+            if g.reasons.contains(&DuplicateReason::SameFile) {
+                g.reasons.retain(|r| *r != DuplicateReason::SameContent);
+            }
+        }
+        out.sort_by(|a, b| b.ids.last().cmp(&a.ids.last()));
+        Ok(out)
+    }
 }

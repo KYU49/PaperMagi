@@ -56,6 +56,9 @@ pub struct Paper {
     /// 重複として統合されたとき、統合先の論文。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_into: Option<Uuid>,
+    /// 似ているが重複ではないと、利用者が決めた論文。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub distinct_from: Vec<Uuid>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -76,6 +79,7 @@ impl Paper {
             updated_at: t,
             deleted_at: None,
             merged_into: None,
+            distinct_from: vec![],
             extra: Map::new(),
         }
     }

@@ -13,6 +13,7 @@ mod info;
 mod list;
 mod marks;
 mod memo;
+mod merge;
 mod models;
 mod network_settings;
 mod palette;
@@ -152,6 +153,8 @@ enum Modal {
     AddIdentifiers,
     /// 取得できなかったPDFを、ブラウザで開いてもらう。
     OpenLinks(Vec<OpenLink>),
+    /// 重複した論文の統合。
+    Merge(merge::MergeDialog),
     ConfirmPurge(Vec<Uuid>),
     RemoveLabel {
         paper: Uuid,

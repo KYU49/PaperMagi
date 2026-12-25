@@ -98,6 +98,18 @@ enum Command {
     ExtractMissing,
     /// 無料で公開されているPDFを探して追加する
     FindPdf { ids: Vec<Uuid> },
+    /// 重複していそうな論文を表示する。--merge を付けると、確実なものをまとめて統合する
+    Duplicates {
+        #[arg(long)]
+        merge: bool,
+    },
+    /// 重複した論文を統合する。注釈やメモは両方のものを残す
+    Merge {
+        /// 残す論文
+        keep: Uuid,
+        #[arg(required = true)]
+        others: Vec<Uuid>,
+    },
     /// 撤回された論文がないかを調べる
     CheckRetractions,
     /// 同期フォルダの変更を取り込む
@@ -327,6 +339,30 @@ async fn run(cli: Cli) -> Result<()> {
             for l in r.links {
                 println!("{}\t{}", l.url, l.title);
             }
+        }
+        Command::Duplicates { merge } => {
+            if merge {
+                let (done, error) = lib.merge_certain().await?;
+                println!("{}組を統合しました", done.len());
+                if let Some(e) = error {
+                    println!("統合できなかったものがあります: {e}");
+                }
+            }
+            for g in lib.duplicate_groups()? {
+                let c = lib.duplicate_choices(&g.ids).await?;
+                let sure = if g.certain { "確実" } else { "要確認" };
+                println!("[{sure}] {:?}", g.reasons);
+                for p in c.papers {
+                    let mark = if p.id == c.keep { "*" } else { " " };
+                    println!("{mark} {}\t{}\t{}", p.id, p.source, p.title);
+                }
+            }
+        }
+        Command::Merge { keep, others } => {
+            for id in others {
+                lib.merge_papers(keep, id).await?;
+            }
+            println!("統合しました");
         }
         Command::CheckRetractions => {
             let http = http()?;

@@ -166,9 +166,9 @@ private fun Sidebar(close: () -> Unit) {
     }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(10.dp)) {
         Text(Store.place?.name.orEmpty(), Modifier.padding(14.dp, 10.dp), fontWeight = FontWeight.Bold, fontSize = 17.sp)
-        for (type in listOf("all", "read_later", "recently_added", "recently_read", "unsorted", "metadata_only", "retracted", "trash")) {
-            // ほとんどのライブラリには1件もない
-            if (type == "retracted" && counts.optInt(type) == 0 && Store.shown.type != type) continue
+        for (type in listOf("all", "read_later", "recently_added", "recently_read", "unsorted", "metadata_only", "retracted", "duplicates", "trash")) {
+            // ないことが多いので、あるときだけ出す
+            if (type in listOf("retracted", "duplicates") && counts.optInt(type) == 0 && Store.shown.type != type) continue
             Entry(tr("scope.$type"), counts.optInt(type), Store.shown.type == type) { go(Scope(type)) }
         }
         Heading(tr("mark.title")) {
@@ -290,6 +290,9 @@ private fun Papers(openDrawer: () -> Unit) = Box(Modifier.fillMaxSize()) {
                     Text(tr(if (everywhere) "list.search_scope" else "list.search_all"), maxLines = 1)
                 }
             }
+            if (Store.shown.type == "duplicates" && Store.rows.isNotEmpty() && !everywhere) {
+                TextButton({ Store.askMerge(emptyList()) }) { Text(tr("merge.merge"), maxLines = 1) }
+            }
             SortButton()
         }
         PullToRefreshBox(refreshing, {
@@ -361,6 +364,7 @@ private fun SelectionBar() = Bar {
             done()
             Store.findPdfs(ids)
         }
+        if (ids.size > 1) PicButton(R.drawable.ic_merge, tr("merge.merge")) { Store.askMerge(ids) }
         PicButton(R.drawable.ic_bookmark, tr("mark.change")) { Store.popup = Popup.MarksOf(ids) }
         PicButton(R.drawable.ic_tag, tr("label.add")) { Store.popup = Popup.AddLabel(ids) }
         PicButton(R.drawable.ic_quote, tr("cite.title")) { Store.open(Screen.Cite(ids)) }

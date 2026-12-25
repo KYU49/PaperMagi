@@ -119,6 +119,23 @@ pub enum Op {
     FindPdfs {
         ids: Vec<Uuid>,
     },
+    /// 重複していそうな論文の組。
+    Duplicates,
+    DuplicateChoices {
+        ids: Vec<Uuid>,
+    },
+    /// `others` を `keep` に統合する。
+    Merge {
+        keep: Uuid,
+        others: Vec<Uuid>,
+    },
+    /// 確かめなくてよい重複を、まとめて統合する。
+    MergeCertain,
+    /// `ids` と `others` は重複ではないと決める。
+    KeepApart {
+        ids: Vec<Uuid>,
+        others: Vec<Uuid>,
+    },
     /// 撤回されていないかを調べる。`more` なら、少し待ってからもう一度呼ぶ。
     CheckRetractions,
 
@@ -404,6 +421,22 @@ impl App {
             Op::FindPdfs { ids } => {
                 let r = lib.find_open_pdfs(&*self.http, &ids).await?;
                 json!({ "text": r.summary(), "failed": r.error.is_some(), "links": to_json(r.links)? })
+            }
+            Op::Duplicates => to_json(lib.duplicate_groups()?)?,
+            Op::DuplicateChoices { ids } => to_json(lib.duplicate_choices(&ids).await?)?,
+            Op::Merge { keep, others } => {
+                for id in others {
+                    lib.merge_papers(keep, id).await?;
+                }
+                Value::Null
+            }
+            Op::MergeCertain => {
+                let (done, error) = lib.merge_certain().await?;
+                json!({ "n": done.len(), "error": error.map(|e| e.to_string()) })
+            }
+            Op::KeepApart { ids, others } => {
+                lib.mark_distinct(&ids, &others).await?;
+                Value::Null
             }
             Op::CheckRetractions => to_json(lib.check_retractions(&*self.http).await?)?,
 

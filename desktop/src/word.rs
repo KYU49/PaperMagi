@@ -65,8 +65,8 @@ pub enum Action {
 
 /// 論文と書式の取り出し方。
 pub trait Source {
-    /// 今の書誌情報。ライブラリにない論文は含めない。
-    fn papers(&self, ids: &[Uuid]) -> Vec<Paper>;
+    /// 今の書誌情報。統合した論文は、統合先のものになる。ライブラリにない論文は含めない。
+    fn papers(&self, ids: &[Uuid]) -> Vec<(Uuid, Paper)>;
     fn style(&self, id: &str) -> Result<Vec<u8>>;
 }
 
@@ -483,13 +483,21 @@ fn refresh(
         items.insert(id_of(item).to_owned(), item.clone());
     }
     let ids: Vec<Uuid> = items.keys().filter_map(|id| id.parse().ok()).collect();
-    let papers = source.papers(&ids);
-    let current = citation::csl_json(&papers.iter().collect::<Vec<_>>());
-    for item in current.as_array().into_iter().flatten() {
-        items.insert(id_of(item).to_owned(), item.clone());
+    for (id, paper) in source.papers(&ids) {
+        if let Some(item) = citation::csl_json(&[&paper]).get(0) {
+            items.insert(id.to_string(), item.clone());
+        }
     }
+    let mut cited_items: BTreeMap<String, Value> = BTreeMap::new();
     for p in &mut places {
-        let new: Vec<Value> = p.items.iter().map(|i| items[id_of(i)].clone()).collect();
+        let mut new: Vec<Value> = vec![];
+        for item in p.items.iter().map(|i| &items[id_of(i)]) {
+            // 統合して同じ論文になったものは、1つにする
+            if !new.iter().any(|n| id_of(n) == id_of(item)) {
+                new.push(item.clone());
+                cited_items.insert(id_of(item).to_owned(), item.clone());
+            }
+        }
         if new != p.items {
             p.field.obj("Code")?.set("Text", cite_code(&new).as_str())?;
             p.items = new;
@@ -501,7 +509,7 @@ fn refresh(
         .iter()
         .map(|p| p.items.iter().map(|i| id_of(i).to_owned()).collect())
         .collect();
-    let all = json!(items.into_values().collect::<Vec<_>>());
+    let all = json!(cited_items.into_values().collect::<Vec<_>>());
     let formatted = citation::format_document(&all, &cited, &csl).map_err(|e| e.to_string())?;
 
     // 変わったところだけ書く。書式を変えたときは、文字が同じでも上付きなどが違うので全部書く
@@ -544,12 +552,24 @@ mod tests {
     struct Fixed(Vec<Paper>);
 
     impl Source for Fixed {
-        fn papers(&self, ids: &[Uuid]) -> Vec<Paper> {
+        fn papers(&self, ids: &[Uuid]) -> Vec<(Uuid, Paper)> {
             let own = self.0.iter().filter(|p| ids.contains(&p.id));
-            own.cloned().collect()
+            own.map(|p| (p.id, p.clone())).collect()
         }
         fn style(&self, id: &str) -> Result<Vec<u8>> {
             Ok(citation::builtin_style(id).unwrap().to_vec())
+        }
+    }
+
+    /// 重複を統合した後のライブラリ。
+    struct Merged(Vec<(Uuid, Paper)>);
+
+    impl Source for Merged {
+        fn papers(&self, _: &[Uuid]) -> Vec<(Uuid, Paper)> {
+            self.0.clone()
+        }
+        fn style(&self, id: &str) -> Result<Vec<u8>> {
+            Fixed(vec![]).style(id)
         }
     }
 
@@ -700,7 +720,7 @@ mod tests {
             app,
             Action::Update,
             Some(nature.clone()),
-            nature,
+            nature.clone(),
             &Fixed(vec![]),
         )
         .unwrap();
@@ -708,6 +728,18 @@ mod tests {
         assert_eq!(places.len(), 2);
         let text = lists[0].obj("Result").unwrap().text("Text").unwrap();
         assert!(text.contains("α𝛼"), "{text}");
+
+        // 1つ目と3つ目を2つ目に統合すると、同じ番号になり、1か所に2度は出ない
+        let merged = Merged(vec![
+            (all[0].id, all[1].clone()),
+            (all[2].id, all[1].clone()),
+        ]);
+        apply(app, Action::Update, None, nature, &merged).unwrap();
+        let (places, lists) = find(&doc).unwrap();
+        let text = |f: &Obj| f.obj("Result").unwrap().text("Text").unwrap();
+        let shown: Vec<_> = places.iter().map(|p| text(&p.field)).collect();
+        assert_eq!(shown, ["1", "1,2"]);
+        assert_eq!(text(&lists[0]).split('\r').count(), 2);
         doc.call("Close", vec![0.into()]).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }

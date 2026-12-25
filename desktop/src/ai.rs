@@ -48,6 +48,18 @@ pub fn save(library: Uuid, paper: Uuid, messages: &[Message]) -> Result<()> {
     })
 }
 
+/// 統合した論文の会話を、残す論文の会話の後ろにつなげる。
+pub fn merge(library: Uuid, keep: Uuid, other: Uuid) -> Result<()> {
+    let (mut all, more) = (load(library, keep), load(library, other));
+    // 元に戻してからもう一度統合しても、増やさない
+    let known = |more: &[Message]| all.windows(more.len()).any(|w| json!(w) == json!(more));
+    if more.is_empty() || known(&more) {
+        return Ok(());
+    }
+    all.extend(more);
+    save(library, keep, &all)
+}
+
 /// APIキーは接続先ごとに分ける。接続先を変えたときに、前のキーを別の相手に送らないため。
 pub async fn store_key(url: String, key: Option<String>) -> Result<()> {
     secrets::set(url, key).await

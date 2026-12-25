@@ -5,7 +5,7 @@
 
 use crate::{
     Error, Result, agents_md, annotations,
-    cache::{Cache, Counts, DuplicateReason, ListQuery, PaperRow, Scope},
+    cache::{Cache, Counts, DuplicateReason, ListQuery, PaperRow, Scope, title_key},
     citation::{self, Formatted, StyleInfo},
     filename,
     identifiers::{self, Identifier},
@@ -27,8 +27,11 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
 };
-use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
+
+mod duplicates;
+
+pub use duplicates::{DuplicateChoices, DuplicateDetail, Merged};
 
 pub struct Library {
     repo: Repository,
@@ -234,12 +237,6 @@ struct KnownPaper {
     year: Option<i32>,
     doi: Option<String>,
     pmid: Option<String>,
-}
-
-/// 記号、空白、大文字と小文字の違いを無視して題名を比べる。
-fn title_key(title: &str) -> String {
-    let letters = title.nfkc().filter(|c| c.is_alphanumeric());
-    letters.flat_map(char::to_lowercase).collect()
 }
 
 impl KnownPapers {
@@ -1294,76 +1291,6 @@ impl Library {
         Ok(changed.len())
     }
 
-    /// `other` を `keep` に統合する。`other` はゴミ箱に移り、完全削除するまで元に戻せる。
-    pub async fn merge_papers(&self, keep: Uuid, other: Uuid) -> Result<Paper> {
-        let _annotating = self.annotating.lock().await;
-        let _editing = self.editing.lock().await;
-        if keep == other {
-            return Err(Error::Invalid(t!("error.merge_same").into_owned()));
-        }
-        let source = self.repo.paper(other).await?;
-        let mut target = self.repo.paper(keep).await?;
-        target.biblio.fill_from(&source.biblio);
-        target.is_read_later |= source.is_read_later;
-        if !target.memo().contains(source.memo()) {
-            target.set_memo(&format!("{}\n\n{}", target.memo(), source.memo()));
-        }
-        for l in &source.label_ids {
-            if !target.label_ids.contains(l) {
-                target.label_ids.push(*l);
-            }
-        }
-        for m in &source.mark_ids {
-            if !target.mark_ids.contains(m) {
-                target.mark_ids.push(*m);
-            }
-        }
-        let mut has_main = target.active_files().any(|f| f.role == FileRole::Main);
-        let mut written = vec![];
-        for f in source.active_files() {
-            if target.files.iter().any(|x| x.id == f.id) {
-                continue;
-            }
-            let from = match f.role {
-                FileRole::Main => layout::text(source.id),
-                FileRole::Supporting => layout::supporting_text(source.id, f.id),
-            };
-            let mut f = f.clone();
-            f.role = if has_main {
-                FileRole::Supporting
-            } else {
-                f.role
-            };
-            has_main |= f.role == FileRole::Main;
-            let to = match f.role {
-                FileRole::Main => layout::text(target.id),
-                FileRole::Supporting => layout::supporting_text(target.id, f.id),
-            };
-            if let Some(t) = self.repo.text(&from).await? {
-                written.push(self.repo.storage().write_atomic(&to, t.as_bytes()).await?);
-            }
-            target.files.push(f);
-        }
-        let notes = self.repo.annotations(source.id).await?;
-        if !notes.annotations.is_empty() {
-            let merged =
-                conflict::merge_annotations(self.repo.annotations(target.id).await?, notes);
-            written.push(
-                self.repo
-                    .write_json(&layout::annotations(target.id), &merged)
-                    .await?,
-            );
-        }
-        self.save_paper(&mut target).await?;
-        self.reflect(written, vec![]).await?;
-        self.change_paper(other, |p| {
-            p.merged_into = Some(keep);
-            p.deleted_at = Some(now());
-        })
-        .await?;
-        Ok(target)
-    }
-
     // ---- 整理 ----
 
     pub async fn set_mark(&self, id: Uuid, mark: Uuid, on: bool) -> Result<Paper> {
@@ -1774,6 +1701,26 @@ impl Library {
             out.push(self.repo.paper(*id).await?);
         }
         Ok(out)
+    }
+
+    /// 引用に使う、今の書誌情報。統合した論文は、統合先のものにする。ライブラリにない論文は含めない。
+    pub async fn current_papers(&self, ids: &[Uuid]) -> Vec<(Uuid, Paper)> {
+        let mut out = vec![];
+        for id in ids {
+            let mut found = self.repo.paper(*id).await.ok();
+            // 別々の端末での統合が重なって循環しても止まるようにする
+            for _ in 0..20 {
+                let Some(next) = found.as_ref().and_then(|p| p.merged_into) else {
+                    break;
+                };
+                match self.repo.paper(next).await {
+                    Ok(p) => found = Some(p),
+                    Err(_) => break,
+                }
+            }
+            out.extend(found.map(|p| (*id, p)));
+        }
+        out
     }
 
     pub async fn cite(&self, papers: &[Paper], style: &str) -> Result<Formatted> {

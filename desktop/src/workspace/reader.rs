@@ -29,7 +29,8 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         // 注釈は、PDFの位置に合わせて並べるので、PDFの方で描く
         let notes = self.reader_side == ReaderSide::Notes;
-        view.update(cx, |v, cx| v.set_show_notes(notes, cx));
+        let memo = notes.then(|| self.memo.input.clone());
+        view.update(cx, |v, cx| v.set_notes_panel(memo, cx));
         let side = match self.reader_side {
             ReaderSide::Notes => None,
             ReaderSide::Info => Some(self.render_detail(cx).into_any_element()),

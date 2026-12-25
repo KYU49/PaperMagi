@@ -95,6 +95,40 @@ fn extract_builtin(data: &[u8], protection: Protection) -> Vec<String> {
     }
 }
 
+/// ページごとの、用紙の範囲（`MediaBox`）と回転。開けなければ `None`。
+pub fn page_boxes(data: &[u8]) -> Option<Vec<[i64; 5]>> {
+    let doc = open(data).0?;
+    let read = || {
+        let inherited = |page, key: &[u8]| {
+            let mut id = Some(page);
+            for _ in 0..32 {
+                let d = id.and_then(|id| doc.get_dictionary(id).ok())?;
+                if let Ok(o) = d.get(key) {
+                    return doc.dereference(o).ok().map(|(_, o)| o.clone());
+                }
+                id = d.get(b"Parent").and_then(Object::as_reference).ok();
+            }
+            None
+        };
+        doc.get_pages()
+            .into_values()
+            .map(|page| {
+                let mut out = [0; 5];
+                if let Some(Object::Array(a)) = inherited(page, b"MediaBox") {
+                    for (x, o) in out.iter_mut().zip(a.iter().take(4)) {
+                        let o = doc.dereference(o).map_or(o, |(_, o)| o);
+                        *x = o.as_float().unwrap_or_default().round() as i64;
+                    }
+                }
+                let turn = inherited(page, b"Rotate").and_then(|o| o.as_i64().ok());
+                out[4] = turn.unwrap_or_default().rem_euclid(360);
+                out
+            })
+            .collect()
+    };
+    catch_unwind(AssertUnwindSafe(read)).ok()
+}
+
 /// 注釈を除いたページ内容のハッシュだけを求める。
 pub fn content_fingerprint(data: &[u8]) -> Option<String> {
     let doc = open(data).0?;

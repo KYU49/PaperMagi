@@ -63,6 +63,35 @@ pub fn read(data: &[u8]) -> Result<PdfAnnotations> {
     guard(|| Ok(collect(&load(data)?).0))
 }
 
+/// 一覧に出さない注釈（手書き、文字の書き込み、返信など）。種類と位置だけを返す。
+pub fn unlisted(data: &[u8]) -> Result<BTreeSet<String>> {
+    guard(|| {
+        let doc = load(data)?;
+        let mut out = BTreeSet::new();
+        for (number, page) in doc.get_pages() {
+            for entry in annots(&doc, page) {
+                let Ok((_, Object::Dictionary(d))) = doc.dereference(&entry) else {
+                    continue;
+                };
+                let kind = get(&doc, d, b"Subtype").and_then(|o| o.as_name().ok());
+                let kind = String::from_utf8_lossy(kind.unwrap_or_default());
+                // リンクと入力欄は本文の一部。小窓は、付いている注釈のほうで数える
+                if parse(&doc, d, number).is_some() || ["Link", "Widget", "Popup"].contains(&&*kind)
+                {
+                    continue;
+                }
+                let rect: Vec<i64> = numbers(&doc, d, b"Rect")
+                    .iter()
+                    .map(|x| x.round() as i64)
+                    .collect();
+                let note = text(&doc, d, b"Contents").unwrap_or_default();
+                out.insert(format!("{number} {kind} {rect:?} {note}"));
+            }
+        }
+        Ok(out)
+    })
+}
+
 /// 壊れたPDFで、解析の処理がpanicしても落ちないようにする。
 fn guard<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| Err(Error::Pdf("broken".into())))

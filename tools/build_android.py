@@ -35,7 +35,7 @@ ICONS = {
     "check_square": "square-check", "chevron_down": "chevron-down",
     "chevron_right": "chevron-right", "chevron_up": "chevron-up", "copy": "copy",
     "file": "file-text", "fit": "move-horizontal", "folder": "folder", "info": "info",
-    "list": "list", "menu": "menu", "more": "ellipsis-vertical", "note": "message-square",
+    "list": "list", "menu": "menu", "merge": "merge", "more": "ellipsis-vertical", "note": "message-square",
     "notes": "message-square-text", "pencil": "pencil", "plus": "plus", "quote": "quote",
     "refresh": "refresh-cw", "restore": "undo-2", "search": "search", "settings": "settings",
     "sort": "arrow-up-down", "tag": "tag", "translate": "languages", "trash": "trash", "x": "x",

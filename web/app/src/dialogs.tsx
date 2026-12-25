@@ -7,6 +7,7 @@ import { Cite } from "./cite";
 import { save } from "./config";
 import { chosenLanguage, languages, tr } from "./i18n";
 import { COLORS, SHAPES } from "./icons";
+import { Merge } from "./merge";
 import { deleteLabel } from "./sidebar";
 import { DriveWizard, exportDriveSettings } from "./wizard";
 import {
@@ -71,6 +72,8 @@ export function Modals() {
           </div>
         </Dialog>
       );
+    case "merge":
+      return <Merge ids={m.ids} />;
     case "cite":
       return <Cite ids={m.ids} />;
     case "edit":

@@ -300,9 +300,12 @@ impl Workspace {
             (tr!("scope.unsorted"), Scope::Unsorted),
             (tr!("scope.metadata_only"), Scope::MetadataOnly),
             (tr!("scope.retracted"), Scope::Retracted),
+            (tr!("scope.duplicates"), Scope::Duplicates),
             (tr!("scope.trash"), Scope::Trash),
         ] {
-            if scope == Scope::Retracted && self.counts.retracted == 0 {
+            if scope == Scope::Retracted && self.counts.retracted == 0
+                || scope == Scope::Duplicates && self.counts.duplicates == 0
+            {
                 continue;
             }
             go("folder", name, scope);

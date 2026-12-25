@@ -6,7 +6,8 @@ import type { Annotation, Box } from "../api";
 import { Detail } from "../detail";
 import { shortDate, tr } from "../i18n";
 import { COLORS, HIGHLIGHTS, type IconName } from "../icons";
-import { copy, side, spread, toggleSpread } from "../state";
+import { Memo } from "../memo";
+import { copy, detail, side, spread, toggleSpread } from "../state";
 import {
   Button,
   Choice,
@@ -18,7 +19,7 @@ import {
   TextField,
   useDismiss,
 } from "../ui";
-import { anchorOf, boxesOf, LEADER_WIDTH, NOTES_WIDTH, rectToView } from "./geometry";
+import { anchorOf, boxesOf, GAP, LEADER_WIDTH, NOTES_WIDTH, rectToView } from "./geometry";
 import {
   Reader,
   sameColor,
@@ -429,7 +430,10 @@ function Notes({ reader }: { reader: Reader }) {
   useLayoutEffect(measure);
 
   const left = layout.pagesWidth + LEADER_WIDTH - 14;
-  let floor = 0;
+  const width = NOTES_WIDTH - LEADER_WIDTH - 4;
+  const paper = detail.value?.paper.id === reader.paper ? detail.value.paper : null;
+  // 一番上は、論文全体へのコメント
+  let floor = paper ? GAP + (heights.memo ?? 80) + 14 : 0;
   const placed = listed.map((n) => {
     const top = Math.max(n.y - 11, floor);
     floor = top + (heights[n.a.id] ?? 44) + 14;
@@ -449,12 +453,25 @@ function Notes({ reader }: { reader: Reader }) {
         ))}
       </svg>
       <div ref={ref}>
+        {paper && (
+          <div
+            key="memo"
+            data-id="memo"
+            class="note paper-memo"
+            style={{ left, top: GAP, width }}
+            onMouseDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+            onInput={measure}
+          >
+            <Memo id={paper.id} text={paper.memo?.text ?? ""} />
+          </div>
+        )}
         {placed.map(({ a, top }) => (
           <div
             key={a.id}
             data-id={a.id}
             class="note"
-            style={{ left, top, width: NOTES_WIDTH - LEADER_WIDTH - 4 }}
+            style={{ left, top, width }}
             onMouseDown={(e) => e.stopPropagation()}
           >
             {a.id === editing ? (

@@ -2,6 +2,7 @@
 
 package app.papermagi
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,11 +10,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,9 +28,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.json.JSONObject
 
 private fun close() {
     Store.popup = null
@@ -44,6 +51,7 @@ fun Popups() {
         is Popup.References -> References(p.list)
         is Popup.Identifiers -> Identifiers(p.text)
         is Popup.Links -> Links(p.list)
+        is Popup.Merge -> Merge(p)
         is Popup.MarksOf -> MarksOf(p.ids)
         is Popup.AddLabel -> AddLabel(p.ids)
         is Popup.NameLabel -> NameLabel(p)
@@ -141,6 +149,101 @@ private fun Links(list: List<Pair<String, String>>) {
     Ask(tr("pdf.links_title"), ::close, tr("reader.close"), ::close, cancel = null) {
         Text(tr("pdf.links_body"))
         for ((title, url) in list) Link(title) { context.show(url) }
+    }
+}
+
+/** 重複した論文を、1組ずつ確かめて統合する。 */
+@Composable
+private fun Merge(p: Popup.Merge) {
+    var keep by remember(p) { mutableStateOf(p.keep) }
+    var busy by remember(p) { mutableStateOf(false) }
+    val group = p.groups.first()
+    val rest = p.groups.drop(1)
+    val step = { f: suspend () -> List<Group> ->
+        busy = true
+        Store.launch {
+            try {
+                Store.showGroup(f(), p.chosen)
+            } catch (e: Exception) {
+                close()
+                throw e
+            } finally {
+                Store.reload()
+            }
+        }
+        Unit
+    }
+    val certain = p.groups.count { it.certain }
+    AlertDialog(
+        onDismissRequest = ::close,
+        title = { Text(tr("merge.title")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                val names = mapOf(
+                    "doi" to "merge.doi", "pmid" to "merge.pmid", "same_file" to "merge.same_file",
+                    "same_content" to "merge.same_content", "title" to "merge.same_title",
+                )
+                if (rest.isNotEmpty()) Text(tr("merge.remaining", "n" to p.groups.size), color = Muted)
+                if (group.reasons.isNotEmpty()) Text(group.reasons.mapNotNull { names[it] }.joinToString("  ") { tr(it) }, color = Muted)
+                Text(tr("merge.keep"))
+                for (c in p.papers) CandidateCard(
+                    c, c.id == keep, { keep = c.id },
+                    if (p.papers.size < 3 || p.chosen) null else ({
+                        step {
+                            val ids = group.ids - c.id
+                            Store.run("keep_apart", "ids" to listOf(c.id), "others" to ids)
+                            listOf(group.copy(ids = ids)) + rest
+                        }
+                    }),
+                )
+            }
+        },
+        confirmButton = {
+            Column(Modifier.fillMaxWidth()) {
+                Main(tr("merge.merge"), Modifier.fillMaxWidth(), !busy) {
+                    step {
+                        Store.run("merge", "keep" to keep, "others" to group.ids - keep)
+                        Store.selected = emptySet()
+                        rest
+                    }
+                }
+                if (!p.chosen) Sub(tr("merge.apart"), Modifier.fillMaxWidth(), !busy) {
+                    step {
+                        Store.run("keep_apart", "ids" to group.ids, "others" to group.ids)
+                        rest
+                    }
+                }
+                if (certain > 1) Sub(tr("merge.certain", "n" to certain), Modifier.fillMaxWidth(), !busy) {
+                    step {
+                        val r = Store.run("merge_certain") as JSONObject
+                        val error = r.text("error")
+                        if (error != null) Store.fail(error) else Store.say(tr("merge.done", "n" to r.getInt("n")))
+                        Store.duplicates()
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun CandidateCard(c: Candidate, on: Boolean, choose: () -> Unit, apart: (() -> Unit)?) = Surface(
+    choose, Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp), color = White,
+    border = BorderStroke(if (on) 2.dp else 1.dp, if (on) Accent else Line),
+) {
+    Row {
+        Column(Modifier.weight(1f).padding(12.dp)) {
+            Text(c.title, fontWeight = FontWeight.Bold)
+            Text(c.authors, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val counts = listOfNotNull(
+                if (c.pdfs > 0) tr("merge.pdfs", "n" to c.pdfs) else null,
+                if (c.notes > 0) tr("merge.notes", "n" to c.notes) else null,
+            ) + c.labels.map { it.replace("/", " / ") }
+            val facts = listOfNotNull(c.source, c.doi?.let { "DOI $it" }, counts.joinToString("  ")).filter { it.isNotBlank() }
+            Text(facts.joinToString("\n"), color = Muted, style = MaterialTheme.typography.bodySmall)
+            if (c.memo.isNotBlank()) Text(c.memo, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (apart != null) PicButton(R.drawable.ic_x, tr("merge.apart"), tint = Muted, onClick = apart)
     }
 }
 

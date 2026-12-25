@@ -103,6 +103,29 @@ data class Paper(
     val notes: List<Note>,
 )
 
+/** 重複していそうな論文の組。 */
+data class Group(val ids: List<String>, val reasons: List<String>, val certain: Boolean) {
+    constructor(j: JSONObject) : this(j.texts("ids"), j.texts("reasons"), j.getBoolean("certain"))
+}
+
+/** 重複の画面に出す、論文1件の内容。 */
+data class Candidate(
+    val id: String,
+    val title: String,
+    val authors: String,
+    val source: String,
+    val doi: String?,
+    val labels: List<String>,
+    val memo: String,
+    val notes: Int,
+    val pdfs: Int,
+) {
+    constructor(j: JSONObject) : this(
+        j.getString("id"), j.getString("title"), j.getString("authors"), j.getString("source"), j.text("doi"),
+        j.texts("labels"), j.getString("memo"), j.getInt("notes"), j.getInt("pdfs"),
+    )
+}
+
 /** 撤回の知らせ。 */
 data class Retraction(val doi: String?, val date: String?)
 
