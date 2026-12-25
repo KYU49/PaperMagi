@@ -191,9 +191,9 @@ impl Workspace {
             Some(Ok(list)) => div()
                 .id("ai-models")
                 .size_full()
-                .overflow_y_scroll()
+                .overflow_y_scrollbar()
                 .children(list.iter().enumerate().map(|(i, name)| {
-                    let chosen = (*name == model).then_some(theme::PICKED);
+                    let chosen = *name == model;
                     let (input, name) = (form.model.clone(), name.clone());
                     ui::choice_row(i, chosen, cx)
                         .px_2()

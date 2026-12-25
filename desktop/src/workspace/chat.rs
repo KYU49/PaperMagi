@@ -254,7 +254,7 @@ impl Workspace {
         let Some(chat) = self.chats.get(&id) else {
             return base;
         };
-        let (muted, danger, bubble) = (theme.muted_foreground, theme.danger, theme.muted);
+        let (muted, danger, bubble) = (theme.muted_foreground, theme.danger, theme.table_head);
         let running = chat.running.is_some();
         let waiting = running
             && chat
@@ -280,7 +280,7 @@ impl Workspace {
             .h(px(36.))
             .px_1()
             .child(
-                ui::choice_row("chat-model", None, cx)
+                ui::choice_row("chat-model", false, cx)
                     .min_w_0()
                     .px_2()
                     .text_color(muted)
@@ -343,7 +343,7 @@ impl Workspace {
                 .ml(px(-8.))
                 .children(list.into_iter().enumerate().map(|(i, text)| {
                     let question = text.to_string();
-                    ui::choice_row(("chat-suggestion", i), None, cx)
+                    ui::choice_row(("chat-suggestion", i), false, cx)
                         .px_2()
                         .child(text)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -405,7 +405,8 @@ impl Workspace {
                         d.child(div().text_color(muted).child(tr!("ai.waiting")))
                     })
                     .children(error)
-                    .children(retry),
+                    .children(retry)
+                    .vertical_scrollbar(&chat.scroll),
             )
             .child(
                 div()

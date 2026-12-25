@@ -16,7 +16,7 @@ use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 /// テーブル定義を変えたら上げる。古いキャッシュは捨てて作り直す。
-const CACHE_VERSION: u32 = 7;
+const CACHE_VERSION: u32 = 8;
 
 /// 外部のAIエージェントも読むので、変更したら `agents_md` の説明も直す。
 pub const SCHEMA: &str = "
@@ -27,7 +27,7 @@ CREATE TABLE papers (
   doi TEXT, pmid TEXT, abstract TEXT, keywords TEXT NOT NULL, memo TEXT NOT NULL,
   is_read_later INTEGER NOT NULL, has_pdf INTEGER NOT NULL,
   added_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, last_read_at TEXT,
-  is_retracted INTEGER NOT NULL, title_key TEXT NOT NULL
+  is_retracted INTEGER NOT NULL, title_key TEXT NOT NULL, title_ja TEXT
 );
 CREATE INDEX papers_doi ON papers(doi);
 CREATE INDEX papers_pmid ON papers(pmid);
@@ -131,6 +131,8 @@ pub struct ListQuery {
 pub struct PaperRow {
     pub id: Uuid,
     pub title: String,
+    /// 題名の日本語訳。
+    pub title_ja: Option<String>,
     pub authors: String,
     pub year: Option<i32>,
     pub container_title: Option<String>,
@@ -301,12 +303,12 @@ impl Cache {
         self.db
             .prepare_cached(
                 "INSERT INTO papers (id, title, authors, year, container_title, doi, pmid, abstract,
-                   is_read_later, has_pdf, added_at, updated_at, deleted_at, keywords, memo, is_retracted, title_key)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
+                   is_read_later, has_pdf, added_at, updated_at, deleted_at, keywords, memo, is_retracted, title_key, title_ja)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)
                  ON CONFLICT(id) DO UPDATE SET title=?2, authors=?3, year=?4, container_title=?5, doi=?6,
                    pmid=?7, abstract=?8, is_read_later=?9, has_pdf=?10, added_at=?11,
                    updated_at=?12, deleted_at=?13, keywords=?14, memo=?15,
-                   is_retracted=?16, title_key=?17",
+                   is_retracted=?16, title_key=?17, title_ja=?18",
             )?
             .execute(params![
                 id,
@@ -326,6 +328,7 @@ impl Cache {
                 p.memo(),
                 b.retraction.is_some(),
                 title_key(&b.title),
+                p.translated_title(),
             ])?;
         for (table, ids) in [
             ("paper_labels", &p.label_ids),
@@ -368,6 +371,10 @@ impl Cache {
             .map(String::as_str)
             .collect::<Vec<_>>()
             .join("\n");
+        // 訳文の言葉でも検索できるようにする
+        let with = |text: &str, ja: Option<&str>| {
+            text_index::index_text(&[text, ja.unwrap_or_default()].join("\n"))
+        };
         self.db
             .execute("DELETE FROM meta_fts WHERE rowid = ?1", [row])?;
         self.db
@@ -377,10 +384,13 @@ impl Cache {
             )?
             .execute(params![
                 row,
-                text_index::index_text(&b.title),
+                with(&b.title, p.translated_title()),
                 text_index::index_text(&authors),
                 text_index::index_text(&journal),
-                text_index::index_text(b.abstract_text.as_deref().unwrap_or_default()),
+                with(
+                    b.abstract_text.as_deref().unwrap_or_default(),
+                    p.translated_abstract()
+                ),
                 text_index::index_text(&keywords),
                 text_index::index_text(p.memo()),
             ])?;
@@ -704,7 +714,7 @@ impl Cache {
         let sql = format!(
             "SELECT p.id, title, authors, year, container_title, doi, pmid,
                (SELECT group_concat(mark_id) FROM paper_marks x WHERE x.paper_id = p.id),
-               is_read_later, has_pdf, added_at, last_read_at, is_retracted
+               is_read_later, has_pdf, added_at, last_read_at, is_retracted, title_ja
              FROM papers p{joins} WHERE {filter} ORDER BY {column} {} NULLS LAST, p.id DESC LIMIT {}",
             if q.ascending || sort == SortKey::Relevance { "ASC" } else { "DESC" },
             q.limit.map_or(-1, i64::from),
@@ -732,6 +742,7 @@ impl Cache {
                     added_at: r.get(10)?,
                     last_read_at: r.get(11)?,
                     is_retracted: r.get(12)?,
+                    title_ja: r.get(13)?,
                 },
             ))
         })?;

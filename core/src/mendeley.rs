@@ -6,6 +6,7 @@
 
 use crate::{
     Error, Result,
+    library::MissingFile,
     model::{AnnotationKind, Biblio, IssuedDate, Rect, Timestamp},
     references,
 };
@@ -61,8 +62,8 @@ pub struct Document {
     pub attachments: Vec<File>,
     /// 付いていたPDFがない注釈。
     pub waiting: Vec<Waiting>,
-    /// 見つからないファイルの数。
-    pub missing_files: usize,
+    /// 見つからないファイルの場所。場所が記録されていなければ空の文字。
+    pub missing: Vec<String>,
 }
 
 /// Mendeleyから外されたか、場所の分からないPDFの注釈。
@@ -122,7 +123,7 @@ impl Contents {
             s.pdfs += d.files.len();
             s.memos += usize::from(!d.memo.is_empty());
             s.unread += usize::from(d.unread);
-            s.missing_files += d.missing_files;
+            s.missing_files += d.missing.len();
             s.attachments += d.attachments.len();
             s.bytes += d.files.iter().map(|f| f.size).sum::<u64>();
             let placed = d.files.iter().flat_map(|f| &f.notes);
@@ -133,6 +134,19 @@ impl Contents {
             }
         }
         s
+    }
+
+    /// 見つからないファイル。
+    pub fn missing(&self) -> Vec<MissingFile> {
+        let one = |d: &Document, path: &String| MissingFile {
+            paper_id: d.id,
+            title: d.biblio.title.clone(),
+            path: path.clone(),
+        };
+        let documents = self.documents.iter();
+        documents
+            .flat_map(|d| d.missing.iter().map(move |p| one(d, p)))
+            .collect()
     }
 }
 
@@ -669,15 +683,16 @@ fn read(db: &Connection) -> Result<Contents> {
             files: vec![],
             attachments: vec![],
             waiting: vec![],
-            missing_files: 0,
+            missing: vec![],
         };
         let states = reading.remove(&id).unwrap_or_default();
         for (hash, url) in files.remove(&id).unwrap_or_default() {
             if d.files.iter().chain(&d.attachments).any(|f| f.hash == hash) {
                 continue;
             }
+            let shown = references::local_path(&url);
             let Some(path) = references::find_pdf(Path::new(""), &vec![url]) else {
-                d.missing_files += 1;
+                d.missing.push(shown);
                 continue;
             };
             let state = states.iter().find(|s| s.0 == hash);

@@ -247,6 +247,9 @@ async fn run(cli: Cli) -> Result<()> {
                 let data = read(&file)?;
                 let r = lib.import_references(&data, file.parent()).await?;
                 let mut pdfs = r.pdfs;
+                for m in &r.missing {
+                    eprintln!("警告: ファイルが見つかりません: {} ({})", m.path, m.title);
+                }
                 for p in &r.problems {
                     eprintln!("警告: {p}");
                 }

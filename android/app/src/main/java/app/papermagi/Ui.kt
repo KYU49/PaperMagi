@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,11 +49,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -67,18 +80,103 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.toColorInt
 
-val White = Color.White
-val Accent = Color(0xFFAB1C23)
-val Picked = Color(0xFFF6DCDD)
-val Selected = Color(0xFFFCF0F0)
-val Ink = Color(0xFF17191C)
-val Muted = Color(0xFF62676C)
-val Hover = Color(0xFFF2F3F3)
-val Line = Color(0xFFE6E8E8)
+/** 明るい配色と暗い配色。 */
+private class Palette(
+    val ink: Long,
+    val muted: Long,
+    val line: Long,
+    val base: Long,
+    val top: Long,
+    val side: Long,
+    val head: Long,
+    val popover: Long,
+    val desk: Long,
+    val hover: Long,
+    val picked: Long,
+    val selected: Long,
+    val accent: Long,
+    val danger: Long,
+    val outline: Long,
+)
+
+private val LIGHT = Palette(
+    ink = 0xFF17191C,
+    muted = 0xFF5B6167,
+    line = 0xFFCFD5D8,
+    base = 0xFFFFFFFF,
+    top = 0xFFD5DBDE,
+    side = 0xFFE9EDEF,
+    head = 0xFFE3E8EA,
+    popover = 0xFFFFFFFF,
+    desk = 0xFFDDE2E5,
+    hover = 0xFFF0F2F3,
+    picked = 0xFFF3D3D5,
+    selected = 0xFFFBE9EA,
+    accent = 0xFFAB1C23,
+    danger = 0xFFB3261E,
+    outline = 0xFFB0B7BB,
+)
+
+private val DARK = Palette(
+    ink = 0xFFE4E6E8,
+    muted = 0xFFA0A7AD,
+    line = 0xFF3B4044,
+    base = 0xFF1F2224,
+    top = 0xFF101213,
+    side = 0xFF17191B,
+    head = 0xFF323739,
+    popover = 0xFF2C3033,
+    desk = 0xFF131516,
+    hover = 0xFF2C3033,
+    picked = 0xFF5A2A2E,
+    selected = 0xFF40272A,
+    accent = 0xFFE0565E,
+    danger = 0xFFF2857D,
+    outline = 0xFF565D62,
+)
+
+private val LocalPalette = staticCompositionLocalOf { LIGHT }
+
+val Ink: Color @Composable get() = Color(LocalPalette.current.ink)
+val Muted: Color @Composable get() = Color(LocalPalette.current.muted)
+val Line: Color @Composable get() = Color(LocalPalette.current.line)
+/** 論文リストなどの地。 */
+val Base: Color @Composable get() = Color(LocalPalette.current.base)
+/** 上の帯。 */
+val Top: Color @Composable get() = Color(LocalPalette.current.top)
+/** 左から出す欄。 */
+val Side: Color @Composable get() = Color(LocalPalette.current.side)
+/** 一覧の見出し。 */
+val Head: Color @Composable get() = Color(LocalPalette.current.head)
+/** 上に重ねて出すもの。 */
+val Popover: Color @Composable get() = Color(LocalPalette.current.popover)
 /** PDFの紙の外側。 */
-val Desk = Color(0xFFECEEEE)
+val Desk: Color @Composable get() = Color(LocalPalette.current.desk)
+val Hover: Color @Composable get() = Color(LocalPalette.current.hover)
+val Picked: Color @Composable get() = Color(LocalPalette.current.picked)
+val Selected: Color @Composable get() = Color(LocalPalette.current.selected)
+val Accent: Color @Composable get() = Color(LocalPalette.current.accent)
+val Danger: Color @Composable get() = Color(LocalPalette.current.danger)
+
+/** PDFの紙と、その上に重ねる色。紙は白いままなので、配色を変えても変えない。 */
+val PageWhite = Color.White
+val PageInk = Color(LIGHT.ink)
 val SelectionBlue = Color(0xFF2468CC)
-val Danger = Color(0xFFB3261E)
+
+/** 選んだ配色（`light` か `dark`）。`null` は端末に合わせる。 */
+var chosenTheme by mutableStateOf(Prefs.theme)
+    private set
+
+fun chooseTheme(theme: String?) {
+    chosenTheme = theme
+    Prefs.theme = theme
+}
+
+@Composable
+fun isDark() = when (chosenTheme) {
+    null -> isSystemInDarkTheme()
+    else -> chosenTheme == "dark"
+}
 
 fun hex(text: String): Color = runCatching { Color(text.toColorInt()) }.getOrDefault(Color(0xFF858B90))
 
@@ -89,27 +187,31 @@ private val zen = FontFamily(
 )
 
 @Composable
-fun Theme(content: @Composable () -> Unit) {
-    val colors = lightColorScheme(
+fun Theme(content: @Composable () -> Unit) =
+    CompositionLocalProvider(LocalPalette provides if (isDark()) DARK else LIGHT) { Styled(content) }
+
+@Composable
+private fun Styled(content: @Composable () -> Unit) {
+    val colors = (if (isDark()) darkColorScheme() else lightColorScheme()).copy(
         primary = Accent,
-        onPrimary = White,
+        onPrimary = Color.White,
         primaryContainer = Picked,
         onPrimaryContainer = Ink,
         secondary = Muted,
         secondaryContainer = Picked,
         onSecondaryContainer = Ink,
-        background = White,
+        background = Base,
         onBackground = Ink,
-        surface = White,
+        surface = Base,
         onSurface = Ink,
         surfaceVariant = Hover,
         onSurfaceVariant = Muted,
-        surfaceContainerLowest = White,
-        surfaceContainerLow = White,
-        surfaceContainer = White,
-        surfaceContainerHigh = White,
+        surfaceContainerLowest = Base,
+        surfaceContainerLow = Popover,
+        surfaceContainer = Popover,
+        surfaceContainerHigh = Popover,
         surfaceContainerHighest = Hover,
-        outline = Color(0xFFB9BEC2),
+        outline = Color(LocalPalette.current.outline),
         outlineVariant = Line,
         error = Danger,
     )
@@ -220,7 +322,7 @@ fun SignedOut() {
 }
 
 @Composable
-fun Bar(content: @Composable RowScope.() -> Unit) = Column(Modifier.background(White).statusBarsPadding()) {
+fun Bar(content: @Composable RowScope.() -> Unit) = Column(Modifier.background(Top).statusBarsPadding()) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -229,13 +331,50 @@ fun Bar(content: @Composable RowScope.() -> Unit) = Column(Modifier.background(W
     HorizontalDivider(color = Line)
 }
 
+/** スクロールできるときに、右端に今の位置を出す。`place` は、先頭の位置と見えている長さ（全体を1とする）。 */
+@Composable
+private fun Modifier.bar(place: () -> Pair<Float, Float>?): Modifier {
+    val color = Muted.copy(alpha = 0.55f)
+    return drawWithContent {
+        drawContent()
+        val (from, length) = place() ?: return@drawWithContent
+        val (width, tall) = 4.dp.toPx() to maxOf(size.height * length, 32.dp.toPx())
+        val top = (size.height - tall) * (from / (1 - length)).coerceIn(0f, 1f)
+        drawRoundRect(
+            color, Offset(size.width - width - 2.dp.toPx(), top), Size(width, tall), CornerRadius(width / 2),
+        )
+    }
+}
+
+@Composable
+fun Modifier.scrollbar(state: ScrollState) = bar {
+    val all = (state.maxValue + state.viewportSize).toFloat()
+    if (state.maxValue in 1..<Int.MAX_VALUE) state.value / all to state.viewportSize / all else null
+}
+
+@Composable
+fun Modifier.scrollbar(state: LazyListState) = bar {
+    val layout = state.layoutInfo
+    val shown = layout.visibleItemsInfo
+    if (shown.isEmpty() || !state.canScrollForward && !state.canScrollBackward) return@bar null
+    // 見えていない行の高さは、見えている行の平均とみなす
+    val each = shown.sumOf { it.size }.toFloat() / shown.size
+    val all = each * layout.totalItemsCount + layout.afterContentPadding
+    val height = layout.viewportSize.height
+    if (all <= height) null
+    else (state.firstVisibleItemIndex * each + state.firstVisibleItemScrollOffset) / all to height / all
+}
+
 /** 縦に並べて、はみ出したらスクロールする部分。 */
 @Composable
-fun Scroll(content: @Composable ColumnScope.() -> Unit) = Column(
-    Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding()
-        .padding(horizontal = 18.dp, vertical = 14.dp),
-    content = content,
-)
+fun Scroll(content: @Composable ColumnScope.() -> Unit) {
+    val state = rememberScrollState()
+    Column(
+        Modifier.fillMaxSize().imePadding().scrollbar(state).verticalScroll(state).navigationBarsPadding()
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        content = content,
+    )
+}
 
 @Composable
 fun FieldTitle(text: String, modifier: Modifier = Modifier.padding(top = 18.dp, bottom = 5.dp)) = Text(
@@ -303,7 +442,9 @@ fun Field(
     keyboardActions = KeyboardActions { onDone?.invoke() },
     trailingIcon = trailing,
     shape = RoundedCornerShape(8.dp),
-    colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = Line),
+    colors = OutlinedTextFieldDefaults.colors(
+        unfocusedBorderColor = Line, unfocusedContainerColor = Base, focusedContainerColor = Base,
+    ),
 )
 
 @Composable
@@ -342,8 +483,8 @@ fun StatusBar(modifier: Modifier = Modifier) {
     val s = Store.status ?: return
     Surface(
         modifier.padding(12.dp), RoundedCornerShape(10.dp),
-        color = if (s.error) Color(0xFFFFF4F3) else Ink,
-        contentColor = if (s.error) Danger else White,
+        color = if (s.error) Selected else Ink,
+        contentColor = if (s.error) Danger else Base,
         shadowElevation = 6.dp,
     ) {
         Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -352,6 +493,9 @@ fun StatusBar(modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 6, overflow = TextOverflow.Ellipsis,
             )
+            if (s.problems.isNotEmpty()) TextButton({ Store.popup = Popup.Problems(s.problems) }) {
+                Text(tr("import.problems"))
+            }
             if (s.error) PicButton(R.drawable.ic_x, tr("reader.close")) { Store.clearStatus() }
             else Spacer(Modifier.width(16.dp))
         }

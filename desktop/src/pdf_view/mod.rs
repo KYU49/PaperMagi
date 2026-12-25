@@ -11,7 +11,7 @@ use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme, ElementExt as _,
     input::{Textarea, TextareaState},
-    scroll::ScrollableElement as _,
+    scroll::{ScrollableElement as _, ScrollbarAxis},
 };
 use papermagi_core::{
     model::{Annotation, AnnotationKind, AnnotationStorage, FileRole, Paper, PaperFile},
@@ -935,7 +935,20 @@ impl PdfView {
         .top_0()
         .left_0()
         .size_full();
-        out.insert(0, lines.into_any_element());
+        // 注釈の欄。ページと色を分け、画面の右端まで広げる
+        let (width, view) = (self.content_width(), self.scroll.bounds().size);
+        let margin = ((f32::from(view.width) - width) / 2.0).max(0.0);
+        let panel = div()
+            .absolute()
+            .top_0()
+            .left(px(left - 14.0))
+            .w(px(width + margin - left + 14.0))
+            .h(px(self.content_height()).max(view.height))
+            .bg(cx.theme().group_box)
+            .border_l_1()
+            .border_color(cx.theme().border);
+        out.insert(0, panel.into_any_element());
+        out.insert(1, lines.into_any_element());
         out
     }
 
@@ -981,11 +994,11 @@ impl PdfView {
                 .h_full()
                 .border_r_1()
                 .border_color(cx.theme().border)
-                .overflow_y_scroll()
+                .bg(cx.theme().sidebar)
                 .p_2()
                 .children(doc.info.outline.iter().enumerate().map(|(i, item)| {
                     let page = item.page;
-                    ui::choice_row(i, None, cx)
+                    ui::choice_row(i, false, cx)
                         .pl(px(8.0 + 14.0 * item.depth.min(6) as f32))
                         .pr_2()
                         .child(div().truncate().child(item.title.clone()))
@@ -999,7 +1012,8 @@ impl PdfView {
                                 cx.notify();
                             }
                         }))
-                })),
+                }))
+                .overflow_y_scrollbar(),
         )
     }
 }
@@ -1132,7 +1146,7 @@ impl Render for PdfView {
                             .flex()
                             .bg(cx.theme().muted)
                             .child(body)
-                            .vertical_scrollbar(&self.scroll),
+                            .scrollbar(&self.scroll, ScrollbarAxis::Both),
                     ),
             )
     }

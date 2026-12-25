@@ -119,8 +119,8 @@ fun ReaderScreen(reader: Reader) {
                     Text(
                         "${reader.page} / ${reader.pdf?.pages?.size ?: 0}",
                         Modifier.align(Alignment.TopEnd).padding(10.dp)
-                            .background(Ink.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(8.dp, 3.dp),
-                        color = White, style = MaterialTheme.typography.labelMedium,
+                            .background(PageInk.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(8.dp, 3.dp),
+                        color = PageWhite, style = MaterialTheme.typography.labelMedium,
                     )
                     if (reader.selection != null) SelectionMenu(reader, Modifier.align(Alignment.BottomCenter))
                 }
@@ -178,7 +178,7 @@ private fun SearchTop(reader: Reader, close: () -> Unit) = Bar {
 /** 選んだ文字への操作。指で隠れないように、画面の下に出す。 */
 @Composable
 private fun SelectionMenu(reader: Reader, modifier: Modifier) = Surface(
-    modifier.navigationBarsPadding().padding(14.dp), RoundedCornerShape(12.dp), White, shadowElevation = 6.dp,
+    modifier.navigationBarsPadding().padding(14.dp), RoundedCornerShape(12.dp), Popover, shadowElevation = 6.dp,
 ) {
     Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
         for (c in HIGHLIGHTS) Swatch(c, false) { reader.highlight(c, false) }
@@ -194,7 +194,7 @@ private fun SelectionMenu(reader: Reader, modifier: Modifier) = Surface(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NoteList(reader: Reader, close: () -> Unit) = ModalBottomSheet(close, containerColor = White) {
+private fun NoteList(reader: Reader, close: () -> Unit) = ModalBottomSheet(close, containerColor = Popover) {
     val pages = reader.pdf?.pages ?: return@ModalBottomSheet
     LaunchedEffect(Unit) { Store.attempt { Store.loadDetail(reader.paper) } }
     val paper = Store.detail?.takeIf { it.id == reader.paper }
@@ -218,7 +218,7 @@ private fun NoteList(reader: Reader, close: () -> Unit) = ModalBottomSheet(close
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OutlineList(reader: Reader, close: () -> Unit) = ModalBottomSheet(close, containerColor = White) {
+private fun OutlineList(reader: Reader, close: () -> Unit) = ModalBottomSheet(close, containerColor = Popover) {
     LazyColumn(Modifier.padding(horizontal = 10.dp)) {
         items(reader.outline) { o ->
             Choice(Modifier.padding(start = 14.dp * o.depth), onClick = {
@@ -253,7 +253,7 @@ private fun NoteSheet(reader: Reader, id: String) {
             close()
         }
     }
-    ModalBottomSheet(close, sheetState = state, containerColor = White) {
+    ModalBottomSheet(close, sheetState = state, containerColor = Popover) {
         Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 14.dp).imePadding(), Arrangement.spacedBy(8.dp)) {
             val quoted = a.kind.text("text").orEmpty()
             if (quoted.isNotBlank()) {
@@ -314,7 +314,7 @@ private fun Pages(reader: Reader) {
             val page = pdf.pages[i]
             val at = Offset(reader.pageLeft(i) - reader.left, reader.pageTop(i) - reader.top)
             val whole = Size(page.width * reader.scale, page.height * reader.scale)
-            drawRect(Color.White, at, whole)
+            drawRect(PageWhite, at, whole)
             val image = reader.images[i]
             if (image != null) {
                 drawImage(
@@ -339,7 +339,7 @@ private fun Pages(reader: Reader) {
                     else -> {
                         fill(r, hex(a.color))
                         drawRect(
-                            Ink, at + Offset(r.left * s, r.top * s), Size(r.width() * s, r.height() * s), style = Stroke(s),
+                            PageInk, at + Offset(r.left * s, r.top * s), Size(r.width() * s, r.height() * s), style = Stroke(s),
                         )
                     }
                 }
@@ -537,12 +537,12 @@ private class TranslationWriter(font: Typeface) {
     private class Fitted(val size: Float, val line: Float)
 
     private val fitted = HashMap<String, Fitted>()
-    private val white = Paint().apply { color = White.toArgb() }
+    private val white = Paint().apply { color = PageWhite.toArgb() }
 
     private fun paint(size: Float, heading: Boolean) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = size
         typeface = if (heading) bold else normal
-        color = Ink.toArgb()
+        color = PageInk.toArgb()
     }
 
     private fun lay(text: String, paint: TextPaint, width: Int, line: Float): StaticLayout {

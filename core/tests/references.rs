@@ -364,7 +364,9 @@ async fn pdfs_and_groups_come_with_the_file() {
         @article{b, title={Another}, year=2021, mendeley-groups={RNA/siRNA}}
         @article{c, title={Known}, mendeley-groups={Other}, file={:a.pdf:PDF}}"#;
     let r = lib.import_references(file, Some(dir.path())).await.unwrap();
-    assert_eq!((r.added, r.known, r.problems.len()), (2, 1, 1));
+    assert_eq!((r.added, r.known, r.problems.len()), (2, 1, 0));
+    let lost: Vec<_> = r.missing.iter().map(|m| (&*m.title, &*m.path)).collect();
+    assert_eq!(lost, [("New paper", "gone.pdf")]);
     assert_eq!((r.pdfs.len(), r.fillable.len()), (2, 1));
     assert_eq!(r.fillable[0].fields, ["PDF"]);
 
@@ -395,6 +397,7 @@ async fn pdfs_and_groups_come_with_the_file() {
     // もう一度読んでも、PDFは増えない
     let r = lib.import_references(file, Some(dir.path())).await.unwrap();
     assert_eq!((r.added, r.pdfs.len(), r.fillable.len()), (0, 0, 0));
+    assert_eq!(r.missing, []);
 }
 
 #[test]

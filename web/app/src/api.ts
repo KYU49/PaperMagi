@@ -41,6 +41,8 @@ export interface ListQuery {
 export interface Row {
   id: Id;
   title: string;
+  /** 題名の訳文。デスクトップ版で訳したもの。 */
+  title_ja: string | null;
   authors: string;
   year: number | null;
   container_title: string | null;
@@ -245,6 +247,13 @@ export interface Fillable {
   items: { title: string; fields: string }[];
 }
 
+export interface PaperDetail {
+  paper: Paper;
+  notes: Annotation[];
+  title_ja: string | null;
+  abstract_ja: string | null;
+}
+
 export interface Imported {
   added: number;
   known: number;
@@ -300,7 +309,7 @@ export interface Ops {
   sync: [{}, { changed: boolean; error: string | null }];
   state: [{}, { counts: Counts; labels: Label[]; marks: Mark[] }];
   list: [ListQuery, Row[]];
-  paper: [{ id: Id }, { paper: Paper; notes: Annotation[] }];
+  paper: [{ id: Id }, PaperDetail];
   set_mark: [{ ids: Id[]; mark: Id; on: boolean }, null];
   set_read_later: [{ ids: Id[]; on: boolean }, null];
   set_memo: [{ id: Id; text: string }, null];

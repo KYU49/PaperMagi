@@ -287,8 +287,10 @@ impl Workspace {
             .child(
                 div()
                     .id("merge-papers")
+                    .h_auto()
                     .max_h(px(420.))
-                    .overflow_y_scroll()
+                    .pr_4()
+                    .overflow_y_scrollbar()
                     .flex()
                     .flex_col()
                     .gap_2()

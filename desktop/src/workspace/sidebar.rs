@@ -13,6 +13,9 @@ enum Naming {
     Rename(Uuid),
 }
 
+/// ラベルの行にマウスを乗せているかを、行の中の部品に伝える名前。
+const LABEL_ROW: &str = "label-row";
+
 /// ラベルの名前を入力している欄。
 pub(super) struct LabelInput {
     target: Naming,
@@ -26,8 +29,6 @@ impl Workspace {
         icon_button("add-label", "plus", None, tr!("label.add"), cx)
             .size(px(20.))
             .min_w(px(20.))
-            .ml(px(4.))
-            .mr(px(-6.))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.start_label(Naming::New(parent), window, cx);
@@ -40,11 +41,11 @@ impl Workspace {
 
     fn start_label(&mut self, target: Naming, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_label(cx);
-        self.labels_closed = false;
+        self.config.labels_closed = false;
         let mut name = String::new();
         match target {
             Naming::New(Some(id)) => {
-                self.collapsed.remove(&id);
+                self.config.collapsed.remove(&id);
             }
             Naming::New(None) => {}
             Naming::Rename(id) => {
@@ -130,7 +131,7 @@ impl Workspace {
     ) {
         if let Some(s) = self.session.clone() {
             if let Some(p) = parent {
-                self.collapsed.remove(&p);
+                self.config.collapsed.remove(&p);
             }
             self.change_labels(
                 async move { s.library.move_label(id, parent, before).await },
@@ -209,7 +210,7 @@ impl Workspace {
                 ui::nav_row(
                     SharedString::from(id.to_string()),
                     0,
-                    Some(ui::mark_icon(Some((&m.shape, &m.color))).into_any_element()),
+                    Some(ui::mark_icon(Some((&m.shape, &m.color)), cx).into_any_element()),
                     locale::mark_name(m),
                     Some(self.counts.marks.get(&id).copied().unwrap_or_default()),
                     self.is_browsing(Scope::Mark(id)),
@@ -243,7 +244,7 @@ impl Workspace {
         for (i, l) in children.iter().enumerate() {
             let id = l.id;
             let has_children = !self.labels.children(Some(id)).is_empty();
-            let open = !self.collapsed.contains(&id);
+            let open = !self.config.collapsed.contains(&id);
             let input = self.label_naming.as_ref();
             let naming = input.is_some_and(|n| n.target == Naming::New(Some(id)));
             let path = self.labels.path(id).unwrap_or_default();
@@ -254,9 +255,10 @@ impl Workspace {
                     .min_w(px(20.))
                     .child(ui::arrow(open, cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.collapsed.remove(&id) {
-                            this.collapsed.insert(id);
+                        if !this.config.collapsed.remove(&id) {
+                            this.config.collapsed.insert(id);
                         }
+                        this.config.save();
                         cx.stop_propagation();
                         cx.notify();
                     }))
@@ -275,18 +277,38 @@ impl Workspace {
             });
             let (this, dragged) = (cx.entity(), DraggedLabel(id, l.name.clone().into()));
             let row = self.label_input_row(Naming::Rename(id), depth, cx);
+            let count = self.counts.labels.get(&id).copied().unwrap_or_default();
+            // マウスを乗せている間は、件数の代わりに追加のボタンを出す
+            let trailing = div()
+                .relative()
+                .flex_none()
+                .min_w(px(20.))
+                .h(px(20.))
+                .flex()
+                .items_center()
+                .justify_end()
+                .child(ui::count(count, cx).group_hover(LABEL_ROW, |s| s.invisible()))
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(-6.))
+                        .invisible()
+                        .group_hover(LABEL_ROW, |s| s.visible())
+                        .child(self.add_label_button(Some(id), cx)),
+                );
             out.push(row.unwrap_or_else(|| {
                 ui::nav_row(
                     SharedString::from(id.to_string()),
                     depth,
                     toggle,
                     l.name.clone(),
-                    Some(self.counts.labels.get(&id).copied().unwrap_or_default()),
+                    None,
                     self.is_browsing(Scope::Label(id)),
                     cx,
                 )
+                .group(LABEL_ROW)
                 .relative()
-                .child(self.add_label_button(Some(id), cx))
+                .child(trailing)
                 .on_drag(dragged, move |d, _, _, cx| {
                     this.update(cx, |this, _| this.dragged_label = Some(d.0));
                     cx.new(|_| d.clone())
@@ -327,7 +349,7 @@ impl Workspace {
         before: Option<Uuid>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let line = theme::color(theme::ACCENT);
+        let line = cx.theme().drag_border;
         div()
             .id(id)
             .absolute()
@@ -383,7 +405,7 @@ impl Workspace {
         &self,
         name: SharedString,
         open: bool,
-        toggle: impl Fn(&mut Self) + 'static,
+        toggle: impl Fn(&mut Config) + 'static,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let arrow = ui::arrow(open, cx).into_any_element();
@@ -391,7 +413,8 @@ impl Workspace {
             .mt(px(14.))
             .font_weight(FontWeight::BOLD)
             .on_click(cx.listener(move |this, _, _, cx| {
-                toggle(this);
+                toggle(&mut this.config);
+                this.config.save();
                 cx.notify();
             }))
     }
@@ -431,23 +454,23 @@ impl Workspace {
         }
         items.push(self.section(
             tr!("mark.title"),
-            !self.marks_closed,
-            |this| this.marks_closed ^= true,
+            !self.config.marks_closed,
+            |c| c.marks_closed ^= true,
             cx,
         ));
-        if !self.marks_closed {
+        if !self.config.marks_closed {
             items.extend(self.mark_items(cx));
         }
         items.push(self.section(
             tr!("label.title"),
-            !self.labels_closed,
-            |this| this.labels_closed ^= true,
+            !self.config.labels_closed,
+            |c| c.labels_closed ^= true,
             cx,
         ));
         if let Some(row) = items.pop() {
             let drop = cx.theme().drop_target;
             items.push(
-                row.child(self.add_label_button(None, cx))
+                row.child(self.add_label_button(None, cx).mr(px(-6.)))
                     // 見出しに落とすと、一番上の階層の最後に移す
                     .drag_over::<DraggedLabel>(move |s, _, _, _| s.bg(drop))
                     .on_drop(cx.listener(|this, d: &DraggedLabel, _, cx| {
@@ -455,7 +478,7 @@ impl Workspace {
                     })),
             );
         }
-        if !self.labels_closed {
+        if !self.config.labels_closed {
             self.label_items(None, 0, &mut items, cx);
         }
         // メニューを開いている間は、説明が重ならないようにする
@@ -467,12 +490,13 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
+            .bg(cx.theme().sidebar)
             .child(
                 div()
                     .id("scopes")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .flex()
                     .flex_col()
                     .px(px(8.))
@@ -486,6 +510,8 @@ impl Workspace {
                     .flex_none()
                     .gap_1()
                     .p_2()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
                     .child(
                         icon_button("folder", "library-folder", None, library, cx).on_click(
                             cx.listener(|this, e: &ClickEvent, _, cx| {

@@ -339,7 +339,7 @@ impl Workspace {
         let p = self.palette.as_ref()?;
         let muted = cx.theme().muted_foreground;
         let rows = p.items.iter().enumerate().map(|(i, item)| {
-            let selected = (i == p.at).then_some(theme::PICKED);
+            let selected = i == p.at;
             ui::choice_row(i, selected, cx)
                 .px_2()
                 .gap_2()
@@ -368,7 +368,8 @@ impl Workspace {
             .track_scroll(&p.scroll)
             .flex()
             .flex_col()
-            .children(rows);
+            .children(rows)
+            .vertical_scrollbar(&p.scroll);
         let panel = ui::popup(cx)
             .w(px(600.))
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.step_palette(false, cx)))

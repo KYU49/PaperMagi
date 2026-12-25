@@ -143,7 +143,7 @@ impl Workspace {
                    path: Option<PathBuf>,
                    cx: &App| {
             let on = path.is_some() && used == path;
-            ui::choice_row(id, on.then_some(theme::PICKED), cx)
+            ui::choice_row(id, on, cx)
                 .px_2()
                 .gap_2()
                 .child(div().min_w_0().truncate().child(name))

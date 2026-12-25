@@ -9,6 +9,8 @@ pub(super) struct MendeleyDialog {
     /// 読めなければ、その理由。
     found: Result<(Contents, Summary), SharedString>,
     unread_later: bool,
+    missing: Vec<MissingFile>,
+    show_missing: bool,
 }
 
 /// PDFを追加している間の状態。
@@ -35,7 +37,10 @@ impl Workspace {
             },
             |this, found, _| {
                 this.status = None;
+                let missing = found.as_ref().map_or(vec![], |(c, _)| c.missing());
                 this.modal = Some(Modal::Mendeley(MendeleyDialog {
+                    missing,
+                    show_missing: false,
                     found: found.map_err(Into::into),
                     unread_later: false,
                 }));
@@ -66,7 +71,7 @@ impl Workspace {
         let (Some(s), Some(Modal::Mendeley(d))) = (self.session.clone(), self.modal.take()) else {
             return;
         };
-        let Ok((contents, summary)) = d.found else {
+        let Ok((contents, _)) = d.found else {
             return;
         };
         let stop = Arc::new(AtomicBool::new(false));
@@ -96,20 +101,24 @@ impl Workspace {
             }
         })
         .detach();
-        let missing = summary.missing_files;
         self.run(
             async move {
                 let r = s.library.import_mendeley(contents, d.unread_later).await?;
                 let (n, total) = (r.added + r.known, r.files.len());
                 let _ = tx.send((0, total));
-                let mut problems = vec![];
+                let mut problems = Problems {
+                    missing: r.missing,
+                    ..Default::default()
+                };
                 for (i, p) in r.files.iter().enumerate() {
                     if stop.load(Ordering::Relaxed) {
+                        // 続きから再開するときに、もう一度知らせる
+                        problems.missing.clear();
                         return Ok((None, problems));
                     }
                     match s.library.attach_mendeley(p).await {
-                        Ok((_, failed)) => problems.extend(failed),
-                        Err(e) => problems.push(e.to_string()),
+                        Ok((_, failed)) => problems.errors.extend(failed),
+                        Err(e) => problems.errors.push(e.to_string()),
                     }
                     let _ = tx.send((i + 1, total));
                 }
@@ -119,22 +128,11 @@ impl Workspace {
                 this.mendeley = None;
                 match result {
                     Ok((n, problems)) => {
-                        let mut parts = vec![match n {
+                        let done = match n {
                             Some(n) => tr!("mendeley.done", n = n),
                             None => tr!("mendeley.stopped"),
-                        }];
-                        if missing > 0 && n.is_some() {
-                            parts.push(tr!("references.pdf_missing", n = missing));
-                        }
-                        if let Some(p) = problems.first() {
-                            parts.push(tr!("import.failed", n = problems.len(), detail = p));
-                        }
-                        let text = parts.join(" / ");
-                        if parts.len() > 1 {
-                            this.fail(text, cx);
-                        } else {
-                            this.say(text, cx);
-                        }
+                        };
+                        this.report(vec![done], problems, cx);
                     }
                     Err(e) => this.fail(e, cx),
                 }
@@ -199,19 +197,48 @@ impl Workspace {
             row(tr!("paper.memo"), s.memos.to_string()),
             row(tr!("mendeley.folders"), s.folders.to_string()),
         ];
-        for (name, n) in [
-            (tr!("mendeley.missing"), s.missing_files),
-            (tr!("mendeley.attachments"), s.attachments),
-        ] {
-            if n > 0 {
-                rows.push(row(name, n.to_string()));
-            }
+        if s.attachments > 0 {
+            rows.push(row(tr!("mendeley.attachments"), s.attachments.to_string()));
         }
+        let missing = (!d.missing.is_empty()).then(|| {
+            let hover = cx.theme().list_hover;
+            let head = row(tr!("mendeley.missing"), String::new())
+                .id("missing-files")
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(ui::arrow(d.show_missing, cx))
+                        .child(d.missing.len().to_string()),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(Modal::Mendeley(d)) = &mut this.modal {
+                        d.show_missing ^= true;
+                        cx.notify();
+                    }
+                }));
+            let list = d.show_missing.then(|| {
+                div()
+                    .id("missing-list")
+                    .h_auto()
+                    .max_h(px(240.))
+                    .px_3()
+                    .rounded(cx.theme().radius)
+                    .bg(cx.theme().group_box)
+                    .child(self.render_missing(&d.missing, false, cx))
+                    .overflow_y_scrollbar()
+            });
+            div().child(head).children(list)
+        });
         div()
             .flex()
             .flex_col()
             .gap_1()
             .children(rows)
+            .children(missing)
             .when(s.unread > 0, |x| {
                 let label = tr!("mendeley.read_later", n = s.unread);
                 x.child(

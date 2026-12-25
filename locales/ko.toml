@@ -141,6 +141,9 @@ known = "%{n}편은 이미 등록되어 있습니다"
 failed = "오류 %{n}건: %{detail}"
 not_identifier = "DOI·PMID 형식이 올바르지 않습니다: %{text}"
 offline = "네트워크를 사용할 수 없습니다"
+problems = "목록 보기"
+problems_title = "가져오지 못한 파일"
+errors = "오류"
 
 [duplicate]
 title = "이미 등록된 논문입니다"
@@ -342,6 +345,10 @@ license_body = "PLaMo Community License가 적용되며, 상업적 이용에는 
 license_full = "라이선스 전문 열기"
 agree = "동의하고 번역"
 agree_download = "동의하고 다운로드"
+titles = "제목 번역"
+titles_original = "원래 제목 보기"
+titles_running = "제목 번역 중 %{i}/%{n}"
+working = "번역 중…"
 
 [cite]
 title = "인용"
@@ -414,6 +421,10 @@ template_all = "모든 PDF에 적용"
 template_saved = "파일 이름 형식을 저장했습니다"
 renamed = "파일 %{n}개의 이름을 변경했습니다"
 rename_failed = "파일 %{n}개의 이름을 변경하지 못했습니다: %{detail}"
+theme = "테마"
+theme_auto = "시스템 설정에 맞춤"
+theme_light = "라이트"
+theme_dark = "다크"
 
 [field]
 title_full = "제목(전체)"

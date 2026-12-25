@@ -25,7 +25,7 @@ mod translate;
 mod translate_settings;
 
 use crate::{
-    config::Config,
+    config::{Appearance, Config},
     ime,
     llama::{ChatServer, Found},
     locale,
@@ -38,14 +38,16 @@ use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme,
     input::{Escape, InputEvent, InputState, TextareaState},
-    resizable::{h_resizable, resizable_panel},
+    resizable::{ResizableState, h_resizable, resizable_panel},
+    scroll::ScrollableElement,
 };
 use models::Download;
 use papermagi_core::{
     cache::{Counts, ListQuery, PaperRow, Scope, SortKey},
     identifiers,
     library::{
-        ImportAction, ImportCandidate, KnownReference, LinkedPdf, OpenLink, RETRACTION_INTERVAL,
+        ImportAction, ImportCandidate, KnownReference, LinkedPdf, MissingFile, OpenLink,
+        RETRACTION_INTERVAL,
     },
     model::{AnnotationSet, LabelSet, MarkSet, Paper, PaperFile},
     references,
@@ -56,6 +58,7 @@ use std::{
     collections::{HashMap, HashSet},
     future::Future,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     time::Duration,
 };
@@ -119,6 +122,15 @@ impl Drop for Running {
 struct Status {
     text: SharedString,
     error: bool,
+    /// 「一覧」を押すと出す内容。
+    problems: Option<Rc<Problems>>,
+}
+
+/// 取り込めなかったもの。
+#[derive(Default)]
+struct Problems {
+    missing: Vec<MissingFile>,
+    errors: Vec<String>,
 }
 
 /// 取り込みの結果。
@@ -127,7 +139,7 @@ struct Imported {
     added: usize,
     papers: Vec<Uuid>,
     known: usize,
-    problems: Vec<String>,
+    problems: Problems,
     duplicates: Vec<ImportCandidate>,
     fillable: Vec<KnownReference>,
     /// 文献ファイルに書かれていたPDF。
@@ -159,6 +171,8 @@ enum Modal {
     Merge(merge::MergeDialog),
     /// Mendeley Desktopから取り込む内容の確認。
     Mendeley(mendeley::MendeleyDialog),
+    /// 取り込めなかったものの一覧。
+    Problems(Rc<Problems>),
     ConfirmPurge(Vec<Uuid>),
     RemoveLabel {
         paper: Uuid,
@@ -224,10 +238,6 @@ pub struct Workspace {
     counts: Counts,
     labels: LabelSet,
     marks: MarkSet,
-    /// 左の欄の「マーク」「ラベル」を畳んでいるか。
-    marks_closed: bool,
-    labels_closed: bool,
-    collapsed: HashSet<Uuid>,
     label_naming: Option<sidebar::LabelInput>,
     /// ドラッグしているラベル。
     dragged_label: Option<Uuid>,
@@ -238,6 +248,9 @@ pub struct Workspace {
     selected: Vec<Uuid>,
     anchor: Option<usize>,
     list_scroll: UniformListScrollHandle,
+    column_drag: Option<list::ColumnDrag>,
+    /// 論文リストが狭いので、日付の列を出さない。
+    narrow: bool,
 
     tabs: Vec<Tab>,
     /// `None` は、閉じられない一覧のタブ。
@@ -327,6 +340,10 @@ impl Workspace {
                     this.sync(cx);
                 }
             }),
+            // OSの明るさの設定が変わったとき
+            cx.observe_window_appearance(window, |this, window, cx| {
+                theme::follow(this.config.appearance, window, cx);
+            }),
             cx.subscribe_in(&list_search, window, |this, _, e: &InputEvent, _, cx| {
                 if matches!(e, InputEvent::Change) {
                     this.refresh(cx);
@@ -396,9 +413,6 @@ impl Workspace {
             counts: Counts::default(),
             labels: LabelSet::default(),
             marks: MarkSet::default(),
-            marks_closed: false,
-            labels_closed: false,
-            collapsed: HashSet::new(),
             label_naming: None,
             dragged_label: None,
             label_menu: None,
@@ -407,6 +421,8 @@ impl Workspace {
             selected: vec![],
             anchor: None,
             list_scroll: UniformListScrollHandle::new(),
+            column_drag: None,
+            narrow: false,
             tabs: vec![],
             active: None,
             detail: None,
@@ -440,7 +456,34 @@ impl Workspace {
             _subscriptions: subscriptions,
         };
         this.set_placeholders(window, cx);
+        theme::follow(this.config.appearance, window, cx);
         this
+    }
+
+    /// 欄の幅を変え終えたら、次に開いたときのために残す。
+    fn remember_width(
+        &self,
+        panel: usize,
+        field: fn(&mut Config) -> &mut Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&Entity<ResizableState>, &mut Window, &mut App) + 'static {
+        let this = cx.entity();
+        move |state, _, cx| {
+            let width = state.read(cx).sizes().get(panel).copied();
+            if let Some(width) = width {
+                this.update(cx, |this, _| {
+                    *field(&mut this.config) = Some(width.into());
+                    this.config.save();
+                });
+            }
+        }
+    }
+
+    fn set_appearance(&mut self, to: Appearance, window: &Window, cx: &mut Context<Self>) {
+        self.config.appearance = to;
+        self.config.save();
+        theme::follow(to, window, cx);
+        cx.notify();
     }
 
     fn set_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -495,6 +538,7 @@ impl Workspace {
         self.status = Some(Status {
             text: text.into(),
             error: false,
+            problems: None,
         });
         self.status_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(6)).await;
@@ -511,6 +555,7 @@ impl Workspace {
         self.status = Some(Status {
             text: text.to_string().into(),
             error: true,
+            problems: None,
         });
         self.status_timer = None;
         cx.notify();
@@ -738,7 +783,10 @@ impl Workspace {
             limit: None,
         };
         match s.library.list(&query) {
-            Ok(rows) => self.rows = rows,
+            Ok(rows) => {
+                self.rows = rows;
+                self.translate_titles(None, cx);
+            }
             Err(e) => self.fail(e, cx),
         }
         cx.notify();
@@ -879,9 +927,10 @@ impl Workspace {
                             out.known += r.known;
                             out.fillable.extend(r.fillable);
                             out.pdfs.extend(r.pdfs);
+                            out.problems.missing.extend(r.missing);
                             let problems = r.problems.into_iter();
-                            out.problems
-                                .extend(problems.map(|t| format!("{name}: {t}")));
+                            let problems = problems.map(|t| format!("{name}: {t}"));
+                            out.problems.errors.extend(problems);
                             return Ok(());
                         }
                         let http = s.http.as_ref().map(|h| h as _);
@@ -891,7 +940,7 @@ impl Workspace {
                             .await
                             .map_err(|e| e.to_string())?;
                         if let Some(e) = &c.metadata_error {
-                            out.problems.push(
+                            out.problems.errors.push(
                                 t!("import.no_metadata", file = name, detail = e).into_owned(),
                             );
                         }
@@ -906,7 +955,7 @@ impl Workspace {
                         Ok::<_, String>(())
                     };
                     if let Err(e) = result.await {
-                        out.problems.push(format!("{name}: {e}"));
+                        out.problems.errors.push(format!("{name}: {e}"));
                     }
                 }
                 out
@@ -915,7 +964,7 @@ impl Workspace {
                 this.translate_added(r.papers, cx);
                 let (added, known, mut problems) = (r.added, r.known, r.problems);
                 let report = move |this: &mut Self, more, cx: &mut Context<Self>| {
-                    problems.extend(more);
+                    problems.errors.extend(more);
                     this.report_added(added, known, problems, cx);
                 };
                 this.attach_pdfs(r.pdfs, report, cx);
@@ -990,13 +1039,12 @@ impl Workspace {
                             move |this: &mut Self,
                                   problems: Vec<String>,
                                   cx: &mut Context<Self>| {
-                                match problems.first() {
-                                    None => this.say(tr!("references.done", n = n), cx),
-                                    Some(p) => {
-                                        let n = problems.len();
-                                        this.fail(tr!("import.failed", n = n, detail = p), cx);
-                                    }
-                                }
+                                let problems = Problems {
+                                    errors: problems,
+                                    ..Default::default()
+                                };
+                                let done = tr!("references.done", n = n);
+                                this.report(vec![done], problems, cx);
                             };
                         this.attach_pdfs(pdfs, report, cx);
                     }
@@ -1083,6 +1131,10 @@ impl Workspace {
                 (added, known, problems)
             },
             |this, (added, known, problems), cx| {
+                let problems = Problems {
+                    errors: problems,
+                    ..Default::default()
+                };
                 this.report_added(added, known, problems, cx);
                 this.reload(cx);
             },
@@ -1094,28 +1146,57 @@ impl Workspace {
         &mut self,
         added: usize,
         known: usize,
-        problems: Vec<String>,
+        problems: Problems,
         cx: &mut Context<Self>,
     ) {
         let mut parts = vec![];
-        if added > 0 || (known == 0 && problems.is_empty()) {
+        let failed = !problems.missing.is_empty() || !problems.errors.is_empty();
+        if added > 0 || (known == 0 && !failed) {
             parts.push(tr!("import.added", n = added));
         }
         if known > 0 {
             parts.push(tr!("import.known", n = known));
         }
-        if let Some(p) = problems.first() {
-            parts.push(if problems.len() == 1 {
+        self.report(parts, problems, cx);
+    }
+
+    /// 結果と、できなかったことを知らせる。
+    fn report(&mut self, mut parts: Vec<SharedString>, problems: Problems, cx: &mut Context<Self>) {
+        let (missing, errors) = (problems.missing.len(), problems.errors.len());
+        if missing > 0 {
+            parts.push(tr!("references.pdf_missing", n = missing));
+        }
+        if let Some(p) = problems.errors.first() {
+            parts.push(if errors == 1 {
                 p.clone().into()
             } else {
-                tr!("import.failed", n = problems.len(), detail = p)
+                tr!("import.failed", n = errors, detail = p)
             });
         }
         let text = parts.join(" / ");
-        if problems.is_empty() {
-            self.say(text, cx);
-        } else {
-            self.fail(text, cx);
+        if missing + errors == 0 {
+            return self.say(text, cx);
+        }
+        self.fail(text, cx);
+        // 1件だけなら、知らせに全部出ている
+        if (missing > 0 || errors > 1)
+            && let Some(s) = &mut self.status
+        {
+            s.problems = Some(Rc::new(problems));
+        }
+    }
+
+    /// 一覧で、その論文を選んで見せる。
+    fn show_in_list(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        self.modal = None;
+        self.list_search
+            .update(cx, |i, cx| i.set_value("", window, cx));
+        self.select_scope(Scope::All, cx);
+        if let Some(ix) = self.rows.iter().position(|r| r.id == id) {
+            self.selected = vec![id];
+            self.anchor = Some(ix);
+            self.list_scroll.scroll_to_item(ix, ScrollStrategy::Center);
+            self.load_detail(cx);
         }
     }
 
@@ -1338,29 +1419,23 @@ impl Workspace {
 
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
+        let open = theme.background;
         div()
             .flex()
             .flex_none()
             .items_center()
             .h(px(ui::TAB_HEIGHT))
             .px(px(6.))
+            .gap(px(2.))
+            .bg(theme.title_bar)
             .border_b_1()
             .border_color(theme.border)
             .child(
                 ui::switch("list-tab", tr!("list.title"), self.active.is_none(), cx)
                     .flex_none()
+                    .when(self.active.is_none(), |d| d.bg(open))
                     .on_click(cx.listener(|this, _, _, cx| this.activate_tab(None, cx))),
             )
-            .when(!self.tabs.is_empty(), |d| {
-                d.child(
-                    div()
-                        .w(px(1.))
-                        .h(px(18.))
-                        .mx_1()
-                        .flex_none()
-                        .bg(theme.border),
-                )
-            })
             .children(self.tabs.iter().enumerate().map(|(i, t)| {
                 let title = t.title.clone();
                 div()
@@ -1370,6 +1445,8 @@ impl Workspace {
                     .min_w(px(60.))
                     .max_w(px(236.))
                     .pr_1()
+                    .rounded(theme.radius)
+                    .when(self.active == Some(i), |d| d.bg(open))
                     .tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
                     })
@@ -1408,9 +1485,9 @@ impl Workspace {
     }
 
     fn render_message(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let (text, error) = match &self.status {
-            Some(s) => (s.text.clone(), s.error),
-            None if self.busy > 0 && self.session.is_none() => (tr!("common.working"), false),
+        let (text, error, problems) = match &self.status {
+            Some(s) => (s.text.clone(), s.error, s.problems.clone()),
+            None if self.busy > 0 && self.session.is_none() => (tr!("common.working"), false, None),
             None => return None,
         };
         let danger = cx.theme().danger;
@@ -1426,6 +1503,14 @@ impl Workspace {
                     .child(ui::icon("circle-alert", danger))
             })
             .child(div().min_w_0().child(text))
+            .children(problems.map(|p| {
+                button("problems", tr!("import.problems"), Kind::Outline).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.modal = Some(Modal::Problems(p.clone()));
+                        cx.notify();
+                    },
+                ))
+            }))
             .child(
                 icon_button("close-status", "x", None, tr!("reader.close"), cx).on_click(
                     cx.listener(|this, _, _, cx| {
@@ -1479,9 +1564,13 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.narrow = f32::from(window.viewport_size().width) - self.side_widths() < list::NARROW;
         if !cx.has_active_drag() {
             self.dragged_label = None;
+            if self.column_drag.take().is_some() {
+                self.config.save();
+            }
         }
         let body = if self.session.is_none() {
             self.render_welcome(cx).into_any_element()
@@ -1493,7 +1582,7 @@ impl Render for Workspace {
             h_resizable("panes")
                 .child(
                     resizable_panel()
-                        .size(px(ui::SIDEBAR_WIDTH))
+                        .size(px(self.config.sidebar_width.unwrap_or(ui::SIDEBAR_WIDTH)))
                         .size_range(px(160.)..px(400.))
                         .child(self.render_sidebar(cx)),
                 )
@@ -1507,6 +1596,7 @@ impl Render for Workspace {
                             .child(div().flex_1().min_h_0().child(main)),
                     ),
                 )
+                .on_resize(self.remember_width(0, |c| &mut c.sidebar_width, cx))
                 .into_any_element()
         };
         let theme = cx.theme();

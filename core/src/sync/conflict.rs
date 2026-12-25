@@ -138,6 +138,9 @@ pub fn merge_papers(a: Paper, b: Paper) -> Paper {
         (Some(a), Some(b)) => Some(newer(a, b, |m| m.updated_at).0),
         (a, b) => a.or(b),
     };
+    // 訳文は、足しても `updated_at` を変えないので、片方にしかなければそれを使う
+    win.title_ja = win.title_ja.or(lose.title_ja);
+    win.abstract_ja = win.abstract_ja.or(lose.abstract_ja);
     win
 }
 
@@ -263,6 +266,24 @@ mod tests {
         );
         a.updated_at = touch(a.updated_at);
         assert_eq!(merge_papers(b, a).biblio.title, "A");
+    }
+
+    #[test]
+    fn a_translation_survives_a_later_change_of_the_paper() {
+        let old = Paper::new(Biblio {
+            title: "A".into(),
+            ..Default::default()
+        });
+        let (mut a, mut b) = (old.clone(), old);
+        a.title_ja = Some(Translated::new("A", "あ", "m"));
+        b.is_read_later = true;
+        b.updated_at = touch(b.updated_at);
+        let merged = merge_papers(a.clone(), b.clone());
+        assert_eq!(merged.translated_title(), Some("あ"));
+        assert!(merged.is_read_later);
+        // 題名が変わったら、前の訳文は使わない
+        b.biblio.title = "B".into();
+        assert_eq!(merge_papers(b, a).translated_title(), None);
     }
 
     #[test]

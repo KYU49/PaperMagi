@@ -51,6 +51,7 @@ fun Popups() {
         is Popup.References -> References(p.list)
         is Popup.Identifiers -> Identifiers(p.text)
         is Popup.Links -> Links(p.list)
+        is Popup.Problems -> Problems(p.list)
         is Popup.Merge -> Merge(p)
         is Popup.MarksOf -> MarksOf(p.ids)
         is Popup.AddLabel -> AddLabel(p.ids)
@@ -152,6 +153,15 @@ private fun Links(list: List<Pair<String, String>>) {
     }
 }
 
+@Composable
+private fun Problems(list: List<String>) =
+    Ask(tr("import.problems_title"), ::close, tr("reader.close"), ::close, cancel = null) {
+        for (p in list) {
+            Text(p, Modifier.padding(vertical = 6.dp))
+            HorizontalDivider(color = Line)
+        }
+    }
+
 /** 重複した論文を、1組ずつ確かめて統合する。 */
 @Composable
 private fun Merge(p: Popup.Merge) {
@@ -228,7 +238,7 @@ private fun Merge(p: Popup.Merge) {
 
 @Composable
 private fun CandidateCard(c: Candidate, on: Boolean, choose: () -> Unit, apart: (() -> Unit)?) = Surface(
-    choose, Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp), color = White,
+    choose, Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp), color = Popover,
     border = BorderStroke(if (on) 2.dp else 1.dp, if (on) Accent else Line),
 ) {
     Row {
@@ -250,7 +260,7 @@ private fun CandidateCard(c: Candidate, on: Boolean, choose: () -> Unit, apart: 
 /** マークを付け外しする。続けて選べるように、開いたままにする。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MarksOf(ids: List<String>) = ModalBottomSheet(::close, containerColor = White) {
+private fun MarksOf(ids: List<String>) = ModalBottomSheet(::close, containerColor = Popover) {
     // 複数の論文を選んでいるときは、全部に付いている場合だけチェックを出す
     val now = ids.map { id ->
         val p = Store.detail?.takeIf { it.id == id }

@@ -2,10 +2,14 @@
 
 use super::*;
 use gpui_component::{
-    Sizable,
+    Disableable, Sizable,
     input::{Input, Textarea},
+    scroll::ScrollableElement,
 };
-use papermagi_core::model::{Annotation, IssuedDate};
+use papermagi_core::{
+    model::{Annotation, IssuedDate},
+    translate::is_foreign,
+};
 
 /// 表示するメモ。書いてある順（ページ順）に並べる。
 fn visible_notes(d: &Detail) -> Vec<&Annotation> {
@@ -35,13 +39,17 @@ impl Workspace {
             None => div(),
             Some(d) => self.render_info(d, cx),
         };
+        let id = self.detail.as_ref().map(|d| d.paper.id);
         div()
             .id("detail")
             .size_full()
-            .overflow_y_scroll()
-            .px_6()
+            .bg(cx.theme().group_box)
+            .px_5()
             .py_3()
             .child(content)
+            .overflow_y_scrollbar()
+            // 論文ごとに、先頭から表示する
+            .id(SharedString::from(format!("detail-{id:?}")))
     }
 
     fn render_info(&self, d: &Detail, cx: &mut Context<Self>) -> Div {
@@ -68,12 +76,12 @@ impl Workspace {
             journal.push_str(&format!(", {v}"));
         }
         let issued = b.issued.map(date_text);
-        let mut marks = self.mark_icons(&p.mark_ids, usize::MAX);
+        let mut marks = self.mark_icons(&p.mark_ids, usize::MAX, cx);
         if p.is_read_later {
             marks.push(ui::icon("bookmark", theme.foreground).size(px(14.)));
         }
         if marks.is_empty() {
-            marks.push(ui::mark_icon(None));
+            marks.push(ui::mark_icon(None, cx));
         }
         let paper = p.clone();
         let actions = div()
@@ -110,6 +118,10 @@ impl Workspace {
                     .line_height(relative(1.4))
                     .font_weight(FontWeight::BOLD)
                     .child(b.title.clone()),
+            )
+            .children(
+                p.translated_title()
+                    .map(|t| div().pb_2().child(t.to_owned())),
             )
             .children(b.retraction.as_ref().map(|r| {
                 let text = match r.date {
@@ -199,9 +211,29 @@ impl Workspace {
             .children(self.render_waiting(d, cx))
             .child(self.render_files(p, cx));
         if let Some(a) = &b.abstract_text {
+            let translated = p.translated_abstract();
+            let shown = translated.filter(|_| !self.config.abstract_original);
+            let text = shown.unwrap_or(a).to_owned();
+            let (exists, shown) = (translated.is_some(), shown.is_some());
+            let label = if self.jobs.has_abstract(id) {
+                Some(tr!("translate.working"))
+            } else if shown {
+                Some(tr!("translate.original"))
+            } else if exists {
+                Some(tr!("translate.show"))
+            } else {
+                is_foreign(a).then(|| tr!("translate.run"))
+            };
+            let action = label.map(|label| {
+                button("abstract-translate", label, Kind::Outline)
+                    .disabled(self.jobs.has_abstract(id))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.toggle_abstract(id, exists, window, cx)
+                    }))
+            });
             out = out
-                .child(ui::field_title(tr!("paper.abstract")))
-                .child(div().child(a.clone()));
+                .child(ui::section(tr!("paper.abstract"), div().children(action)))
+                .child(div().child(text));
         }
         if !b.keywords.is_empty() {
             out = out

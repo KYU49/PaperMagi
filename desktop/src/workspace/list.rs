@@ -1,26 +1,83 @@
 //! 論文リスト。左に表、右に選んだ論文の情報を出す。
 
 use super::*;
-use gpui_component::{Sizable, input::Input};
+use crate::config::Columns;
+use gpui_component::{Sizable, input::Input, scroll::ScrollableElement};
 use std::ops::Range;
 
 /// 印の列に並べる数。これより多く付いているときは、先頭から出す。
 const MARKS_IN_ROW: usize = 4;
 
-/// 見出しと行で、列の幅をそろえる。
-fn cell(column: usize) -> Div {
-    let d = div().px(px(10.)).truncate();
-    match column {
-        0 => d.w(px(92.)).flex_none(),
-        1 => d.flex_1().min_w_0(),
-        2 => d.w(relative(0.19)).flex_none(),
-        3 => d.w(px(56.)).flex_none(),
-        4 => d.w(relative(0.17)).flex_none(),
-        _ => d.w(px(92.)).flex_none(),
+/// 題名の幅の下限。
+const MIN_TITLE: f32 = 240.;
+/// 一覧の幅がこれより狭いときは、題名と著者を優先して、日付の列を出さない。
+pub(super) const NARROW: f32 = 700.;
+/// ほかの列の幅の下限。
+const MIN_COLUMN: f32 = 40.;
+
+/// 幅を変えるためにドラッグしている、列の境目。
+#[derive(Clone)]
+struct ColumnEdge;
+
+impl Render for ColumnEdge {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
+/// 列の幅を変えている間の、始めたときの状態。
+pub(super) struct ColumnDrag {
+    /// 境目の右の列。
+    right: usize,
+    x: Pixels,
+    before: Columns,
+}
+
+/// 並んだ著者名を、最後の著者とその前に分ける。
+fn split_authors(authors: &str) -> (Option<&str>, &str) {
+    match authors.rsplit_once(", ") {
+        Some((others, last)) => (Some(others), last),
+        None => (None, authors),
     }
 }
 
 impl Workspace {
+    /// 一覧の左右の欄の幅。
+    pub(super) fn side_widths(&self) -> f32 {
+        let detail = self.config.detail_width.unwrap_or(ui::DETAIL_WIDTH);
+        self.config.sidebar_width.unwrap_or(ui::SIDEBAR_WIDTH)
+            + self.detail.as_ref().map_or(0., |_| detail)
+    }
+
+    /// 見出しと行で、列の幅をそろえる。
+    fn cell(&self, column: usize) -> Div {
+        let d = div().px(px(8.)).overflow_hidden();
+        match column {
+            0 => d.w(px(50.)).flex_none(),
+            1 => d.flex_1().min_w(px(MIN_TITLE)),
+            // ウィンドウが狭いときは縮める
+            _ => d
+                .w(px(self.config.columns.0[column - 2]))
+                .flex_shrink(1.)
+                .min_w(px(MIN_COLUMN)),
+        }
+    }
+
+    /// 列の境目を動かす。題名との境目では著者の列だけを、ほかでは左右の列の幅を変える。
+    fn resize_column(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let Some(d) = &self.column_drag else {
+            return;
+        };
+        let (i, before) = (d.right, d.before.0);
+        let mut by = f32::from(x - d.x).min(before[i] - MIN_COLUMN);
+        if i > 0 {
+            by = by.max(MIN_COLUMN - before[i - 1]);
+            self.config.columns.0[i - 1] = before[i - 1] + by;
+        }
+        self.config.columns.0[i] = (before[i] - by).min(600.);
+        cx.notify();
+    }
+
     pub(super) fn scope_name(&self) -> SharedString {
         match self.scope {
             Scope::All => tr!("scope.all"),
@@ -53,13 +110,48 @@ impl Workspace {
         let sorted = self.sort.0 == key;
         // 日付と年は新しい順、文字は昇順から始める
         let first = !matches!(key, SortKey::LastReadAt | SortKey::Year);
-        cell(column)
+        let this = cx.entity();
+        let edge = (column > 1).then(|| {
+            div()
+                .id("edge")
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(px(9.))
+                .cursor_col_resize()
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .w(px(1.))
+                        .h(px(16.))
+                        .bg(cx.theme().muted_foreground.opacity(0.4)),
+                )
+                .on_drag(ColumnEdge, move |d, _, window, cx| {
+                    let x = window.mouse_position().x;
+                    this.update(cx, |this, _| {
+                        this.column_drag = Some(ColumnDrag {
+                            right: column - 2,
+                            x,
+                            before: this.config.columns,
+                        })
+                    });
+                    cx.new(|_| d.clone())
+                })
+                // 並べ替えないようにする
+                .on_click(|_, _, cx| cx.stop_propagation())
+        });
+        self.cell(column)
             .id(column)
+            .relative()
+            .h_full()
             .cursor_pointer()
             .flex()
             .items_center()
             .gap_1()
             .child(div().truncate().child(name))
+            .children(edge)
             .when(sorted, |d| {
                 let up = if self.sort.1 {
                     "chevron-up"
@@ -104,25 +196,44 @@ impl Workspace {
         };
         let dragged = DraggedPapers(target.clone());
         let (active, hover) = (theme.list_active, theme.list_hover);
-        let title = if r.title.is_empty() {
+        let original = if r.title.is_empty() {
             tr!("list.no_title")
         } else {
-            r.title.into()
+            SharedString::from(r.title)
         };
-        let mut symbols = self.mark_icons(&r.mark_ids, MARKS_IN_ROW);
+        let translated = r.title_ja.filter(|_| self.config.titles_translated);
+        let full = match &translated {
+            Some(t) => format!("{t}\n{original}").into(),
+            None => original.clone(),
+        };
+        let title = translated.map_or(original, SharedString::from);
+        // 印の列に、2つずつ並べる
+        let marks = MARKS_IN_ROW - usize::from(r.is_read_later);
+        let mut symbols = self.mark_icons(&r.mark_ids, marks, cx);
         if r.is_read_later {
             symbols.push(ui::icon("bookmark", theme.foreground).size(px(14.)));
         }
         if symbols.is_empty() {
-            symbols.push(ui::mark_icon(None));
+            symbols.push(ui::mark_icon(None, cx));
         }
+        let (others, last) = split_authors(&r.authors);
+        let line = theme.border;
+        let two_lines = || {
+            div()
+                .line_height(relative(1.4))
+                .line_clamp(2)
+                .text_ellipsis()
+        };
         div()
             .id(ix)
             .flex()
             .items_center()
             .h(px(ui::ROW_HEIGHT))
             .w_full()
-            .px(px(6.))
+            .pl(px(6.))
+            .pr(px(14.))
+            .border_b_1()
+            .border_color(line)
             .text_color(theme.muted_foreground)
             .map(|d| {
                 if selected {
@@ -134,10 +245,14 @@ impl Workspace {
             .on_click(cx.listener(move |this, e, _, cx| this.click_row(ix, e, cx)))
             .on_drag(dragged, |d, _, _, cx| cx.new(|_| d.clone()))
             .child(
-                cell(0).px(px(4.)).child(
+                self.cell(0).px(px(2.)).child(
                     div().flex().child(
                         ui::symbol_button("marks", self.mark_hint(), cx)
-                            .px(px(6.))
+                            .flex_wrap()
+                            .h_auto()
+                            .min_h(px(26.))
+                            .max_w(px(42.))
+                            .p(px(5.))
                             .children(symbols)
                             .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
@@ -147,7 +262,7 @@ impl Workspace {
                 ),
             )
             .child(
-                cell(1)
+                self.cell(1)
                     .text_color(theme.foreground)
                     .font_weight(if selected {
                         FontWeight::BOLD
@@ -160,20 +275,32 @@ impl Workspace {
                     .when(r.is_retracted, |d| {
                         d.child(ui::tag(tr!("retraction.tag"), cx))
                     })
-                    .child(div().min_w_0().truncate().child(title)),
+                    .child(
+                        two_lines()
+                            .id("title")
+                            .min_w_0()
+                            .child(title)
+                            .tooltip(ui::long_tooltip(full)),
+                    ),
             )
-            .child(cell(2).child(r.authors))
-            .child(cell(3).child(r.year.map(|y| y.to_string()).unwrap_or_default()))
-            .child(cell(4).child(r.container_title.unwrap_or_default()))
-            .child(cell(5).child(locale::short_date_from(&r.added_at)))
             .child(
-                cell(6).child(
-                    r.last_read_at
-                        .as_deref()
-                        .map(locale::short_date_from)
-                        .unwrap_or_default(),
-                ),
+                self.cell(2)
+                    .children(others.map(|a| div().truncate().child(a.to_owned())))
+                    .child(div().truncate().child(last.to_owned())),
             )
+            .child(
+                self.cell(3)
+                    .child(r.year.map(|y| y.to_string()).unwrap_or_default()),
+            )
+            .child(
+                self.cell(4)
+                    .child(two_lines().child(r.container_title.unwrap_or_default())),
+            )
+            .when(!self.narrow, |d| {
+                let read = r.last_read_at.as_deref().map(locale::short_date_from);
+                d.child(self.cell(5).child(locale::short_date_from(&r.added_at)))
+                    .child(self.cell(6).child(read.unwrap_or_default()))
+            })
             .into_any_element()
     }
 
@@ -191,8 +318,11 @@ impl Workspace {
             .flex_none()
             .items_center()
             .gap_1()
-            .h(px(54.))
-            .px_4()
+            .h(px(ui::TOOLBAR_HEIGHT))
+            .px_3()
+            .bg(cx.theme().group_box)
+            .border_b_1()
+            .border_color(cx.theme().border)
             .child(div().w(px(300.)).child(ime::field(
                 &self.list_search,
                 Input::new(&self.list_search).small().cleanable(true),
@@ -203,6 +333,7 @@ impl Workspace {
                     .flex()
                     .gap_2()
                     .min_w_0()
+                    .overflow_hidden()
                     .text_color(muted)
                     .child(div().truncate().child(scope))
                     .child(
@@ -227,6 +358,18 @@ impl Workspace {
                 )
             })
             .child(div().flex_1());
+        if self.scope != Scope::Trash {
+            let label = if self.config.titles_translated {
+                tr!("translate.titles_original")
+            } else {
+                tr!("translate.titles")
+            };
+            bar = bar.child(
+                button("titles", label, Kind::Outline)
+                    .mr_2()
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_titles(window, cx))),
+            );
+        }
         if n > 1 && self.scope != Scope::Trash
             || self.scope == Scope::Duplicates && !self.rows.is_empty()
         {
@@ -347,17 +490,23 @@ impl Workspace {
             .flex()
             .flex_none()
             .items_center()
-            .h(px(32.))
-            .px(px(6.))
+            .h(px(30.))
+            .pl(px(6.))
+            .pr(px(14.))
+            .bg(cx.theme().table_head)
+            .border_b_1()
+            .border_color(cx.theme().border)
             .text_xs()
             .text_color(muted)
-            .child(cell(0))
+            .child(self.cell(0))
             .child(self.header_cell(1, tr!("column.title"), SortKey::Title, cx))
             .child(self.header_cell(2, tr!("column.authors"), SortKey::Authors, cx))
             .child(self.header_cell(3, tr!("column.year"), SortKey::Year, cx))
             .child(self.header_cell(4, tr!("column.journal"), SortKey::ContainerTitle, cx))
-            .child(self.header_cell(5, tr!("column.added"), SortKey::AddedAt, cx))
-            .child(self.header_cell(6, tr!("column.opened"), SortKey::LastReadAt, cx));
+            .when(!self.narrow, |d| {
+                d.child(self.header_cell(5, tr!("column.added"), SortKey::AddedAt, cx))
+                    .child(self.header_cell(6, tr!("column.opened"), SortKey::LastReadAt, cx))
+            });
         let body = if self.rows.is_empty() {
             div()
                 .flex_1()
@@ -372,9 +521,15 @@ impl Workspace {
                 })
                 .into_any_element()
         } else {
-            uniform_list("papers", self.rows.len(), cx.processor(Self::render_rows))
+            let rows = uniform_list("papers", self.rows.len(), cx.processor(Self::render_rows))
                 .track_scroll(&self.list_scroll)
+                .size_full();
+            div()
+                .relative()
                 .flex_1()
+                .min_h_0()
+                .child(rows)
+                .vertical_scrollbar(&self.list_scroll)
                 .into_any_element()
         };
         let drop = cx.theme().drop_target;
@@ -386,6 +541,9 @@ impl Workspace {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.import(paths.paths().to_vec(), cx)
             }))
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ColumnEdge>, _, cx| {
+                this.resize_column(e.event.position.x, cx)
+            }))
             .child(self.render_list_toolbar(searching, cx))
             .child(header)
             .child(body);
@@ -394,9 +552,10 @@ impl Workspace {
             .child(
                 resizable_panel()
                     .visible(self.detail.is_some())
-                    .size(px(ui::DETAIL_WIDTH))
+                    .size(px(self.config.detail_width.unwrap_or(ui::DETAIL_WIDTH)))
                     .size_range(px(240.)..px(560.))
                     .child(self.render_detail(cx)),
             )
+            .on_resize(self.remember_width(1, |c| &mut c.detail_width, cx))
     }
 }

@@ -72,7 +72,10 @@ impl Workspace {
             .flex_none()
             .items_center()
             .h(px(ui::TOOLBAR_HEIGHT))
-            .px_3();
+            .px_3()
+            .bg(cx.theme().group_box)
+            .border_b_1()
+            .border_color(cx.theme().border);
         for (icon, tip, tool) in tools() {
             let entity = view.clone();
             bar = bar.child(
@@ -196,11 +199,12 @@ impl Workspace {
                 .child(
                     div()
                         .id("history")
+                        .h_auto()
                         .max_h(px(260.))
-                        .overflow_y_scroll()
+                        .overflow_y_scrollbar()
                         .children(self.config.search_history.iter().enumerate().map(|(i, q)| {
                             let query = q.clone();
-                            ui::choice_row(i, None, cx)
+                            ui::choice_row(i, false, cx)
                                 .px_2()
                                 .child(div().truncate().child(q.clone()))
                                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -226,7 +230,8 @@ impl Workspace {
                 .gap_1()
                 .h(px(34.))
                 .px_3()
-                .border_t_1()
+                .bg(theme.table_head)
+                .border_b_1()
                 .border_color(theme.border)
                 .children(error.map(|e| div().text_color(theme.danger).child(e)))
                 .children(counter.map(|c| div().mr_1().child(c)))

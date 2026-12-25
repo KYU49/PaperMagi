@@ -8,7 +8,6 @@ import {
   whenCrashed,
   whenSignedOut,
   type Attachment,
-  type Annotation,
   type Counts,
   type Duplicate,
   type Fillable,
@@ -19,6 +18,7 @@ import {
   type OpenLink,
   type Ops,
   type Paper,
+  type PaperDetail,
   type PaperFile,
   type Row,
   type Scope,
@@ -67,6 +67,7 @@ export type Modal =
   | { type: "references"; list: Fillable[] }
   | { type: "identifiers" }
   | { type: "links"; links: OpenLink[] }
+  | { type: "problems"; list: string[] }
   | { type: "merge"; ids: Id[] }
   | { type: "purge"; ids: Id[] }
   | { type: "remove_label"; paper: Id; label: Label }
@@ -138,7 +139,15 @@ export const searchAll = signal(false);
 export const sort = signal<Sort>(DEFAULT_SORT);
 export const rows = signal<Row[]>([]);
 export const selected = signal<Id[]>([]);
-export const detail = signal<{ paper: Paper; notes: Annotation[] } | null>(null);
+export const detail = signal<PaperDetail | null>(null);
+
+/** 題名の訳文があれば、一覧に出す。 */
+export const titlesTranslated = signal(stored.titlesTranslated ?? true);
+/** 抄録の訳文があっても、原文を出す。 */
+export const abstractOriginal = signal(stored.abstractOriginal ?? false);
+effect(() =>
+  save({ titlesTranslated: titlesTranslated.value, abstractOriginal: abstractOriginal.value }),
+);
 
 export const tabs = signal<Reader[]>([]);
 /** 開いているPDF。`null` は論文リスト。 */
@@ -149,7 +158,12 @@ export const side = signal<"notes" | "info">("notes");
 export const modal = signal<Modal | null>(null);
 export const menu = signal<Menu | null>(null);
 export const palette = signal(false);
-export const status = signal<{ text: string; error: boolean } | null>(null);
+export const status = signal<{
+  text: string;
+  error: boolean;
+  /** 取り込めなかったもの。一覧で出す。 */
+  problems?: string[];
+} | null>(null);
 
 export const searching = computed(() => search.value.trim() !== "");
 /** 選んでいるか、開いている論文。一覧に出ている順。 */
@@ -633,7 +647,9 @@ export function reportAdded({ added, known, problems }: Imported) {
     parts.push(tr("import.failed", { n: problems.length, detail: problems[0] }));
   }
   const text = parts.join(" / ");
-  if (problems.length) fail(text);
+  clearTimeout(statusTimer);
+  if (problems.length > 1) status.value = { text, error: true, problems };
+  else if (problems.length) fail(text);
   else say(text);
 }
 

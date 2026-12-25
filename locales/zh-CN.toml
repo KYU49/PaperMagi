@@ -141,6 +141,9 @@ known = "%{n} 篇已在库中"
 failed = "%{n} 个错误：%{detail}"
 not_identifier = "不是有效的 DOI 或 PMID：%{text}"
 offline = "无法联网"
+problems = "显示列表"
+problems_title = "未能导入的文件"
+errors = "错误"
 
 [duplicate]
 title = "此文献已在库中"
@@ -342,6 +345,10 @@ license_body = "适用 PLaMo Community License，商业使用受到限制。\n�
 license_full = "打开许可全文"
 agree = "同意并翻译"
 agree_download = "同意并下载"
+titles = "翻译标题"
+titles_original = "显示原标题"
+titles_running = "正在翻译标题 %{i}/%{n}"
+working = "正在翻译…"
 
 [cite]
 title = "引用"
@@ -414,6 +421,10 @@ template_all = "应用于所有 PDF"
 template_saved = "文件名格式已保存"
 renamed = "已重命名 %{n} 个文件"
 rename_failed = "无法重命名 %{n} 个文件：%{detail}"
+theme = "外观"
+theme_auto = "跟随系统"
+theme_light = "浅色"
+theme_dark = "深色"
 
 [field]
 title_full = "标题（完整）"

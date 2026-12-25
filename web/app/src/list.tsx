@@ -1,8 +1,10 @@
 // 論文リスト。左に表、右に選んだ論文の情報を出す。
 
-import { signal } from "@preact/signals";
+import { effect, signal } from "@preact/signals";
+import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Row, SortKey } from "./api";
+import { save, stored } from "./config";
 import { Detail } from "./detail";
 import { shortDate, tr } from "./i18n";
 import {
@@ -28,17 +30,57 @@ import {
   sort,
   sortBy,
   refresh,
+  titlesTranslated,
   toTrash,
 } from "./state";
-import { Button, cx, dragSource, Icon, IconButton, MarkIcon, Splitter, Tag, TextField } from "./ui";
+import { Button, cx, dragSource, Grip, Icon, IconButton, MarkIcon, Splitter, Tag, TextField } from "./ui";
 
-const ROW_HEIGHT = 34;
+/** 行の高さ。`styles.css` の `.paper` に合わせる。 */
+const ROW_HEIGHT = 54;
 /** 印の列に並べる数。これより多く付いているときは、先頭から出す。 */
 const MARKS_IN_ROW = 4;
 
 export const LIST_SEARCH = "list-search";
 
-const detailWidth = signal(320);
+const detailWidth = signal(stored.detailWidth ?? 320);
+
+/** 著者、年、雑誌名、追加日、最終閲覧の列の幅。 */
+const COLUMNS = [180, 54, 140, 74, 74];
+/** ここから右は日付の列。 */
+const DATES = 3;
+const MIN_COLUMN = 40;
+const columns = signal(stored.columns?.length === COLUMNS.length ? stored.columns : COLUMNS);
+effect(() => save({ columns: columns.value, detailWidth: detailWidth.value }));
+
+/** 列の境目を動かす。題名との境目では著者の列だけを、ほかでは左右の列の幅を変える。 */
+function resizeColumn(right: number, before: number[], moved: number) {
+  const next = [...before];
+  let by = Math.min(moved, before[right] - MIN_COLUMN);
+  if (right > 0) {
+    by = Math.max(by, MIN_COLUMN - before[right - 1]);
+    next[right - 1] += by;
+  }
+  next[right] = Math.min(before[right] - by, 600);
+  columns.value = next;
+}
+
+/** 著者から右の列。見出しと行で、幅をそろえる。 */
+const Cell = ({ column, children }: { column: number; children?: ComponentChildren }) => (
+  <div class={cx("cell", column >= DATES && "date")} style={{ width: columns.value[column] }}>
+    {children}
+  </div>
+);
+
+/** 並んだ著者名を、最後の著者とその前に分ける。 */
+function Authors({ names }: { names: string }) {
+  const at = names.lastIndexOf(", ");
+  return (
+    <>
+      {at >= 0 && <div class="truncate">{names.slice(0, at)}</div>}
+      <div class="truncate">{at >= 0 ? names.slice(at + 2) : names}</div>
+    </>
+  );
+}
 
 function scopeName(): string {
   const s = scope.value;
@@ -99,6 +141,15 @@ function Toolbar() {
         </Button>
       )}
       <div class="grow" />
+      {rows.value.some((r) => r.title_ja) && (
+        <Button
+          kind="outlined"
+          class="titles"
+          onClick={() => (titlesTranslated.value = !titlesTranslated.value)}
+        >
+          {titlesTranslated.value ? tr("translate.titles_original") : tr("translate.titles")}
+        </Button>
+      )}
       {((n > 1 && scope.value.type !== "trash") ||
         (scope.value.type === "duplicates" && rows.value.length > 0)) && (
         <Button onClick={() => (modal.value = { type: "merge", ids: chosen.value })}>
@@ -149,10 +200,23 @@ function Toolbar() {
   );
 }
 
-function Header({ name, sortKey, column }: { name: string; sortKey: SortKey; column: string }) {
+/** `column` は、著者から右の何番目の列か。題名には付けない。 */
+function Header({ name, sortKey, column }: { name: string; sortKey: SortKey; column?: number }) {
   const on = sort.value.key === sortKey;
+  const before = useRef(columns.value);
   return (
-    <div class={cx("cell", column, "sortable", on && "on")} onClick={() => sortBy(sortKey)}>
+    <div
+      class={cx("cell", "sortable", column === undefined && "title", column! >= DATES && "date", on && "on")}
+      style={column === undefined ? undefined : { width: columns.value[column] }}
+      onClick={() => sortBy(sortKey)}
+    >
+      {column !== undefined && (
+        <Grip
+          class="column-edge"
+          onStart={() => (before.current = columns.value)}
+          onMove={(moved) => resizeColumn(column, before.current, moved)}
+        />
+      )}
       <span class="truncate">{name}</span>
       {on && <Icon small name={sort.value.ascending ? "chevronUp" : "chevronDown"} />}
     </div>
@@ -162,6 +226,8 @@ function Header({ name, sortKey, column }: { name: string; sortKey: SortKey; col
 function PaperRow({ row }: { row: Row }) {
   const on = selected.value.includes(row.id);
   const target = on ? selected.value : [row.id];
+  const title = row.title || tr("list.no_title");
+  const translated = titlesTranslated.value && row.title_ja;
   return (
     <div
       class={cx("row", "paper", on && "on")}
@@ -172,7 +238,7 @@ function PaperRow({ row }: { row: Row }) {
         () =>
           target.length > 1
             ? tr("list.dragging", { n: target.length })
-            : row.title || tr("list.no_title"),
+            : translated || title,
       )}
     >
       <div class="cell marks">
@@ -190,13 +256,19 @@ function PaperRow({ row }: { row: Row }) {
       </div>
       <div class="cell title">
         {row.is_retracted && <Tag>{tr("retraction.tag")}</Tag>}
-        {row.title || tr("list.no_title")}
+        <span class="two-lines" title={translated ? `${translated}\n${title}` : title}>
+          {translated || title}
+        </span>
       </div>
-      <div class="cell authors">{row.authors}</div>
-      <div class="cell year">{row.year}</div>
-      <div class="cell journal">{row.container_title}</div>
-      <div class="cell added">{shortDate(row.added_at)}</div>
-      <div class="cell opened">{shortDate(row.last_read_at)}</div>
+      <Cell column={0}>
+        <Authors names={row.authors} />
+      </Cell>
+      <Cell column={1}>{row.year}</Cell>
+      <Cell column={2}>
+        <div class="two-lines">{row.container_title}</div>
+      </Cell>
+      <Cell column={3}>{shortDate(row.added_at)}</Cell>
+      <Cell column={4}>{shortDate(row.last_read_at)}</Cell>
     </div>
   );
 }
@@ -260,12 +332,12 @@ export function PaperList() {
         <Toolbar />
         <div class="row header">
           <div class="cell marks" />
-          <Header column="title" name={tr("column.title")} sortKey="title" />
-          <Header column="authors" name={tr("column.authors")} sortKey="authors" />
-          <Header column="year" name={tr("column.year")} sortKey="year" />
-          <Header column="journal" name={tr("column.journal")} sortKey="container_title" />
-          <Header column="added" name={tr("column.added")} sortKey="added_at" />
-          <Header column="opened" name={tr("column.opened")} sortKey="last_read_at" />
+          <Header name={tr("column.title")} sortKey="title" />
+          <Header column={0} name={tr("column.authors")} sortKey="authors" />
+          <Header column={1} name={tr("column.year")} sortKey="year" />
+          <Header column={2} name={tr("column.journal")} sortKey="container_title" />
+          <Header column={3} name={tr("column.added")} sortKey="added_at" />
+          <Header column={4} name={tr("column.opened")} sortKey="last_read_at" />
         </div>
         <Rows />
       </div>

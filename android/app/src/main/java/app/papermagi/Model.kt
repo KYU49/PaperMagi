@@ -28,6 +28,8 @@ data class Scope(val type: String, val value: String? = null) {
 data class Row(
     val id: String,
     val title: String,
+    /** 題名の訳文。デスクトップ版で訳したもの。 */
+    val translated: String?,
     val authors: String,
     val year: Int?,
     val journal: String?,
@@ -39,6 +41,7 @@ data class Row(
     constructor(j: JSONObject) : this(
         j.getString("id"),
         j.getString("title"),
+        j.text("title_ja"),
         j.getString("authors"),
         j.int("year"),
         j.text("container_title"),
@@ -91,6 +94,7 @@ data class Attachment(val id: String, val path: String) {
 data class Paper(
     val id: String,
     val title: String,
+    val titleTranslated: String?,
     val authors: String,
     /** 「雑誌 巻(号), ページ」。 */
     val journal: String,
@@ -99,6 +103,7 @@ data class Paper(
     val doi: String?,
     val pmid: String?,
     val abstract: String?,
+    val abstractTranslated: String?,
     val keywords: List<String>,
     val labels: List<String>,
     val marks: List<String>,
@@ -157,6 +162,7 @@ fun paper(j: JSONObject): Paper {
     return Paper(
         id = p.getString("id"),
         title = b.getString("title"),
+        titleTranslated = j.text("title_ja"),
         authors = authors.joinToString(", "),
         journal = journal,
         issued = b.optJSONObject("issued")?.let(::date).orEmpty(),
@@ -164,6 +170,7 @@ fun paper(j: JSONObject): Paper {
         doi = b.text("doi"),
         pmid = b.text("pmid"),
         abstract = b.text("abstract"),
+        abstractTranslated = j.text("abstract_ja"),
         keywords = b.texts("keywords"),
         labels = p.texts("label_ids"),
         marks = p.texts("mark_ids"),

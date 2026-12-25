@@ -252,8 +252,10 @@ impl Workspace {
             .child(
                 div()
                     .id("fields")
+                    .h_auto()
                     .max_h(px(560.))
-                    .overflow_y_scroll()
+                    .pr_4()
+                    .overflow_y_scrollbar()
                     .flex()
                     .flex_col()
                     .gap_3()

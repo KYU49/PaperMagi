@@ -2,7 +2,8 @@
 
 use papermagi_core::{chat, paths, storage::drive::DriveFolder};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf};
+use uuid::Uuid;
 
 const MAX_HISTORY: usize = 30;
 
@@ -57,6 +58,26 @@ pub enum ProxyMode {
     Manual,
 }
 
+/// 画面の配色。
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// 論文リストの列（著者、年、雑誌名、追加日、最終閲覧）の幅。題名は、残りの幅を使う。
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct Columns(pub [f32; 5]);
+
+impl Default for Columns {
+    fn default() -> Self {
+        Self([180., 54., 140., 74., 74.])
+    }
+}
+
 /// 通信に使うプロキシ。パスワードは、OSの保管庫に入れる。
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -97,6 +118,20 @@ pub struct Config {
     pub drive_draft: Option<DriveDraft>,
     /// 表示する言語（`ja` など）。`None` はOSに合わせる。
     pub language: Option<String>,
+    pub appearance: Appearance,
+    pub columns: Columns,
+    /// 左右の欄の幅。
+    pub sidebar_width: Option<f32>,
+    pub detail_width: Option<f32>,
+    /// 左の欄の「マーク」「ラベル」を畳んでいるか。
+    pub marks_closed: bool,
+    pub labels_closed: bool,
+    /// 左の欄で畳んでいるラベル。
+    pub collapsed: HashSet<Uuid>,
+    /// 論文リストの題名を、訳文で表示する。
+    pub titles_translated: bool,
+    /// 訳文のある抄録も、原文で表示する。
+    pub abstract_original: bool,
     /// 引用の書式。
     pub citation_style: Option<String>,
     /// Wordの文書で、連番を `1–3` のようにまとめない。

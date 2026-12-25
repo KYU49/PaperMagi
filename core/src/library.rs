@@ -16,6 +16,7 @@ use crate::{
     repository::{Repository, layout},
     storage::{self, FileMeta, RelPath, StorageBackend},
     sync::{SyncCoordinator, conflict},
+    translate::Field,
 };
 use futures_util::{StreamExt, stream};
 use rust_i18n::t;
@@ -166,6 +167,17 @@ pub struct ReferenceImport {
     pub pdfs: Vec<LinkedPdf>,
     /// 読めなかった文献の説明。
     pub problems: Vec<String>,
+    pub missing: Vec<MissingFile>,
+}
+
+/// 取り込むデータに書かれているのに、見つからなかったファイル。
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MissingFile {
+    pub paper_id: Uuid,
+    /// 論文の題名。
+    pub title: String,
+    /// 書かれていた場所。分からなければ空。
+    pub path: String,
 }
 
 /// 文献ファイルに書かれていて、実際にあったPDF。
@@ -1195,7 +1207,6 @@ impl Library {
         };
         let mut known = self.known_papers(&BTreeSet::new())?;
         let mut written = vec![];
-        let mut missing = 0;
         let mut labels = None;
         for references::Item {
             biblio,
@@ -1204,17 +1215,26 @@ impl Library {
             memo,
         } in parsed.items
         {
-            let mut found = vec![];
+            let (mut found, mut lost) = (vec![], vec![]);
             for link in &pdfs {
                 match folder.map(|f| references::find_pdf(f, link)) {
                     Some(Some(path)) => found.push(path),
-                    Some(None) => missing += 1,
+                    Some(None) => lost.extend(link.first().map(|s| references::local_path(s))),
                     None => {}
                 }
             }
             let linked = |paper_id| {
                 let list = found.iter().cloned();
                 list.map(move |path| LinkedPdf { paper_id, path })
+            };
+            let missing = |paper_id, title: &str| {
+                let title = title.to_owned();
+                let list = lost.iter().cloned();
+                list.map(move |path| MissingFile {
+                    paper_id,
+                    title: title.clone(),
+                    path,
+                })
             };
             if let Some(id) = known.find(&biblio) {
                 match self.repo.paper(id).await {
@@ -1227,6 +1247,7 @@ impl Library {
                         let mut pdfs = vec![];
                         if p.active_files().next().is_none() {
                             pdfs.extend(linked(id));
+                            out.missing.extend(missing(id, &p.biblio.title));
                         }
                         if !pdfs.is_empty() {
                             fields.push("PDF".into());
@@ -1266,6 +1287,7 @@ impl Library {
                 }
             }
             out.pdfs.extend(linked(paper.id));
+            out.missing.extend(missing(paper.id, &paper.biblio.title));
             let b = &paper.biblio;
             let authors: Vec<String> = b.authors.iter().map(Author::display).collect();
             let entry = KnownPaper {
@@ -1284,10 +1306,6 @@ impl Library {
             }
         }
         self.reflect(written, vec![]).await?;
-        if missing > 0 {
-            let text = t!("references.pdf_missing", n = missing);
-            out.problems.push(text.into_owned());
-        }
         Ok(out)
     }
 
@@ -1351,6 +1369,34 @@ impl Library {
 
     pub async fn set_read_later(&self, id: Uuid, value: bool) -> Result<Paper> {
         self.update_paper(id, |p| p.is_read_later = value).await
+    }
+
+    /// 題名か抄録の訳文を保存する。訳している間に原文が変わっていたら、保存しない。
+    ///
+    /// 論文の `updated_at` は変えない。変えると、ほかの端末で書誌情報などを直していたときに、
+    /// 訳文を足しただけのこちらが新しいとみなされて、その変更が失われる。
+    pub async fn set_translated(
+        &self,
+        id: Uuid,
+        field: Field,
+        source: &str,
+        text: &str,
+        model: &str,
+    ) -> Result<bool> {
+        let _editing = self.editing.lock().await;
+        let mut paper = self.repo.paper(id).await?;
+        if field.source(&paper) != Some(source) {
+            return Ok(false);
+        }
+        let new = Some(Translated::new(source, text, model));
+        match field {
+            Field::Title => paper.title_ja = new,
+            Field::Abstract => paper.abstract_ja = new,
+        }
+        let path = layout::paper(id);
+        let meta = self.repo.write_json(&path, &paper).await?;
+        self.reflect(vec![meta], vec![]).await?;
+        Ok(true)
     }
 
     pub async fn set_memo(&self, id: Uuid, text: &str) -> Result<Paper> {

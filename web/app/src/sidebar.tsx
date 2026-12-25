@@ -1,9 +1,10 @@
 // 左の欄。分類、マーク、ラベルで一覧を絞り込む。
 
-import { signal } from "@preact/signals";
+import { effect, signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { run, type Id, type Label, type Scope } from "./api";
+import { save, stored } from "./config";
 import { tr } from "./i18n";
 import {
   active,
@@ -27,9 +28,16 @@ import { Choice, composing, cx, dropTarget, dragSource, focusAll, Icon, IconButt
 type Naming = { type: "new"; parent: Id | null } | { type: "rename"; id: Id };
 
 const naming = signal<Naming | null>(null);
-const collapsed = signal<ReadonlySet<Id>>(new Set());
-const marksClosed = signal(false);
-const labelsClosed = signal(false);
+const collapsed = signal<ReadonlySet<Id>>(new Set(stored.collapsed));
+const marksClosed = signal(stored.marksClosed ?? false);
+const labelsClosed = signal(stored.labelsClosed ?? false);
+effect(() =>
+  save({
+    collapsed: [...collapsed.value],
+    marksClosed: marksClosed.value,
+    labelsClosed: labelsClosed.value,
+  }),
+);
 
 function setCollapsed(id: Id, on: boolean) {
   const next = new Set(collapsed.value);
@@ -97,7 +105,7 @@ const Arrow = ({ open }: { open: boolean }) => (
   <Icon small name={open ? "chevronDown" : "chevronRight"} />
 );
 
-/** ラベルの行の右端に置く、その下にラベルを追加するボタン。 */
+/** その下にラベルを追加するボタン。ラベルの行では、マウスを乗せたときだけ件数の代わりに出す。 */
 const AddLabel = ({ parent }: { parent: Id | null }) => (
   <IconButton
     icon="plus"

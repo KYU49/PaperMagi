@@ -384,7 +384,7 @@ impl Workspace {
         let current = self.style_id().to_owned();
         let styles = d.styles.iter().map(|s| {
             let id = s.id.clone();
-            let selected = (s.id == current).then_some(theme::PICKED);
+            let selected = s.id == current;
             ui::choice_row(SharedString::from(s.id.clone()), selected, cx)
                 .px_2()
                 .child(div().min_w_0().truncate().child(s.title.clone()))
@@ -403,7 +403,7 @@ impl Workspace {
                     .id("styles")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .flex()
                     .flex_col()
                     .children(styles),
@@ -458,7 +458,7 @@ impl Workspace {
                         .id("preview")
                         .flex_1()
                         .min_w_0()
-                        .overflow_y_scroll()
+                        .overflow_y_scrollbar()
                         .when(retracted, |d| {
                             d.child(
                                 div()

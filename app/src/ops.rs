@@ -351,7 +351,12 @@ impl App {
             Op::Paper { id } => {
                 let repo = lib.repository();
                 let (paper, notes) = (repo.paper(id).await?, repo.annotations(id).await?);
-                json!({ "paper": to_json(paper)?, "notes": to_json(notes.annotations)? })
+                json!({
+                    "title_ja": paper.translated_title(),
+                    "abstract_ja": paper.translated_abstract(),
+                    "paper": to_json(paper)?,
+                    "notes": to_json(notes.annotations)?,
+                })
             }
 
             Op::SetMark { ids, mark, on } => {

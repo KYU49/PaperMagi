@@ -137,6 +137,7 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let (muted, overlay) = (theme.muted_foreground, theme.overlay);
+        let (line, base) = (theme.border, theme.background);
         let buttons = div().flex().flex_wrap().justify_end().gap_2().pt_3();
         // 入力や閲覧の画面は、右上のアイコンで閉じる
         let closable = |s: SharedString| {
@@ -161,15 +162,7 @@ impl Workspace {
             Modal::Drive(_) => 640.,
             _ => 560.,
         };
-        let mut card = div()
-            .w(px(width))
-            .p_6()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .rounded(px(8.))
-            .shadow_lg()
-            .bg(theme.background);
+        let mut card = div().p_6().flex().flex_col().gap_2();
         card = match modal {
             Modal::Duplicates(list) => {
                 let c = &list[0];
@@ -256,8 +249,10 @@ impl Workspace {
                 .child(
                     div()
                         .id("links")
+                        .h_auto()
                         .max_h(px(300.))
-                        .overflow_y_scroll()
+                        .pr_4()
+                        .overflow_y_scrollbar()
                         .flex()
                         .flex_col()
                         .gap_1()
@@ -268,6 +263,9 @@ impl Workspace {
                                 .child(ui::link(i, l.title.clone(), l.url.clone(), cx))
                         })),
                 ),
+            Modal::Problems(p) => card
+                .child(closable(tr!("import.problems_title")))
+                .child(self.render_problems(p, cx)),
             Modal::AddIdentifiers => card
                 .child(closable(tr!("import.identifier")))
                 .child(
@@ -460,7 +458,90 @@ impl Workspace {
             .items_center()
             .justify_center()
             .bg(overlay)
-            .child(card)
+            .child(
+                div()
+                    .w(px(width))
+                    // 低いウィンドウでも、下のボタンまで届くようにする
+                    .max_h(relative(0.96))
+                    .flex()
+                    .flex_col()
+                    .rounded(px(8.))
+                    .shadow_lg()
+                    .border_1()
+                    .border_color(line)
+                    .bg(base)
+                    .child(card.h_auto().overflow_y_scrollbar()),
+            )
+    }
+
+    fn render_problems(&self, p: &Problems, cx: &mut Context<Self>) -> Div {
+        let missing = (!p.missing.is_empty()).then(|| {
+            div()
+                .child(ui::field_title(tr!("references.pdf_missing", n = p.missing.len())).pt_0())
+                .child(self.render_missing(&p.missing, true, cx))
+        });
+        let errors = (!p.errors.is_empty()).then(|| {
+            div()
+                .child(ui::field_title(tr!("import.errors")).pt_0())
+                .children(p.errors.iter().map(|e| div().pb_1().child(e.clone())))
+        });
+        div()
+            .id("problems")
+            .h_auto()
+            .max_h(px(480.))
+            .flex()
+            .flex_col()
+            .gap_4()
+            .pr_3()
+            .children(missing)
+            .children(errors)
+            .overflow_y_scrollbar()
+            .map(|list| div().child(list))
+    }
+
+    /// 見つからないファイル。取り込んだ論文なら、押すと一覧で選ぶ。
+    pub(super) fn render_missing(
+        &self,
+        list: &[MissingFile],
+        imported: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (muted, hover) = (cx.theme().muted_foreground, cx.theme().list_hover);
+        div().children(list.iter().enumerate().map(|(i, m)| {
+            let id = m.paper_id;
+            div()
+                .id(("missing", i))
+                .px_2()
+                .mx(px(-8.))
+                .py_1()
+                .rounded(cx.theme().radius)
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(div().line_clamp(2).text_ellipsis().child(m.title.clone()))
+                .child(div().text_xs().text_color(muted).child(m.path.clone()))
+                .when(imported, |d| {
+                    d.cursor_pointer().hover(move |s| s.bg(hover)).on_click(
+                        cx.listener(move |this, _, window, cx| this.show_in_list(id, window, cx)),
+                    )
+                })
+        }))
+    }
+
+    fn render_appearance(&self, cx: &mut Context<Self>) -> Div {
+        let choices = [
+            ("theme-auto", tr!("settings.theme_auto"), Appearance::System),
+            (
+                "theme-light",
+                tr!("settings.theme_light"),
+                Appearance::Light,
+            ),
+            ("theme-dark", tr!("settings.theme_dark"), Appearance::Dark),
+        ];
+        div().flex().children(choices.map(|(id, name, to)| {
+            ui::switch(id, name, self.config.appearance == to, cx).on_click(
+                cx.listener(move |this, _, window, cx| this.set_appearance(to, window, cx)),
+            )
+        }))
     }
 
     fn render_general_settings(&self, template: Option<&str>, cx: &mut Context<Self>) -> Div {
@@ -470,6 +551,8 @@ impl Workspace {
             .gap_2()
             .child(ui::field_title(tr!("settings.language")).pt_0())
             .child(self.render_languages(cx))
+            .child(ui::field_title(tr!("settings.theme")))
+            .child(self.render_appearance(cx))
             .child(ui::field_title(tr!("drive.title")))
             .child(self.render_drive_settings(cx))
             .children(template.map(|t| self.render_template_settings(t, cx)))
@@ -492,7 +575,7 @@ impl Workspace {
             .gap_2()
             .child(ui::field_title(tr!("settings.pdf_name")))
             .children(filename::PRESETS.iter().map(|(_, t)| {
-                ui::choice_row(*t, (*t == current).then_some(theme::PICKED), cx)
+                ui::choice_row(*t, *t == current, cx)
                     .px_2()
                     .child(describe_template(t))
                     .on_click(cx.listener(move |this, _, window, cx| {

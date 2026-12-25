@@ -141,6 +141,9 @@ known = "Already in the library: %{n}"
 failed = "Errors: %{n}. %{detail}"
 not_identifier = "Not a DOI or PMID: %{text}"
 offline = "Networking is not available"
+problems = "Show list"
+problems_title = "Files not imported"
+errors = "Errors"
 
 [duplicate]
 title = "This paper is already in the library"
@@ -346,6 +349,10 @@ The PLaMo Community License applies, and commercial use is restricted.
 license_full = "Open full license"
 agree = "Agree and translate"
 agree_download = "Agree and download"
+titles = "Translate titles"
+titles_original = "Show original titles"
+titles_running = "Translating titles %{i}/%{n}"
+working = "Translating…"
 
 [cite]
 title = "Cite"
@@ -418,6 +425,10 @@ template_all = "Apply to existing PDFs too"
 template_saved = "File name format saved"
 renamed = "Renamed: %{n}"
 rename_failed = "Could not rename: %{n}. %{detail}"
+theme = "Theme"
+theme_auto = "Match system"
+theme_light = "Light"
+theme_dark = "Dark"
 
 [field]
 title_full = "Full title"

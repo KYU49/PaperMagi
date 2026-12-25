@@ -172,6 +172,11 @@ async fn everything_comes_over() {
     let lib = library().await;
     let (r, notes) = import(&lib, dir.path()).await;
     assert_eq!((r.added, r.known, r.waiting, notes), (3, 0, 2, 4));
+    let [lost] = &r.missing[..] else {
+        panic!("{:?}", r.missing)
+    };
+    assert_eq!((lost.paper_id, &*lost.title), (uuid(2), "Without a file"));
+    assert!(lost.path.ends_with("gone.pdf") && !lost.path.starts_with("file:"));
 
     let p = lib.repository().paper(uuid(1)).await.unwrap();
     let b = &p.biblio;

@@ -6,6 +6,7 @@ import { tr } from "./i18n";
 import { Marks } from "./list";
 import { Memo } from "./memo";
 import {
+  abstractOriginal,
   active,
   activeAttachments,
   activeFiles,
@@ -76,7 +77,7 @@ export function Detail() {
   const d = detail.value;
   const [label, setLabel] = useState("");
   if (!d) return <div class="detail" />;
-  const { paper } = d;
+  const { paper, title_ja, abstract_ja } = d;
   const { id, biblio: b } = paper;
   const files = activeFiles(paper);
   // 補足資料がなければ、本文であることは書かなくても分かる
@@ -113,6 +114,7 @@ export function Detail() {
         />
       </div>
       <h1>{b.title}</h1>
+      {title_ja && <div class="title-ja">{title_ja}</div>}
       <Retraction {...paper} />
       <div>{b.authors.map(authorName).join(", ")}</div>
       <div class="muted">{journalLine(paper)}</div>
@@ -240,8 +242,21 @@ export function Detail() {
 
       {b.abstract && (
         <>
-          <FieldTitle>{tr("paper.abstract")}</FieldTitle>
-          <div>{b.abstract}</div>
+          <FieldTitle
+            action={
+              abstract_ja && (
+                <Button
+                  kind="outlined"
+                  onClick={() => (abstractOriginal.value = !abstractOriginal.value)}
+                >
+                  {abstractOriginal.value ? tr("translate.show") : tr("translate.original")}
+                </Button>
+              )
+            }
+          >
+            {tr("paper.abstract")}
+          </FieldTitle>
+          <div>{(!abstractOriginal.value && abstract_ja) || b.abstract}</div>
         </>
       )}
       {b.keywords && (

@@ -84,6 +84,7 @@ private fun Body(p: Paper) {
     val context = LocalContext.current
     val named = p.files.any { !it.main }
     SelectionContainer { Text(p.title.ifBlank { tr("list.no_title") }, style = MaterialTheme.typography.titleLarge) }
+    p.titleTranslated?.let { SelectionContainer { Text(it, Modifier.padding(top = 4.dp)) } }
     p.retraction?.let { r ->
         val text = if (r.date == null) tr("retraction.note") else tr("retraction.note_date", "date" to r.date)
         if (r.doi == null) Text(text, Modifier.padding(vertical = 4.dp), color = Danger)
@@ -175,8 +176,15 @@ private fun Body(p: Paper) {
         (Store.screens.last() as Screen.Pdf).reader.showWhenReady(a)
     }
     p.abstract?.let {
-        FieldTitle(tr("paper.abstract"))
-        SelectionContainer { Text(it) }
+        var original by remember { mutableStateOf(Prefs.abstractOriginal) }
+        if (p.abstractTranslated == null) FieldTitle(tr("paper.abstract"))
+        else FieldTitle(tr("paper.abstract")) {
+            Sub(tr(if (original) "translate.show" else "translate.original")) {
+                original = !original
+                Prefs.abstractOriginal = original
+            }
+        }
+        SelectionContainer { Text(p.abstractTranslated?.takeIf { !original } ?: it) }
     }
     if (p.keywords.isNotEmpty()) {
         FieldTitle(tr("paper.keywords"))

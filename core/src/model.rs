@@ -3,6 +3,7 @@
 //! どの型も知らない項目を `extra` に残して書き戻す。新しい版が追加した項目を、
 //! 古い版の端末が保存時に消してしまうのを防ぐため。
 
+use crate::pdf::sha256_hex;
 use chrono::{DateTime, Duration, SubsecRound, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -51,6 +52,12 @@ pub struct Paper {
     /// PDF以外のファイル。古い版が読めなくならないように、`files` とは分けている。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
+    /// 題名の日本語訳。読むときは [`Paper::translated_title`] を使う。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_ja: Option<Translated>,
+    /// 抄録の日本語訳。読むときは [`Paper::translated_abstract`] を使う。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abstract_ja: Option<Translated>,
     pub added_at: Timestamp,
     pub updated_at: Timestamp,
     /// ゴミ箱に入れた日時。
@@ -79,6 +86,8 @@ impl Paper {
             memo: None,
             files: vec![],
             attachments: vec![],
+            title_ja: None,
+            abstract_ja: None,
             added_at: t,
             updated_at: t,
             deleted_at: None,
@@ -107,6 +116,18 @@ impl Paper {
         }
     }
 
+    /// 題名の日本語訳。訳した後に題名が変わっていれば `None`。
+    pub fn translated_title(&self) -> Option<&str> {
+        self.title_ja.as_ref()?.of(&self.biblio.title)
+    }
+
+    /// 抄録の日本語訳。訳した後に抄録が変わっていれば `None`。
+    pub fn translated_abstract(&self) -> Option<&str> {
+        self.abstract_ja
+            .as_ref()?
+            .of(self.biblio.abstract_text.as_deref()?)
+    }
+
     /// 削除されていない紐付きファイル。
     pub fn active_files(&self) -> impl Iterator<Item = &PaperFile> {
         self.files.iter().filter(|f| f.deleted_at.is_none())
@@ -114,6 +135,34 @@ impl Paper {
 
     pub fn active_attachments(&self) -> impl Iterator<Item = &Attachment> {
         self.attachments.iter().filter(|f| f.deleted_at.is_none())
+    }
+}
+
+/// 題名や抄録の訳文。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Translated {
+    pub text: String,
+    /// 訳した原文のSHA-256。原文が変わったら、この訳文は使わない。
+    pub source_sha256: String,
+    /// 翻訳に使ったモデル。
+    #[serde(default)]
+    pub model: String,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Translated {
+    pub fn new(source: &str, text: &str, model: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            source_sha256: sha256_hex(source.as_bytes()),
+            model: model.to_owned(),
+            extra: Map::new(),
+        }
+    }
+
+    fn of(&self, source: &str) -> Option<&str> {
+        (self.source_sha256 == sha256_hex(source.as_bytes())).then_some(&self.text)
     }
 }
 

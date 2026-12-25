@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
@@ -27,8 +28,7 @@ private const val SYNC_INTERVAL = 30_000L
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val bar = SystemBarStyle.light(0, 0)
-        enableEdgeToEdge(bar, bar)
+        enableEdgeToEdge()
         // 画面を作り直したときに、同じものを2回取り込まない
         if (savedInstanceState == null) Store.receive(intent)
         val place = Store.place
@@ -43,7 +43,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        setContent { Theme { Root() } }
+        setContent {
+            val dark = isDark()
+            // 時計などの文字の色も、選んだ配色に合わせる
+            SideEffect {
+                val bar = SystemBarStyle.auto(0, 0) { dark }
+                enableEdgeToEdge(bar, bar)
+            }
+            Theme { Root() }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -59,7 +67,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Root() {
-    Surface(Modifier.fillMaxSize(), color = White) {
+    Surface(Modifier.fillMaxSize(), color = Base) {
         Box {
             val screen = Store.screens.last()
             BackHandler(Store.screens.size > 1) { Store.back() }

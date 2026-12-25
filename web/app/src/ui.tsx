@@ -21,7 +21,7 @@ export const Icon = ({ name, small }: { name: IconName; small?: boolean }) => (
 export function MarkIcon({ mark }: { mark?: { shape: string; color: string } }) {
   // 新しい版で増えた形は丸で代用する
   const shape = mark ? (markShapes[mark.shape] ?? markShapes.circle) : markShapes.none;
-  return <span class="mark" style={{ color: mark?.color ?? "#c9cdd0" }} {...svg(shape)} />;
+  return <span class="mark" style={{ color: mark?.color ?? "var(--faint)" }} {...svg(shape)} />;
 }
 
 type ButtonProps = Omit<JSX.IntrinsicElements["button"], "title" | "icon">;
@@ -67,9 +67,10 @@ export function IconButton({
 /** 文字のボタン。 */
 export const Button = ({
   kind = "quiet",
+  class: extra,
   ...rest
-}: ButtonProps & { kind?: "quiet" | "primary" | "danger" }) => (
-  <button type="button" class={cx("button", kind)} {...rest} />
+}: ButtonProps & { kind?: "quiet" | "outlined" | "primary" | "danger" }) => (
+  <button type="button" class={cx("button", kind, extra as string)} {...rest} />
 );
 
 /** 表示を切り替える文字（タブ、本文と補足、注釈と書誌情報）。 */
@@ -305,6 +306,33 @@ export function Confirm({
   );
 }
 
+/** 横に動かして幅を変える境目。`onMove` には、押した位置から動いた量を渡す。 */
+export function Grip({
+  onStart,
+  onMove,
+  ...rest
+}: {
+  class: string;
+  onStart: () => void;
+  onMove: (moved: number) => void;
+}) {
+  const x = useRef<number | null>(null);
+  return (
+    <div
+      {...rest}
+      onPointerDown={(e) => {
+        x.current = e.clientX;
+        onStart();
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => x.current !== null && onMove(e.clientX - x.current)}
+      onPointerUp={() => (x.current = null)}
+      onPointerCancel={() => (x.current = null)}
+      onClick={(e) => e.stopPropagation()}
+    />
+  );
+}
+
 /** 幅を変えられる欄の境目。`side` は、欄が境目のどちらにあるか。 */
 export function Splitter({
   side,
@@ -319,21 +347,15 @@ export function Splitter({
   max: number;
   onSize: (size: number) => void;
 }) {
-  const start = useRef<{ x: number; size: number } | null>(null);
+  const start = useRef(size);
   return (
-    <div
+    <Grip
       class="splitter"
-      onPointerDown={(e) => {
-        start.current = { x: e.clientX, size };
-        e.currentTarget.setPointerCapture(e.pointerId);
+      onStart={() => (start.current = size)}
+      onMove={(moved) => {
+        const to = start.current + (side === "left" ? moved : -moved);
+        onSize(Math.min(Math.max(to, min), max));
       }}
-      onPointerMove={(e) => {
-        const s = start.current;
-        if (!s) return;
-        const moved = side === "left" ? e.clientX - s.x : s.x - e.clientX;
-        onSize(Math.min(Math.max(s.size + moved, min), max));
-      }}
-      onPointerUp={() => (start.current = null)}
     />
   );
 }

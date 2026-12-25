@@ -41,6 +41,20 @@ export interface Config {
   driveDraft?: DriveDraft;
   /** 開くたびにログインする。 */
   signInEachTime?: boolean;
+  /** 配色。なければOSに合わせる。 */
+  theme?: "light" | "dark";
+  /** 一覧の著者から右の、列の幅。 */
+  columns?: number[];
+  sidebarWidth?: number;
+  detailWidth?: number;
+  /** 左の欄で閉じているもの。 */
+  marksClosed?: boolean;
+  labelsClosed?: boolean;
+  collapsed?: string[];
+  /** 題名の訳文があれば、一覧に出す。 */
+  titlesTranslated?: boolean;
+  /** 抄録の訳文があっても、原文を出す。 */
+  abstractOriginal?: boolean;
 }
 
 function load(): Config {

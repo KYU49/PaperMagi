@@ -7,7 +7,7 @@
 
 use crate::{
     Result,
-    model::{Rect, SCHEMA_VERSION, Timestamp, now},
+    model::{Paper, Rect, SCHEMA_VERSION, Timestamp, now},
     repository::{Repository, layout},
 };
 #[cfg(feature = "native")]
@@ -18,6 +18,35 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
+
+/// 論文のデータのうち、本文とは別に訳すもの。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Title,
+    Abstract,
+}
+
+impl Field {
+    pub fn source(self, p: &Paper) -> Option<&str> {
+        match self {
+            Self::Title => Some(&p.biblio.title),
+            Self::Abstract => p.biblio.abstract_text.as_deref(),
+        }
+    }
+
+    pub fn translated(self, p: &Paper) -> Option<&str> {
+        match self {
+            Self::Title => p.translated_title(),
+            Self::Abstract => p.translated_abstract(),
+        }
+    }
+}
+
+/// 日本語に訳す必要がある文か。
+pub fn is_foreign(text: &str) -> bool {
+    let kana = |c: char| ('\u{3041}'..='\u{30ff}').contains(&c);
+    text.chars().any(char::is_alphabetic) && !text.chars().any(kana)
+}
 
 /// 段落のうち、1つの段に収まっている部分。段やページをまたぐ段落では複数になる。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

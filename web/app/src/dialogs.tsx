@@ -9,6 +9,7 @@ import { chosenLanguage, languages, tr } from "./i18n";
 import { COLORS, SHAPES } from "./icons";
 import { Merge } from "./merge";
 import { deleteLabel } from "./sidebar";
+import { chooseTheme, chosenTheme } from "./theme";
 import { DriveWizard, exportDriveSettings } from "./wizard";
 import {
   attempt,
@@ -68,6 +69,16 @@ export function Modals() {
               <a key={l.url} class="truncate" href={l.url} target="_blank" rel="noreferrer">
                 {l.title}
               </a>
+            ))}
+          </div>
+        </Dialog>
+      );
+    case "problems":
+      return (
+        <Dialog title={tr("import.problems_title")} close={close}>
+          <div class="problems">
+            {m.list.map((p, i) => (
+              <div key={i}>{p}</div>
             ))}
           </div>
         </Dialog>
@@ -545,6 +556,25 @@ const DriveSettingsField = ({ library }: { library: Library | null }) => (
   </>
 );
 
+const THEMES = [
+  [null, "settings.theme_auto"],
+  ["light", "settings.theme_light"],
+  ["dark", "settings.theme_dark"],
+] as const;
+
+const Themes = () => (
+  <div class="wrap">
+    {THEMES.map(([theme, name]) => (
+      <Switch
+        key={name}
+        label={tr(name)}
+        on={chosenTheme.value === theme}
+        onClick={() => chooseTheme(theme)}
+      />
+    ))}
+  </div>
+);
+
 function Settings({ form }: { form: SettingsForm }) {
   const library = folder.value;
   const [template, setTemplate] = useState(form.template);
@@ -570,6 +600,8 @@ function Settings({ form }: { form: SettingsForm }) {
     <Dialog title={tr("settings.title")} close={close}>
       <FieldTitle>{tr("settings.language")}</FieldTitle>
       <Languages />
+      <FieldTitle>{tr("settings.theme")}</FieldTitle>
+      <Themes />
       {inArtifact ? (
         <>
           <FieldTitle>{tr("artifact.library")}</FieldTitle>

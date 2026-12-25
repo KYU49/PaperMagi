@@ -19,6 +19,7 @@ pub struct MendeleyImport {
     pub waiting: usize,
     /// 論文ごとのファイル。[`Library::attach_mendeley`] に渡す。
     pub files: Vec<MendeleyFiles>,
+    pub missing: Vec<MissingFile>,
 }
 
 /// 1つの論文のPDFとその注釈、PDF以外のファイル。
@@ -182,6 +183,7 @@ impl Library {
 
         let mut out = MendeleyImport::default();
         for d in contents.documents {
+            let title = d.biblio.title.clone();
             let paper_id = if imported(d.id) {
                 match self.current_papers(&[d.id]).await.pop() {
                     // 統合した論文の注釈は、もう統合先にある
@@ -239,6 +241,12 @@ impl Library {
                     }
                 }
             };
+            out.missing
+                .extend(d.missing.into_iter().map(|path| MissingFile {
+                    paper_id,
+                    title: title.clone(),
+                    path,
+                }));
             if !d.waiting.is_empty() {
                 let mut set = self.repo.annotations(paper_id).await?;
                 let count = set.annotations.len();

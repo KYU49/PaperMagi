@@ -6,6 +6,7 @@ use papermagi_core::{
     repository::layout,
     storage::{RelPath, StorageBackend, local_fs::LocalFsBackend, memory::MemoryBackend},
     sync::FolderSyncCoordinator,
+    translate::Field,
 };
 use std::sync::Arc;
 use uuid::Uuid;
@@ -961,4 +962,51 @@ async fn attachments_follow_the_paper() {
         left.unwrap_or_default().is_empty(),
         "完全に削除したら残さない"
     );
+}
+
+#[tokio::test]
+async fn translated_titles_and_abstracts() {
+    let storage = memory();
+    let lib = device(&storage).await;
+    let p = Paper::new(Biblio {
+        title: "Lipid nanoparticles".into(),
+        abstract_text: Some("They carry RNA.".into()),
+        ..Default::default()
+    });
+    let path = layout::paper(p.id);
+    lib.repository().write_json(&path, &p).await.unwrap();
+    lib.sync().await.unwrap();
+    let put = async |field, source: &str, text: &str| {
+        let saved = lib.set_translated(p.id, field, source, text, "m").await;
+        saved.unwrap()
+    };
+    assert!(put(Field::Title, "Lipid nanoparticles", "脂質ナノ粒子").await);
+    assert!(put(Field::Abstract, "They carry RNA.", "核酸を運ぶ。").await);
+    assert!(!put(Field::Title, "Old title", "古い題名").await);
+
+    let find = |search: &str| {
+        let search = search.to_owned();
+        let query = ListQuery {
+            search,
+            ..Default::default()
+        };
+        lib.list(&query).unwrap()
+    };
+    // 原文でも訳文でも見つかる
+    for word in ["lipid", "脂質", "核酸", "carry"] {
+        assert_eq!(find(word).len(), 1, "{word}");
+    }
+    assert_eq!(find("脂質")[0].title_ja.as_deref(), Some("脂質ナノ粒子"));
+    let now = lib.repository().paper(p.id).await.unwrap();
+    assert_eq!(
+        now.updated_at, p.updated_at,
+        "ほかの端末での変更を負かさない"
+    );
+    assert_eq!(now.translated_abstract(), Some("核酸を運ぶ。"));
+
+    // 題名が変わったら、前の訳文は出さない
+    let edit = |p: &mut Paper| p.biblio.title = "Another title".into();
+    lib.update_paper(p.id, edit).await.unwrap();
+    assert_eq!(find("another")[0].title_ja, None);
+    assert!(find("脂質").is_empty());
 }

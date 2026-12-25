@@ -441,6 +441,7 @@ function Notes({ reader }: { reader: Reader }) {
   });
   return (
     <>
+      <div class="notes-side" style={{ width: NOTES_WIDTH }} />
       <svg class="leaders" width={layout.width} height={layout.height}>
         {placed.map(({ a, y, right, edge, top }) => (
           <g key={a.id}>

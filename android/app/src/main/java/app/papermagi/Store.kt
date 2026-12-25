@@ -61,13 +61,16 @@ sealed interface Popup {
     data class Links(val list: List<Pair<String, String>>) : Popup
     /** 重複の統合。`groups` の先頭が、今出している組。 */
     data class Merge(val groups: List<Group>, val papers: List<Candidate>, val keep: String, val chosen: Boolean) : Popup
+    /** 取り込めなかったもの。 */
+    data class Problems(val list: List<String>) : Popup
     data class MarksOf(val ids: List<String>) : Popup
     data class AddLabel(val ids: List<String>) : Popup
     /** `label` は名前を変えるラベル。なければ `parent` の下に作る。 */
     data class NameLabel(val label: Label?, val parent: String?) : Popup
 }
 
-data class Status(val text: String, val error: Boolean)
+/** `problems` は取り込めなかったもの。一覧で出す。 */
+data class Status(val text: String, val error: Boolean, val problems: List<String> = emptyList())
 
 data class Sort(val key: String, val ascending: Boolean)
 
@@ -137,9 +140,9 @@ object Store {
     }
 
     /** 失敗は、閉じるまで出しておく。 */
-    fun fail(text: String) {
+    fun fail(text: String, problems: List<String> = emptyList()) {
         hiding?.cancel()
-        status = Status(text, true)
+        status = Status(text, true, problems)
     }
 
     /** ログインが切れていたら、画面の上に出す。 */
@@ -581,7 +584,7 @@ object Store {
             if (problems.size > 1) add(tr("import.failed", "n" to problems.size, "detail" to problems[0]))
         }
         val text = parts.joinToString(" / ")
-        if (problems.isNotEmpty()) fail(text) else if (text.isNotEmpty()) say(text) else status = null
+        if (problems.isNotEmpty()) fail(text, problems.takeIf { it.size > 1 }.orEmpty()) else if (text.isNotEmpty()) say(text) else status = null
     }
 
     // ---- コピー ----

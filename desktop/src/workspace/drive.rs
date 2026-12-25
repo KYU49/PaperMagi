@@ -392,11 +392,13 @@ impl Workspace {
                 .child(
                     div()
                         .id("drive-folders")
+                        .h_auto()
                         .max_h(px(320.))
-                        .overflow_y_scroll()
+                        .pr_4()
+                        .overflow_y_scrollbar()
                         .children(folders.iter().enumerate().map(|(i, f)| {
                             let folder = f.clone();
-                            ui::choice_row(i, None, cx)
+                            ui::choice_row(i, false, cx)
                                 .px_2()
                                 .child(div().truncate().child(f.name.clone()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -454,7 +456,7 @@ impl Workspace {
         };
         let link = |id, label, path: &str| ui::link(id, label, format!("{CONSOLE}{path}"), cx);
         let notice = |text: SharedString| {
-            let paper = theme::color(theme::DESK);
+            let paper = cx.theme().group_box;
             div().px_3().py_2().rounded(px(6.)).bg(paper).child(text)
         };
         let field = |input: &Entity<InputState>| ime::field(input, Input::new(input).small());

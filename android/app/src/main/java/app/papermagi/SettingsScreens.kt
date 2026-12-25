@@ -63,6 +63,12 @@ fun SettingsScreen() {
                 FilterChip(Texts.chosen == null, { Texts.choose(null) }, { Text(tr("settings.language_auto")) })
                 for ((id, name) in Texts.languages) FilterChip(Texts.chosen == id, { Texts.choose(id) }, { Text(name) })
             }
+            FieldTitle(tr("settings.theme"))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((theme, name) in listOf(null to "auto", "light" to "light", "dark" to "dark")) {
+                    FilterChip(chosenTheme == theme, { chooseTheme(theme) }, { Text(tr("settings.theme_$name")) })
+                }
+            }
             FieldTitle(tr("android.place"))
             Text(
                 when (place) {

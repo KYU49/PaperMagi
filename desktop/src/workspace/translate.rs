@@ -1,11 +1,12 @@
-//! 本文の翻訳。1件ずつ、見ているページから訳し、終わったら `llama-server` を止める。
+//! 本文、題名、抄録の翻訳。本文は1件ずつ、見ているページから訳し、終わったら `llama-server` を止める。
 
 use super::*;
 use crate::llama::{self, Llama};
 use papermagi_core::{
+    chat::Server,
     download::Family,
     model::FileRole,
-    translate::{self, Paragraph, Translation, Translator},
+    translate::{self, Field, Paragraph, Translation, Translator},
 };
 use papermagi_pdf::paragraphs::paragraphs;
 use std::{collections::VecDeque, sync::Mutex};
@@ -14,13 +15,34 @@ use tokio::sync::{mpsc::UnboundedSender, oneshot};
 /// 1段落ずつ訳すので、短くてよい。
 const CONTEXT: u32 = 8192;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Body {
+        /// 訳文があっても訳し直す。
+        again: bool,
+    },
+    Field(Field),
+}
+
+const TITLE: Kind = Kind::Field(Field::Title);
+const ABSTRACT: Kind = Kind::Field(Field::Abstract);
+
 #[derive(Clone, Copy)]
-struct Job {
+pub(super) struct Job {
     paper: Uuid,
-    /// 追加したときの自動の翻訳。訳すものがなくても知らせない。
+    kind: Kind,
+    /// 利用者が頼んだものではない翻訳。訳すものがなくても知らせない。
     auto: bool,
-    /// 訳文があっても訳し直す。
-    again: bool,
+}
+
+impl Job {
+    pub(super) fn is_title(&self) -> bool {
+        self.kind == TITLE
+    }
+
+    fn is_body(&self) -> bool {
+        matches!(self.kind, Kind::Body { .. })
+    }
 }
 
 type Queue = Arc<Mutex<VecDeque<Job>>>;
@@ -31,6 +53,8 @@ enum Event {
     Started(Job, Uuid, Vec<Paragraph>),
     Text(usize, String),
     Finished(Job, Result<(), String>),
+    /// 題名か抄録の訳文。訳すものがなければ `None`。
+    Field(Job, Field, Result<Option<String>, String>),
 }
 
 struct Current {
@@ -48,6 +72,12 @@ pub(super) struct Jobs {
     /// 必要なファイルを探している間も `true`。
     active: bool,
     running: Option<Running>,
+    /// 頼まれた題名のうち、終わった数と全部の数。
+    titles: (usize, usize),
+    /// 一度頼んだ題名。訳せなかったものを、何度も訳し直さないようにする。
+    asked: HashSet<Uuid>,
+    /// 抄録の訳を待っている論文。
+    abstracts: HashSet<Uuid>,
 }
 
 impl Jobs {
@@ -60,23 +90,43 @@ impl Jobs {
     }
 
     fn waiting(&self, paper: Uuid) -> bool {
-        self.active && self.lock().iter().any(|j| j.paper == paper)
+        self.active && self.lock().iter().any(|j| j.is_body() && j.paper == paper)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<Job>> {
         self.queue.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// 訳している論文の進み具合（%）と、待っている論文の数。
-    fn summary(&self) -> Option<(usize, usize)> {
+    /// 左の欄に出す、進み具合。
+    fn summary(&self) -> Option<SharedString> {
+        if !self.active {
+            return None;
+        }
+        let bodies = self.lock().iter().filter(|j| j.is_body()).count();
+        if self.current.is_none() && bodies == 0 && self.titles.1 > 0 {
+            let (done, n) = self.titles;
+            return Some(tr!("translate.titles_running", i = done, n = n));
+        }
         let percent = self.current.as_ref().and_then(|c| self.progress(c.paper));
-        self.active
-            .then(|| (percent.unwrap_or(0), self.lock().len()))
+        let percent = percent.unwrap_or(0);
+        Some(if bodies > 0 {
+            tr!("translate.waiting", percent = percent, n = bodies)
+        } else {
+            tr!("translate.running", percent = percent)
+        })
+    }
+
+    pub(super) fn has_abstract(&self, paper: Uuid) -> bool {
+        self.abstracts.contains(&paper)
     }
 }
 
 /// 訳すPDFと段落。訳文がすでにあれば `None`。
-async fn prepare(s: &Session, job: Job) -> Result<Option<(Uuid, Vec<Paragraph>)>, String> {
+async fn prepare(
+    s: &Session,
+    job: Job,
+    again: bool,
+) -> Result<Option<(Uuid, Vec<Paragraph>)>, String> {
     let error = |e: papermagi_core::Error| e.to_string();
     let repo = s.library.repository();
     let paper = repo.paper(job.paper).await.map_err(error)?;
@@ -84,7 +134,7 @@ async fn prepare(s: &Session, job: Job) -> Result<Option<(Uuid, Vec<Paragraph>)>
     let file = file.ok_or_else(|| t!("reader.no_pdf").into_owned())?;
     // 読めないときは、同期の途中かもしれないので、訳し直して上書きしない
     let old = Translation::load(repo, job.paper).await.map_err(error)?;
-    if old.is_some_and(|t| t.file_id == file.id && !job.again) {
+    if old.is_some_and(|t| t.file_id == file.id && !again) {
         return Ok(None);
     }
     let engine = s.pdf.as_ref();
@@ -110,15 +160,71 @@ async fn looking_at(tx: &UnboundedSender<Event>) -> Option<(Uuid, u32)> {
     answer.await.ok().flatten()
 }
 
-/// 次に訳す論文。開いている論文が待っていれば、それを先にする。
+/// 次に訳すもの。待たせている抄録、本文、題名の順。本文は、開いている論文を先にする。
 async fn next(queue: &Queue, tx: &UnboundedSender<Event>) -> Option<Job> {
     let open = looking_at(tx).await.map(|x| x.0);
     let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
-    let i = queue.iter().position(|j| Some(j.paper) == open);
+    let find = |f: &dyn Fn(&Job) -> bool| queue.iter().position(f);
+    let i = find(&|j| j.kind == ABSTRACT)
+        .or_else(|| find(&|j| j.is_body() && Some(j.paper) == open))
+        .or_else(|| find(&|j| j.is_body()));
     queue.remove(i.unwrap_or(0))
 }
 
-/// 待っている論文がなくなるまで訳す。モデルが使えないときだけ失敗を返す。
+fn next_abstract(queue: &Queue) -> Option<Job> {
+    let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
+    let i = queue.iter().position(|j| j.kind == ABSTRACT)?;
+    queue.remove(i)
+}
+
+/// 題名か抄録のうち、まだ訳していない外国語の原文。
+async fn untranslated(s: &Session, paper: Uuid, f: Field) -> Result<Option<String>, String> {
+    let paper = s.library.repository().paper(paper).await;
+    let paper = paper.map_err(|e| e.to_string())?;
+    let source = f.source(&paper).filter(|t| translate::is_foreign(t));
+    let source = source.filter(|_| f.translated(&paper).is_none());
+    Ok(source.map(str::to_owned))
+}
+
+/// 翻訳に使うモデル。
+struct Model {
+    server: Server,
+    family: Family,
+    name: String,
+}
+
+impl Model {
+    /// 題名か抄録を訳して保存する。モデルが使えないときだけ失敗を返す。
+    async fn field(
+        &self,
+        s: &Session,
+        job: Job,
+        f: Field,
+        source: &str,
+        tx: &UnboundedSender<Event>,
+    ) -> Result<(), String> {
+        let mut translator = Translator::new(self.server.clone(), self.family);
+        let mut lines = vec![];
+        for line in source.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let text = translator.translate(line).await;
+            lines.push(text.map_err(|e| e.to_string())?);
+        }
+        let result = if lines.is_empty() || lines.iter().any(String::is_empty) {
+            Err(t!("translate.failed").into_owned())
+        } else {
+            let text = lines.join("\n");
+            let saved = s
+                .library
+                .set_translated(job.paper, f, source, &text, &self.name);
+            let saved = saved.await.map_err(|e| e.to_string());
+            saved.map(|saved| saved.then_some(text))
+        };
+        let _ = tx.send(Event::Field(job, f, result));
+        Ok(())
+    }
+}
+
+/// 待っているものがなくなるまで訳す。モデルが使えないときだけ失敗を返す。
 async fn work(
     s: Arc<Session>,
     (program, model, family): (PathBuf, PathBuf, Family),
@@ -126,23 +232,59 @@ async fn work(
     tx: UnboundedSender<Event>,
 ) -> Result<(), String> {
     let mut llama = None;
+    let name = model.file_stem().unwrap_or_default().to_string_lossy();
     while let Some(job) = next(&queue, &tx).await {
-        let (file, mut list) = match prepare(&s, job).await {
-            Ok(Some(found)) => found,
-            other => {
-                let _ = tx.send(Event::Finished(job, other.map(drop)));
-                continue;
-            }
+        // 訳すものがあると分かるまで、モデルを読み込まない
+        let (body, field) = match job.kind {
+            Kind::Body { again } => match prepare(&s, job, again).await {
+                Ok(Some(found)) => (Some(found), None),
+                other => {
+                    let _ = tx.send(Event::Finished(job, other.map(drop)));
+                    continue;
+                }
+            },
+            Kind::Field(f) => match untranslated(&s, job.paper, f).await {
+                Ok(Some(source)) => (None, Some((f, source))),
+                other => {
+                    let _ = tx.send(Event::Field(job, f, other.map(|_| None)));
+                    continue;
+                }
+            },
         };
-        let _ = tx.send(Event::Started(job, file, list.clone()));
+        if let Some((file, list)) = &body {
+            let _ = tx.send(Event::Started(job, *file, list.clone()));
+        }
         let running = match llama.take() {
             Some(l) => l,
             None => Llama::start(&program, &model, CONTEXT).await?,
         };
-        let mut translator = Translator::new(running.server.clone(), family);
+        let model = Model {
+            server: running.server.clone(),
+            family,
+            name: name.to_string(),
+        };
+        llama = Some(running);
+        if let Some((f, source)) = field {
+            model.field(&s, job, f, &source, &tx).await?;
+        }
+        let Some((file, mut list)) = body else {
+            continue;
+        };
+        let mut translator = Translator::new(model.server.clone(), family);
         let mut done = vec![false; list.len()];
         let mut page = 1;
         loop {
+            // 本文は時間がかかるので、抄録を頼まれたら先に訳す
+            while let Some(j) = next_abstract(&queue) {
+                match untranslated(&s, j.paper, Field::Abstract).await {
+                    Ok(Some(source)) => {
+                        model.field(&s, j, Field::Abstract, &source, &tx).await?;
+                    }
+                    other => {
+                        let _ = tx.send(Event::Field(j, Field::Abstract, other.map(|_| None)));
+                    }
+                }
+            }
             // ほかの論文を見ている間は、最後に見ていたページから続ける
             if let Some((_, p)) = looking_at(&tx).await.filter(|x| x.0 == job.paper) {
                 page = p;
@@ -155,8 +297,6 @@ async fn work(
             done[i] = true;
             let _ = tx.send(Event::Text(i, list[i].text.clone()));
         }
-        llama = Some(running);
-        let name = model.file_stem().unwrap_or_default().to_string_lossy();
         let result = if list.iter().all(|p| p.text.is_empty()) {
             Err(t!("translate.failed").into_owned())
         } else {
@@ -177,7 +317,7 @@ async fn work(
 }
 
 impl Workspace {
-    /// 論文を翻訳する。設定が足りなければ、`window` に設定画面を出す。
+    /// 論文の本文を翻訳する。設定が足りなければ、`window` に設定画面を出す。
     pub(super) fn translate(
         &mut self,
         papers: Vec<Uuid>,
@@ -185,30 +325,115 @@ impl Workspace {
         window: AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
-        self.enqueue(papers, again, false, Some(window), cx);
+        let job = |paper| Job {
+            paper,
+            kind: Kind::Body { again },
+            auto: false,
+        };
+        self.enqueue(papers.into_iter().map(job).collect(), Some(window), cx);
     }
 
     /// 追加した論文を、設定していれば翻訳する。
     pub(super) fn translate_added(&mut self, papers: Vec<Uuid>, cx: &mut Context<Self>) {
         if self.config.translate.auto {
-            self.enqueue(papers, false, true, None, cx);
+            let kinds = [ABSTRACT, TITLE, Kind::Body { again: false }];
+            let jobs = papers.into_iter().flat_map(|paper| {
+                kinds.map(|kind| Job {
+                    paper,
+                    kind,
+                    auto: true,
+                })
+            });
+            self.enqueue(jobs.collect(), None, cx);
         }
     }
 
-    fn enqueue(
+    /// 論文リストの題名を、訳文と原文で切り替える。
+    pub(super) fn toggle_titles(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.config.titles_translated ^= true;
+        self.config.save();
+        if self.config.titles_translated {
+            let waiting = self.jobs.lock().iter().map(|j| j.paper).collect();
+            self.jobs.asked = waiting;
+            self.translate_titles(Some(window.window_handle()), cx);
+        }
+        cx.notify();
+    }
+
+    /// 論文リストの題名のうち、まだ訳していないものを訳す。
+    pub(super) fn translate_titles(
         &mut self,
-        papers: Vec<Uuid>,
-        again: bool,
-        auto: bool,
         window: Option<AnyWindowHandle>,
         cx: &mut Context<Self>,
     ) {
-        for paper in papers {
-            if self.jobs.progress(paper).is_none() {
-                self.jobs.lock().push_back(Job { paper, auto, again });
+        if !self.config.titles_translated || self.scope == Scope::Trash {
+            return;
+        }
+        let rows = self.rows.iter();
+        let rows = rows.filter(|r| r.title_ja.is_none() && translate::is_foreign(&r.title));
+        let new: Vec<_> = rows
+            .map(|r| r.id)
+            .filter(|id| !self.jobs.asked.contains(id))
+            .collect();
+        if !new.is_empty() {
+            let auto = window.is_none();
+            let job = |paper| Job {
+                paper,
+                kind: TITLE,
+                auto,
+            };
+            self.enqueue(new.into_iter().map(job).collect(), window, cx);
+        }
+    }
+
+    /// 抄録の訳文と原文を切り替える。訳文がなければ翻訳する。
+    pub(super) fn toggle_abstract(
+        &mut self,
+        paper: Uuid,
+        translated: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.config.abstract_original = translated && !self.config.abstract_original;
+        self.config.save();
+        if !translated {
+            let job = Job {
+                paper,
+                kind: ABSTRACT,
+                auto: false,
+            };
+            self.enqueue(vec![job], Some(window.window_handle()), cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn enqueue(
+        &mut self,
+        jobs: Vec<Job>,
+        window: Option<AnyWindowHandle>,
+        cx: &mut Context<Self>,
+    ) {
+        for job in jobs {
+            match job.kind {
+                Kind::Body { .. } if self.jobs.progress(job.paper).is_some() => continue,
+                ABSTRACT if !self.jobs.abstracts.insert(job.paper) => continue,
+                TITLE => {
+                    self.jobs.asked.insert(job.paper);
+                    self.jobs.titles.1 += 1;
+                }
+                _ => {}
             }
+            self.jobs.lock().push_back(job);
         }
         self.start_jobs(window, cx);
+    }
+
+    /// 頼まれたことができないとき、題名を訳文で表示する設定を戻す。
+    fn give_up_titles(&mut self, jobs: &[Job]) {
+        if jobs.iter().any(|j| j.kind == TITLE && !j.auto) {
+            self.config.titles_translated = false;
+            self.config.save();
+        }
     }
 
     fn start_jobs(&mut self, window: Option<AnyWindowHandle>, cx: &mut Context<Self>) {
@@ -233,11 +458,10 @@ impl Workspace {
                     (_, Some((_, f))) if f.needs_agreement() && !this.config.translate.license => {
                         let jobs: Vec<Job> = this.jobs.lock().drain(..).collect();
                         this.stop_jobs(cx);
+                        this.give_up_titles(&jobs);
                         let asked: Vec<Job> = jobs.into_iter().filter(|j| !j.auto).collect();
                         if !asked.is_empty() {
-                            let again = asked.iter().any(|j| j.again);
-                            let papers = asked.iter().map(|j| j.paper).collect();
-                            let next = AfterLicense::Translate(papers, again);
+                            let next = AfterLicense::Translate(asked);
                             this.modal = Some(Modal::License(next));
                         }
                     }
@@ -245,7 +469,9 @@ impl Workspace {
                         this.run_jobs(s, (program, model, family), cx)
                     }
                     _ => {
+                        let jobs: Vec<Job> = this.jobs.lock().drain(..).collect();
                         this.stop_jobs(cx);
+                        this.give_up_titles(&jobs);
                         if let Some(window) = window {
                             let this = cx.entity();
                             cx.defer(move |cx| {
@@ -284,6 +510,9 @@ impl Workspace {
                     // 終わる直前に追加された分を続ける
                     Ok(Ok(())) => {
                         (this.jobs.active, this.jobs.running) = (false, None);
+                        if this.jobs.lock().is_empty() {
+                            this.jobs.titles = (0, 0);
+                        }
                         this.start_jobs(None, cx);
                     }
                     Ok(Err(e)) => {
@@ -305,6 +534,8 @@ impl Workspace {
     pub(super) fn stop_jobs(&mut self, cx: &mut Context<Self>) {
         self.jobs.lock().clear();
         (self.jobs.active, self.jobs.running) = (false, None);
+        self.jobs.titles = (0, 0);
+        self.jobs.abstracts.clear();
         if let Some(c) = self.jobs.current.take()
             && let Some(view) = self.view_of(c.paper)
         {
@@ -374,6 +605,33 @@ impl Workspace {
                             self.fail(e, cx);
                         }
                     }
+                }
+            }
+            Event::Field(job, f, result) => {
+                match f {
+                    Field::Title => {
+                        self.jobs.titles.0 += 1;
+                        if let Ok(Some(text)) = &result {
+                            let rows = self.rows.iter_mut();
+                            let rows = rows.filter(|r| r.id == job.paper);
+                            rows.for_each(|r| r.title_ja = Some(text.clone()));
+                        }
+                    }
+                    Field::Abstract => {
+                        self.jobs.abstracts.remove(&job.paper);
+                    }
+                }
+                match result {
+                    Ok(None) => {}
+                    Ok(Some(_)) => {
+                        let shown = self.detail.as_ref().map(|d| d.paper.id);
+                        if shown == Some(job.paper) {
+                            self.load_detail(cx);
+                        }
+                    }
+                    // 題名は数が多いので、訳せなかったものは原文のままにする
+                    Err(e) if !job.auto && f == Field::Abstract => self.fail(e, cx),
+                    Err(_) => {}
                 }
             }
         }
@@ -449,12 +707,7 @@ impl Workspace {
 
     /// 左の欄の下に出す、裏で動いている翻訳。
     pub(super) fn render_jobs(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let (percent, waiting) = self.jobs.summary()?;
-        let text = if waiting > 0 {
-            tr!("translate.waiting", percent = percent, n = waiting)
-        } else {
-            tr!("translate.running", percent = percent)
-        };
+        let text = self.jobs.summary()?;
         Some(
             div()
                 .flex()

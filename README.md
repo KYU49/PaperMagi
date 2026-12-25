@@ -2,7 +2,7 @@
 
 自分のクラウド同期フォルダ（Google Drive / OneDrive / Dropboxなど）にデータを置く、論文管理ソフトです。開発者のサーバーにはデータを保存しません。
 
-画面での整理、PDFの表示と検索、ハイライトとメモができます。論文の内容について、手元のAI（llama-server、LM Studio、Ollamaなど）に質問できます。本文を日本語に翻訳して、PDF上で原文と切り替えられます。引用のコピー、Wordへの引用と文献一覧の挿入（Windows）、BibTeX・RIS・CSL-JSONの取り込みと書き出し、Mendeley Desktopからのハイライトとコメントごとの引っ越しもできます。Excelなど、PDF以外のファイルも論文に付けられます。ハイライトとメモはPDF自体に書き込むので、他のアプリでも見られます。進み具合は [docs/roadmap.md](docs/roadmap.md)、仕様は [docs/spec.md](docs/spec.md) にあります。
+画面での整理、PDFの表示と検索、ハイライトとメモができます。論文の内容について、手元のAI（llama-server、LM Studio、Ollamaなど）に質問できます。本文を日本語に翻訳して、PDF上で原文と切り替えられます。論文リストの題名と、抄録も翻訳できます。引用のコピー、Wordへの引用と文献一覧の挿入（Windows）、BibTeX・RIS・CSL-JSONの取り込みと書き出し、Mendeley Desktopからのハイライトとコメントごとの引っ越しもできます。Excelなど、PDF以外のファイルも論文に付けられます。ハイライトとメモはPDF自体に書き込むので、他のアプリでも見られます。進み具合は [docs/roadmap.md](docs/roadmap.md)、仕様は [docs/spec.md](docs/spec.md) にあります。
 
 ## デスクトップ版を動かす
 
@@ -21,7 +21,7 @@ Linuxでは、`libxkbcommon-dev` `libxkbcommon-x11-dev` `libwayland-dev` `libfon
 
 ## Web版を動かす
 
-デスクトップ版と同じ同期フォルダを、PC版のChromeかEdgeで開けます。フォルダを開けないブラウザでは、Google Driveに直接つなぎます。AIチャットと翻訳の実行はできません（デスクトップ版で作った訳文は表示できます）。
+デスクトップ版と同じ同期フォルダを、PC版のChromeかEdgeで開けます。フォルダを開けないブラウザでは、Google Driveに直接つなぎます。AIチャットと翻訳の実行はできません（デスクトップ版で作った、本文・題名・抄録の訳文は表示できます）。
 
 ビルドには、Rust、Python、Node.jsと、wasm32に対応したclang（LLVMかAndroid NDK）が必要です。
 

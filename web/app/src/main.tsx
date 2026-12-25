@@ -5,10 +5,11 @@ import "@fontsource/zen-kaku-gothic-new/500.css";
 import "@fontsource/zen-kaku-gothic-new/700.css";
 import "./pixels";
 import "./styles.css";
-import { signal } from "@preact/signals";
+import { effect, signal } from "@preact/signals";
 import { render } from "preact";
 import { inArtifact } from "./artifact";
 import { Languages, Modals } from "./dialogs";
+import { save, stored } from "./config";
 import { finishLogin } from "./drive";
 import { tr } from "./i18n";
 import { PaperList } from "./list";
@@ -43,7 +44,8 @@ import {
 } from "./state";
 import { Button, composing, Icon, IconButton, Splitter, Switch } from "./ui";
 
-const sidebarWidth = signal(212);
+const sidebarWidth = signal(stored.sidebarWidth ?? 212);
+effect(() => save({ sidebarWidth: sidebarWidth.value }));
 
 const welcome = () => {
   if (inArtifact) return tr("artifact.about");
@@ -129,6 +131,14 @@ function Status() {
       <div class={s.error ? "popup error" : "popup"} role="status">
         {s.error && <Icon name="circleAlert" />}
         <span>{s.text}</span>
+        {s.problems && (
+          <Button
+            kind="outlined"
+            onClick={() => (modal.value = { type: "problems", list: s.problems! })}
+          >
+            {tr("import.problems")}
+          </Button>
+        )}
         <IconButton icon="x" tip={tr("reader.close")} onClick={() => (status.value = null)} />
       </div>
     </div>

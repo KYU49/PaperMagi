@@ -32,6 +32,26 @@ object Prefs {
         get() = text("language")
         set(v) = put("language", v)
 
+    /** 配色（`light` か `dark`）。`null` は端末に合わせる。 */
+    var theme
+        get() = text("theme")
+        set(v) = put("theme", v)
+
+    /** 題名の訳文があっても、一覧に原文を出す。 */
+    var titlesOriginal
+        get() = saved.getBoolean("titles_original", false)
+        set(v) = saved.edit { putBoolean("titles_original", v) }
+
+    /** 抄録の訳文があっても、原文を出す。 */
+    var abstractOriginal
+        get() = saved.getBoolean("abstract_original", false)
+        set(v) = saved.edit { putBoolean("abstract_original", v) }
+
+    /** 左の欄で閉じているラベル。 */
+    var closedLabels: Set<String>
+        get() = saved.getStringSet("closed_labels", null).orEmpty().toSet()
+        set(v) = saved.edit { putStringSet("closed_labels", v) }
+
     var clientId
         get() = text("client_id").orEmpty()
         set(v) = put("client_id", v)

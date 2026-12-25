@@ -8,7 +8,7 @@ use papermagi_core::download::{Family, LICENSE_URL};
 /// 利用条件に同意した後にすること。
 #[derive(Clone)]
 pub(super) enum AfterLicense {
-    Translate(Vec<Uuid>, bool),
+    Translate(Vec<translate::Job>),
     /// `MODELS` の番号。
     Download(usize),
 }
@@ -25,8 +25,12 @@ impl Workspace {
         self.config.save();
         self.modal = None;
         match next {
-            AfterLicense::Translate(papers, again) => {
-                self.translate(papers, again, window.window_handle(), cx)
+            AfterLicense::Translate(jobs) => {
+                if jobs.iter().any(translate::Job::is_title) {
+                    self.config.titles_translated = true;
+                    self.config.save();
+                }
+                self.enqueue(jobs, Some(window.window_handle()), cx)
             }
             AfterLicense::Download(i) => {
                 self.download_model(i, cx);

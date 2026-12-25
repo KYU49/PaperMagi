@@ -43,6 +43,7 @@
 - `distinct_from[]`: 題名などが似ていても、重複ではないと利用者が決めた論文の `paper_id`（なければ省略）
 - `files[]`: `id`, `role`（`main` / `supporting`）, `path`, `original_name`, `page_count`
 - `attachments[]`: PDF以外のファイル。`id`, `path`, `original_name`。なければ省略
+- `title_ja.text`, `abstract_ja.text`: 題名と抄録の日本語訳（翻訳した論文だけ）。`source_sha256` が今の題名や抄録のSHA-256と違うときは、古い訳文なので使わない
 - `deleted_at` がある論文はゴミ箱の中にあるので、特に求められない限り除く。`files[]`、`attachments[]`、`annotations[]` の各項目も同じ
 
 `marks.json`

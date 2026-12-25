@@ -9,12 +9,12 @@ use gpui_component::{
 };
 
 pub const SIDEBAR_WIDTH: f32 = 212.;
-/// 一覧の右の欄と、PDFの右の書誌情報の幅。
 /// 右の欄の幅。書誌情報と注釈で同じにして、切り替えてもPDFがずれないようにする。
 pub const DETAIL_WIDTH: f32 = 320.;
 pub const TAB_HEIGHT: f32 = 42.;
 pub const TOOLBAR_HEIGHT: f32 = 46.;
-pub const ROW_HEIGHT: f32 = 34.;
+/// 論文リストの1行。題名を2行まで出す。
+pub const ROW_HEIGHT: f32 = 54.;
 
 pub fn icon(name: &str, color: Hsla) -> Svg {
     svg()
@@ -25,14 +25,14 @@ pub fn icon(name: &str, color: Hsla) -> Svg {
 }
 
 /// マークの印。`None` は、マークが付いていないことを示す薄い丸。
-pub fn mark_icon(mark: Option<(&str, &str)>) -> Svg {
+pub fn mark_icon(mark: Option<(&str, &str)>, cx: &App) -> Svg {
     let (shape, color) = match mark {
         // 新しい版で増えた形は丸で代用する
         Some((s, c)) => (
             if SHAPES.contains(&s) { s } else { "circle" },
             theme::parse(c),
         ),
-        None => ("none", theme::color(0xc9cdd0)),
+        None => ("none", cx.theme().skeleton),
     };
     svg()
         .path(SharedString::from(format!("marks/{shape}.svg")))
@@ -53,6 +53,14 @@ pub fn icon_button(
     symbol_button(id, tooltip, cx).child(icon(name, color))
 }
 
+/// 長い文の説明。幅を決めて折り返す。
+pub fn long_tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, cx| {
+        let text = text.clone();
+        Tooltip::element(move |_, _| div().max_w(px(420.)).child(text.clone())).build(window, cx)
+    }
+}
+
 /// 印を入れる、小さな押せる領域。説明が空なら、説明を出さない。
 pub fn symbol_button(
     id: impl Into<ElementId>,
@@ -60,7 +68,7 @@ pub fn symbol_button(
     cx: &App,
 ) -> Stateful<Div> {
     let tooltip = tooltip.into();
-    let hover = cx.theme().border;
+    let hover = cx.theme().foreground.opacity(0.12);
     div()
         .id(id)
         .flex()
@@ -87,7 +95,7 @@ pub fn toggle_button(
     cx: &App,
 ) -> Stateful<Div> {
     icon_button(id, name, on.then_some(cx.theme().foreground), tooltip, cx)
-        .when(on, |d| d.bg(theme::color(theme::PICKED)))
+        .when(on, |d| d.bg(cx.theme().sidebar_accent))
 }
 
 /// 色の見本。選んでいるものは枠で示す。
@@ -111,6 +119,8 @@ pub fn swatch(
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Quiet,
+    /// 枠のあるボタン。文字だけでは、押せると分かりにくいところに使う。
+    Outline,
     Primary,
     Danger,
 }
@@ -120,6 +130,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Ki
     let b = Button::new(id).small().label(label);
     match kind {
         Kind::Quiet => b.ghost(),
+        Kind::Outline => b.outline(),
         Kind::Primary => b.primary(),
         Kind::Danger => b.danger(),
     }
@@ -191,7 +202,7 @@ fn underlined(text: impl Into<SharedString>, on: bool, cx: &App) -> Div {
                     .right_0()
                     .bottom(px(-3.))
                     .h(px(2.))
-                    .bg(theme::color(theme::ACCENT)),
+                    .bg(cx.theme().drag_border),
             )
         })
 }
@@ -219,8 +230,8 @@ pub fn switch(
 }
 
 /// 押して選ぶ行（左の分類、メニュー、候補）の土台。
-pub fn choice_row(id: impl Into<ElementId>, selected: Option<u32>, cx: &App) -> Stateful<Div> {
-    let hover = cx.theme().list_hover;
+pub fn choice_row(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<Div> {
+    let (hover, picked) = (cx.theme().list_hover, cx.theme().sidebar_accent);
     div()
         .id(id)
         .flex()
@@ -230,8 +241,8 @@ pub fn choice_row(id: impl Into<ElementId>, selected: Option<u32>, cx: &App) -> 
         .rounded(cx.theme().radius)
         .cursor_pointer()
         .map(|d| match selected {
-            Some(c) => d.bg(theme::color(c)).font_weight(FontWeight::BOLD),
-            None => d.hover(move |s| s.bg(hover)),
+            true => d.bg(picked).font_weight(FontWeight::BOLD),
+            false => d.hover(move |s| s.bg(hover)),
         })
 }
 
@@ -245,7 +256,7 @@ pub fn nav_row(
     selected: bool,
     cx: &App,
 ) -> Stateful<Div> {
-    choice_row(id, selected.then_some(theme::PICKED), cx)
+    choice_row(id, selected, cx)
         .pl(px(14. * depth as f32))
         .pr(px(10.))
         .child(
@@ -257,13 +268,16 @@ pub fn nav_row(
                 .children(leading),
         )
         .child(div().flex_1().min_w_0().truncate().child(name.into()))
-        .children(count.map(|n| {
-            div()
-                .text_xs()
-                .font_weight(FontWeight::NORMAL)
-                .text_color(cx.theme().muted_foreground)
-                .child(n.to_string())
-        }))
+        .children(count.map(|n| self::count(n, cx)))
+}
+
+/// 左の欄の行の右端に出す件数。
+pub fn count(n: usize, cx: &App) -> Div {
+    div()
+        .text_xs()
+        .font_weight(FontWeight::NORMAL)
+        .text_color(cx.theme().muted_foreground)
+        .child(n.to_string())
 }
 
 /// 開閉の矢印。
@@ -295,7 +309,7 @@ pub fn menu_item(
     text: impl Into<SharedString>,
     cx: &App,
 ) -> Stateful<Div> {
-    choice_row(id, None, cx).px_2().child(text.into())
+    choice_row(id, false, cx).px_2().child(text.into())
 }
 
 /// ドラッグしている間、マウスに付いてくる札。

@@ -142,6 +142,9 @@ known = "%{n}件は登録済みです"
 failed = "エラー%{n}件: %{detail}"
 not_identifier = "DOI・PMIDの形式が正しくありません: %{text}"
 offline = "通信できません"
+problems = "一覧を表示"
+problems_title = "取り込めなかったファイル"
+errors = "エラー"
 
 [duplicate]
 title = "この論文はすでに登録されています"
@@ -347,6 +350,10 @@ PLaMo Community Licenseが適用され、商用利用には制限があります
 license_full = "ライセンス全文を開く"
 agree = "同意して翻訳"
 agree_download = "同意してダウンロード"
+titles = "題名を翻訳"
+titles_original = "題名を原文で表示"
+titles_running = "題名を翻訳中 %{i}/%{n}"
+working = "翻訳中…"
 
 [cite]
 title = "引用"
@@ -419,6 +426,10 @@ template_all = "すべてのPDFに適用"
 template_saved = "ファイル名の形式を保存しました"
 renamed = "%{n}件のファイル名を変更しました"
 rename_failed = "%{n}件のファイル名を変更できませんでした: %{detail}"
+theme = "配色"
+theme_auto = "OSに合わせる"
+theme_light = "ライト"
+theme_dark = "ダーク"
 
 [field]
 title_full = "題名（省略なし）"

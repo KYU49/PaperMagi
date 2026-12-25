@@ -26,13 +26,13 @@ struct MarkRow {
 
 impl Workspace {
     /// 付いているマークの印。並び順は、どの論文でも同じにする。
-    pub(super) fn mark_icons(&self, ids: &[Uuid], max: usize) -> Vec<Svg> {
+    pub(super) fn mark_icons(&self, ids: &[Uuid], max: usize, cx: &App) -> Vec<Svg> {
         self.marks
             .active()
             .into_iter()
             .filter(|m| ids.contains(&m.id))
             .take(max)
-            .map(|m| ui::mark_icon(Some((&m.shape, &m.color))))
+            .map(|m| ui::mark_icon(Some((&m.shape, &m.color)), cx))
             .collect()
     }
 
@@ -90,7 +90,7 @@ impl Workspace {
             })
         };
         let item = |id: SharedString, symbol: Svg, name: SharedString, on: bool, cx: &App| {
-            ui::choice_row(id, None, cx)
+            ui::choice_row(id, false, cx)
                 .gap(px(10.))
                 .px_2()
                 .child(symbol)
@@ -104,7 +104,7 @@ impl Workspace {
             menu = menu.child(
                 item(
                     mark.to_string().into(),
-                    ui::mark_icon(Some((&m.shape, &m.color))),
+                    ui::mark_icon(Some((&m.shape, &m.color)), cx),
                     locale::mark_name(m),
                     on,
                     cx,
@@ -137,7 +137,7 @@ impl Workspace {
             )
             .child(ui::divider(cx))
             .child(
-                ui::choice_row("edit-marks", None, cx)
+                ui::choice_row("edit-marks", false, cx)
                     .px_2()
                     .text_color(cx.theme().muted_foreground)
                     .child(tr!("mark.edit"))
@@ -257,7 +257,7 @@ impl Workspace {
                     .gap_2()
                     .child(
                         ui::symbol_button(("shape", i), tr!("mark.shape"), cx)
-                            .child(ui::mark_icon(Some((&r.shape, &r.color))))
+                            .child(ui::mark_icon(Some((&r.shape, &r.color)), cx))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.edit_marks(
                                     |e| e.picking = (e.picking != Some(i)).then_some(i),
@@ -325,7 +325,7 @@ impl Workspace {
                 ui::symbol_button(s, tr!("mark.shape"), cx)
                     .border_1()
                     .border_color(frame(r.shape == s))
-                    .child(ui::mark_icon(Some((s, &r.color))))
+                    .child(ui::mark_icon(Some((s, &r.color)), cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.edit_marks(|e| e.rows[i].shape = s.into(), cx)
                     })),

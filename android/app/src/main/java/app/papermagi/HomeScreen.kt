@@ -54,6 +54,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
@@ -148,7 +149,7 @@ fun HomeScreen() {
     BackHandler(drawer.isOpen, close)
     ModalNavigationDrawer(
         drawerState = drawer,
-        drawerContent = { ModalDrawerSheet(Modifier.width(310.dp), drawerContainerColor = White) { Sidebar(close) } },
+        drawerContent = { ModalDrawerSheet(Modifier.width(310.dp), drawerContainerColor = Side) { Sidebar(close) } },
     ) {
         Papers { scope.launch { drawer.open() } }
     }
@@ -158,13 +159,14 @@ fun HomeScreen() {
 
 @Composable
 private fun Sidebar(close: () -> Unit) {
-    var closed by remember { mutableStateOf(setOf<String>()) }
+    var closed by remember { mutableStateOf(Prefs.closedLabels) }
+    val scroll = rememberScrollState()
     val counts = Store.counts
     val go = { s: Scope ->
         Store.choose(s)
         close()
     }
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(10.dp)) {
+    Column(Modifier.scrollbar(scroll).verticalScroll(scroll).padding(10.dp)) {
         Text(Store.place?.name.orEmpty(), Modifier.padding(14.dp, 10.dp), fontWeight = FontWeight.Bold, fontSize = 17.sp)
         for (type in listOf("all", "read_later", "recently_added", "recently_read", "unsorted", "metadata_only", "retracted", "duplicates", "trash")) {
             // ないことが多いので、あるときだけ出す
@@ -191,7 +193,10 @@ private fun Sidebar(close: () -> Unit) {
         for (l in Store.labels) {
             if (l.depth > hiddenBelow) continue
             hiddenBelow = if (l.id in closed) l.depth else Int.MAX_VALUE
-            LabelEntry(l, labels.optInt(l.id), l.id in closed, { closed = if (l.id in closed) closed - l.id else closed + l.id }) {
+            LabelEntry(l, labels.optInt(l.id), l.id in closed, {
+                closed = if (l.id in closed) closed - l.id else closed + l.id
+                Prefs.closedLabels = closed
+            }) {
                 go(Scope("label", l.id))
             }
         }
@@ -267,13 +272,14 @@ fun Item(text: String, icon: (@Composable () -> Unit)? = null, onClick: () -> Un
 private fun Papers(openDrawer: () -> Unit) = Box(Modifier.fillMaxSize()) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    var original by remember { mutableStateOf(Prefs.titlesOriginal) }
     var refreshing by remember { mutableStateOf(false) }
     LaunchedEffect(Store.shown, Store.sort, Store.search) { list.scrollToItem(0) }
     BackHandler(Store.selected.isNotEmpty()) { Store.selected = emptySet() }
     Column {
         if (Store.selected.isEmpty()) SearchBar(openDrawer) else SelectionBar()
         SignedOut()
-        Row(Modifier.padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.background(Head).padding(start = 18.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             val everywhere = Store.search.isNotBlank() && Store.searchAll
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -293,8 +299,18 @@ private fun Papers(openDrawer: () -> Unit) = Box(Modifier.fillMaxSize()) {
             if (Store.shown.type == "duplicates" && Store.rows.isNotEmpty() && !everywhere) {
                 TextButton({ Store.askMerge(emptyList()) }) { Text(tr("merge.merge"), maxLines = 1) }
             }
+            if (Store.rows.any { it.translated != null }) {
+                PicButton(
+                    R.drawable.ic_translate, tr(if (original) "translate.titles" else "translate.titles_original"),
+                    on = !original, tint = Muted,
+                ) {
+                    original = !original
+                    Prefs.titlesOriginal = original
+                }
+            }
             SortButton()
         }
+        HorizontalDivider(color = Line)
         PullToRefreshBox(refreshing, {
             refreshing = true
             scope.launch {
@@ -302,8 +318,8 @@ private fun Papers(openDrawer: () -> Unit) = Box(Modifier.fillMaxSize()) {
                 refreshing = false
             }
         }, Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = 110.dp)) {
-                items(Store.rows, { it.id }) { PaperRow(it) }
+            LazyColumn(Modifier.fillMaxSize().scrollbar(list), list, PaddingValues(bottom = 110.dp)) {
+                items(Store.rows, { it.id }) { PaperRow(it, original) }
                 if (Store.rows.isEmpty()) item {
                     Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) {
                         Text(tr(if (Store.search.isBlank()) "list.empty" else "list.not_found"), color = Muted)
@@ -397,11 +413,11 @@ private fun SortButton() = Box {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PaperRow(row: Row) {
+private fun PaperRow(row: Row, original: Boolean) {
     val on = row.id in Store.selected
     val toggle = { Store.selected = if (on) Store.selected - row.id else Store.selected + row.id }
     Column(
-        Modifier.fillMaxWidth().background(if (on) Selected else White).combinedClickable(
+        Modifier.fillMaxWidth().background(if (on) Selected else Base).combinedClickable(
             onLongClick = toggle,
             onClick = { if (Store.selected.isEmpty()) Store.openPaper(row.id) else toggle() },
         ),
@@ -409,13 +425,16 @@ private fun PaperRow(row: Row) {
         Row(Modifier.padding(18.dp, 11.dp), Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
                 Text(
-                    row.title.ifBlank { tr("list.no_title") }, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                    row.translated?.takeIf { !original } ?: row.title.ifBlank { tr("list.no_title") }, maxLines = 3, overflow = TextOverflow.Ellipsis,
                     fontWeight = FontWeight.Medium, lineHeight = 21.sp,
                 )
                 val small = MaterialTheme.typography.bodySmall
                 if (row.retracted) Text(tr("retraction.tag"), color = Danger, style = small)
                 if (row.authors.isNotEmpty()) {
-                    Text(row.authors, color = Muted, style = small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // 最後の著者は、途中で切れないように別の行に出す
+                    val others = row.authors.substringBeforeLast(", ", "")
+                    if (others.isNotEmpty()) Text(others, color = Muted, style = small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(row.authors.substringAfterLast(", "), color = Muted, style = small, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 val rest = listOfNotNull(row.year?.toString(), row.journal, tr("paper.no_pdf").takeIf { !row.hasPdf })
                 if (rest.isNotEmpty()) {
@@ -424,7 +443,7 @@ private fun PaperRow(row: Row) {
             }
             Box(Modifier.padding(top = 3.dp)) { MarkPics(row.marks, row.later) }
         }
-        HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = Line)
+        HorizontalDivider(color = Line)
     }
 }
 
@@ -432,7 +451,7 @@ private fun PaperRow(row: Row) {
 private fun AddButton(modifier: Modifier) = Box(modifier) {
     var open by remember { mutableStateOf(false) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { Store.importFiles(it) }
-    FloatingActionButton({ open = true }, shape = RoundedCornerShape(16.dp), containerColor = Accent, contentColor = White) {
+    FloatingActionButton({ open = true }, shape = RoundedCornerShape(16.dp), containerColor = Accent, contentColor = Color.White) {
         Pic(R.drawable.ic_plus, tr("common.add"))
     }
     DropdownMenu(open, { open = false }) {

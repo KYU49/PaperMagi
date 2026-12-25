@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.style.TextOverflow
@@ -283,7 +284,7 @@ fun MarksScreen() {
                 if (picking == i) {
                     FlowRow {
                         for (s in SHAPES) Box {
-                            PicButton(R.drawable.ic_check, tr("mark.shape"), on = s == m.shape, tint = White.copy(alpha = 0f)) {
+                            PicButton(R.drawable.ic_check, tr("mark.shape"), on = s == m.shape, tint = Color.Transparent) {
                                 list[i] = m.copy(shape = s)
                             }
                             Box(Modifier.align(Alignment.Center)) { MarkPic(s, m.color, 20.dp) }

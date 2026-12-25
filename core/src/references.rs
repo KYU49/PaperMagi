@@ -180,6 +180,17 @@ fn is_pdf(path: &str) -> bool {
     end.is_some_and(|e| e.eq_ignore_ascii_case(".pdf"))
 }
 
+/// `file://` で始まる場所を、ふつうのパスにする。
+pub(crate) fn local_path(s: &str) -> String {
+    let Some(rest) = s.strip_prefix("file://") else {
+        return s.to_owned();
+    };
+    let rest = percent_decode(rest.strip_prefix("localhost").unwrap_or(rest));
+    // `/C:/Users/…`
+    let drive = rest.strip_prefix('/').filter(|r| r.get(1..2) == Some(":"));
+    drive.map(str::to_owned).unwrap_or(rest)
+}
+
 /// 文献ファイルのあるフォルダ `folder` から、`link` のPDFを探す。
 pub fn find_pdf(folder: &Path, link: &Link) -> Option<PathBuf> {
     link.iter().find_map(|s| {
@@ -193,15 +204,7 @@ pub fn find_pdf(folder: &Path, link: &Link) -> Option<PathBuf> {
                 paths.find(|p| p.is_file())
             });
         }
-        let mut path = match s.strip_prefix("file://") {
-            Some(rest) => {
-                let rest = percent_decode(rest.strip_prefix("localhost").unwrap_or(rest));
-                // `/C:/Users/…`
-                let drive = rest.strip_prefix('/').filter(|r| r.get(1..2) == Some(":"));
-                drive.map(str::to_owned).unwrap_or(rest)
-            }
-            None => s.clone(),
-        };
+        let mut path = local_path(s);
         if cfg!(not(windows)) {
             path = path.replace('\\', "/");
         }
