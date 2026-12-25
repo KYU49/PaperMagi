@@ -429,7 +429,7 @@ impl Library {
         report: &mut SyncReport,
     ) -> Result<()> {
         let mut papers = vec![];
-        let (mut labels, mut marks) = (None, None);
+        let (mut labels, mut marks, mut titles) = (None, None, None);
         let (mut notes, mut bodies, mut states) =
             (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         let mut gone = vec![];
@@ -455,6 +455,9 @@ impl Library {
         }
         if removed.contains(&layout::marks()) {
             marks = Some(MarkSet::default());
+        }
+        if removed.contains(&layout::titles()) {
+            titles = Some(TranslatedTitles::default());
         }
         let (paper_files, others): (Vec<FileMeta>, Vec<FileMeta>) = changed
             .into_iter()
@@ -488,6 +491,9 @@ impl Library {
                     Ok(())
                 }
                 _ if *path == layout::marks() => self.repo.marks().await.map(|m| marks = Some(m)),
+                _ if *path == layout::titles() => {
+                    self.repo.titles().await.map(|t| titles = Some(t))
+                }
                 _ => self.repo.labels().await.map(|l| labels = Some(l)),
             };
             match result {
@@ -496,6 +502,14 @@ impl Library {
             }
         }
 
+        // 題名の訳文だけが変わった論文も、一覧と検索に反映する
+        if let Some(t) = &titles {
+            let mut ids = self.cache().transaction(|c| c.set_titles(t))?;
+            ids.retain(|id| !papers.iter().any(|p| p.id == *id));
+            // まだ届いていない論文は、届いたときに反映する
+            let read = ids.into_iter().map(|id| self.repo.paper(id));
+            papers.extend(gather(read).await.into_iter().flatten());
+        }
         // 書誌を先に登録しないと、本文などを結びつける先がない
         self.cache().transaction(|c| {
             for id in &gone {
@@ -1388,15 +1402,62 @@ impl Library {
         if field.source(&paper) != Some(source) {
             return Ok(false);
         }
-        let new = Some(Translated::new(source, text, model));
-        match field {
-            Field::Title => paper.title_ja = new,
-            Field::Abstract => paper.abstract_ja = new,
-        }
-        let path = layout::paper(id);
-        let meta = self.repo.write_json(&path, &paper).await?;
+        let new = Translated::new(source, text, model);
+        let meta = match field {
+            Field::Title => self.write_titles([(id, new)]).await?,
+            Field::Abstract => {
+                paper.abstract_ja = Some(new);
+                self.repo.write_json(&layout::paper(id), &paper).await?
+            }
+        };
         self.reflect(vec![meta], vec![]).await?;
         Ok(true)
+    }
+
+    /// 題名の訳文をまとめて保存する。1件ずつ保存すると、ディスクと同期の負担が大きい。
+    pub async fn set_translated_titles(&self, new: Vec<(Uuid, Translated)>) -> Result<()> {
+        if new.is_empty() {
+            return Ok(());
+        }
+        let _editing = self.editing.lock().await;
+        let meta = self.write_titles(new).await?;
+        self.reflect(vec![meta], vec![]).await
+    }
+
+    /// `editing` の鍵を取ってから呼ぶ。
+    async fn write_titles(
+        &self,
+        new: impl IntoIterator<Item = (Uuid, Translated)>,
+    ) -> Result<FileMeta> {
+        let mut set = self.repo.titles().await?;
+        set.schema_version = SCHEMA_VERSION;
+        set.titles.extend(new);
+        self.repo.write_json(&layout::titles(), &set).await
+    }
+
+    /// 論文のデータ。題名の訳文も入れる。
+    pub async fn paper(&self, id: Uuid) -> Result<Paper> {
+        let mut paper = self.repo.paper(id).await?;
+        let title = self.cache().translated_title(&paper)?;
+        paper.title_ja = title.map(|t| Translated::new(&paper.biblio.title, &t, ""));
+        Ok(paper)
+    }
+
+    /// `path` が、まだ取り込んでいないものか。フォルダの監視では、自分が書いたファイルの知らせも
+    /// 届く。そのたびにすべてのファイルを調べ直さないために使う。
+    pub async fn is_news(&self, path: &RelPath) -> bool {
+        use crate::sync::conflict::{PathKind, classify};
+        match classify(path) {
+            PathKind::Other => false,
+            PathKind::ConflictCopy { .. } => true,
+            PathKind::Data => {
+                let known = self.cache().revision(path).ok().flatten();
+                match self.repo.storage().metadata(path).await {
+                    Ok(now) => now.map(|m| m.revision) != known,
+                    Err(_) => true,
+                }
+            }
+        }
     }
 
     pub async fn set_memo(&self, id: Uuid, text: &str) -> Result<Paper> {
@@ -1517,6 +1578,82 @@ impl Library {
         .await
     }
 
+    /// 補足のPDFを本文にし、今の本文を補足にする。取り違えて追加したときのため。
+    pub async fn make_main(&self, id: Uuid, file: Uuid) -> Result<Paper> {
+        // 注釈を書き込んでいる途中に名前を変えると、書き込みが前の名前のファイルを作ってしまう
+        let _annotating = self.annotating.lock().await;
+        let _editing = self.editing.lock().await;
+        let mut paper = self.repo.paper(id).await?;
+        let find = |p: &Paper, f: &dyn Fn(&PaperFile) -> bool| {
+            p.files.iter().position(|x| x.deleted_at.is_none() && f(x))
+        };
+        let new = find(&paper, &|f| f.id == file && f.role == FileRole::Supporting);
+        let Some(new) = new else {
+            return Ok(paper);
+        };
+        let old = find(&paper, &|f| f.role == FileRole::Main);
+        let old_id = old.map(|i| paper.files[i].id);
+        let side = layout::supporting_text(id, file);
+        let (body, extra) = (
+            self.repo.text(&layout::text(id)).await?,
+            self.repo.text(&side).await?,
+        );
+        paper.files[new].role = FileRole::Main;
+        if let Some(old) = old {
+            paper.files[old].role = FileRole::Supporting;
+            // 名前を変えられなくても（他のアプリで開いているなど）、役割は入れ替える
+            let _ = self.swap_paths(&mut paper, old, new).await;
+            // 一覧で、本文を先に出す
+            if old < new {
+                paper.files.swap(old, new);
+            }
+        }
+        self.save_paper(&mut paper).await?;
+
+        let storage = self.repo.storage();
+        let (mut written, mut gone) = (vec![], vec![side]);
+        if let (Some(old), Some(text)) = (old_id, body) {
+            let path = layout::supporting_text(id, old);
+            written.push(storage.write_atomic(&path, text.as_bytes()).await?);
+        }
+        match extra {
+            Some(text) => {
+                let path = layout::text(id);
+                written.push(storage.write_atomic(&path, text.as_bytes()).await?);
+            }
+            None => gone.push(layout::text(id)),
+        }
+        for path in &gone {
+            storage.remove(path).await?;
+        }
+        let known = self.cache().known_files()?;
+        gone.retain(|p| known.contains_key(p));
+        self.reflect(written, gone).await?;
+        Ok(paper)
+    }
+
+    /// 2つのPDFの名前を入れ替える。
+    async fn swap_paths(&self, paper: &mut Paper, a: usize, b: usize) -> Result<()> {
+        let from = self.locate_pdf(&paper.files[a]).await?;
+        let to = self.locate_pdf(&paper.files[b]).await?;
+        let (Some(from), Some(to)) = (from, to) else {
+            return Ok(());
+        };
+        let storage = self.repo.storage();
+        let aside = layout::pdf(&Uuid::new_v4().to_string())?;
+        storage.rename(&from, &aside).await?;
+        if let Err(e) = storage.rename(&to, &from).await {
+            storage.rename(&aside, &from).await?;
+            return Err(e);
+        }
+        paper.files[b].path = from.to_string();
+        paper.files[a].path = match storage.rename(&aside, &to).await {
+            Ok(()) => to.to_string(),
+            Err(_) => aside.to_string(),
+        };
+        Ok(())
+    }
+
     /// 論文からPDFを1つ外し、OSのゴミ箱に入れる。論文と注釈の記録は残る。
     pub async fn trash_file(&self, id: Uuid, file: Uuid) -> Result<()> {
         // 注釈を書き込んでいる途中のPDFを捨てると、書き込みがファイルを作り直してしまう
@@ -1590,6 +1727,11 @@ impl Library {
             paths.push(dir.join(&format!("{id}.json"))?);
         }
         paths.extend(Self::attachment_paths(&paper));
+        let mut titles = self.repo.titles().await?;
+        if titles.titles.remove(&id).is_some() {
+            let meta = self.repo.write_json(&layout::titles(), &titles).await?;
+            self.reflect(vec![meta], vec![]).await?;
+        }
         // JSONは最後に消す。途中で失敗しても、もう一度実行できる
         paths.push(layout::paper(id));
         for p in &paths {

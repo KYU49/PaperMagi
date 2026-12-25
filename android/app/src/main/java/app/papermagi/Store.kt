@@ -193,6 +193,7 @@ object Store {
     }
 
     private fun home() {
+        library = null
         for (s in screens) if (s is Screen.Pdf) scope.launch { s.reader.close() }
         screens.clear()
         screens += Screen.Home
@@ -222,10 +223,40 @@ object Store {
         } finally {
             opening = false
         }
-        reload()
+        restore()
         sync()
         importWaiting()
         scope.launch { checkRetractions() }
+    }
+
+    /** 今の保存先のID。前の画面を戻すまでは `null`。 */
+    private var library: String? = null
+
+    /** 前に見ていた分類と論文に戻す。 */
+    private suspend fun restore() {
+        val opened = core
+        val id = run("library_id") as String
+        val last = Prefs.lastView?.takeIf { it.text("library") == id }
+        // 開いたとたんに止まるPDFを、何度も開かないようにする
+        Prefs.lastView = null
+        last?.optJSONObject("scope")?.let { shown = Scope(it.getString("type"), it.text("value")) }
+        reload()
+        // 消えた論文なら、一覧のままにする
+        val p = last?.text("paper")?.let { runCatching { paper(run("paper", "id" to it) as JSONObject) }.getOrNull() }
+        if (core !== opened) return
+        library = id
+        // 待つ間に、別の画面を開いていたとき
+        if (p == null || p.trashed || screens.size > 1 || waiting != null) return
+        openPaper(p.id)
+        p.files.find { it.id == last.text("file") }?.let { openPdf(p, it) }
+    }
+
+    /** 次に起動したときのために、見ている画面を残す。 */
+    fun remember() {
+        val library = library ?: return
+        val pdf = screens.firstNotNullOfOrNull { it as? Screen.Pdf }?.reader
+        val paper = pdf?.paper ?: screens.firstNotNullOfOrNull { it as? Screen.Detail }?.id
+        Prefs.lastView = json("library" to library, "scope" to shown.json(), "paper" to paper, "file" to pdf?.file?.id)
     }
 
     /** 今の保存先を閉じて、最初の画面に戻る。 */

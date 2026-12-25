@@ -31,6 +31,7 @@ import {
   stored,
   type DriveLibrary,
   type DriveSettings,
+  type LastView,
 } from "./config";
 import {
   browserLibrary,
@@ -175,6 +176,41 @@ export const chosen = computed<Id[]>(() => {
 
 export const sameScope = (a: Scope, b: Scope) => JSON.stringify(a) === JSON.stringify(b);
 
+/** 開いているフォルダのID。前のタブを戻すまでは `null`。 */
+const libraryId = signal<Id | null>(null);
+
+effect(() => {
+  const library = libraryId.value;
+  if (!library) return;
+  const tab = (t: Reader) => ({ paper: t.paper, file: t.files.value[t.file.value]?.id });
+  const view = tabs.value.map(tab);
+  const shown = active.value ? tabs.value.indexOf(active.value) : -1;
+  save({ lastView: { library, scope: scope.value, tabs: view, active: shown } });
+});
+
+/** 前に開いていたタブを戻す。PDFは、見るときまで読み込まない。 */
+async function restoreTabs(library: Id, last?: LastView) {
+  const opened = folder.value;
+  const found: { reader: Reader; on: boolean }[] = [];
+  for (const [i, t] of (last?.tabs ?? []).entries()) {
+    // 消えた論文と、ゴミ箱に入れた論文は開かない
+    const paper = (await run("paper", { id: t.paper }).catch(() => null))?.paper;
+    if (!paper || paper.deleted_at || activeFiles(paper).length === 0) continue;
+    found.push({ reader: new Reader(paper, activeFiles(paper), t.file), on: i === last!.active });
+  }
+  // 読み込みを待つ間に、別のフォルダを開いたとき
+  if (folder.value !== opened) return;
+  batch(() => {
+    // 待つ間に、もう論文を開いているとき
+    if (tabs.value.length === 0) {
+      tabs.value = found.map((f) => f.reader);
+      const shown = found.find((f) => f.on);
+      if (shown) activate(shown.reader);
+    }
+    libraryId.value = library;
+  });
+}
+
 // ---- 知らせ ----
 
 let statusTimer = 0;
@@ -284,6 +320,7 @@ export async function signOutDrive() {
   const l = folder.value;
   if (l?.type !== "drive") return;
   modal.value = null;
+  libraryId.value = null;
   await closeAllTabs();
   await attempt(() => api.logout(l.settings));
   batch(() => {
@@ -295,6 +332,7 @@ export async function signOutDrive() {
 
 export async function load(library: Library) {
   const before = folder.value;
+  libraryId.value = null;
   await closeAllTabs();
   opening.value = true;
   try {
@@ -304,11 +342,13 @@ export async function load(library: Library) {
     } else {
       await api.open(library.handle, stored.device);
     }
+    const id = await run("library_id", {});
+    const last = stored.lastView?.library === id ? stored.lastView : undefined;
     batch(() => {
       folder.value = library;
       if (library.type === "drive") signedOut.value = false;
       previous.value = null;
-      scope.value = { type: "all" };
+      scope.value = last?.scope ?? { type: "all" };
       search.value = "";
       sort.value = DEFAULT_SORT;
       selected.value = [];
@@ -317,6 +357,7 @@ export async function load(library: Library) {
       status.value = null;
     });
     await reload();
+    await restoreTabs(id, last);
     void checkRetractions();
     save({ lastDrive: library.type === "drive" });
     if (library.type === "drive") {
@@ -395,7 +436,10 @@ whenCrashed(async (detail) => {
   const again = now - lastCrash < CRASH_INTERVAL;
   lastCrash = now;
   console.error(detail);
+  // 止まった原因のPDFを、もう一度開かないようにする
+  save({ lastView: undefined });
   batch(() => {
+    libraryId.value = null;
     // 開いていたPDFの番号は、作り直したWorkerでは使えない
     tabs.value = [];
     active.value = null;
@@ -661,6 +705,7 @@ export const activeAttachments = (p: Paper) => (p.attachments ?? []).filter((f) 
 export function activate(reader: Reader | null) {
   menu.value = null;
   if (active.value === reader) return;
+  reader?.wake();
   active.value = reader;
   void loadDetail();
 }
@@ -719,6 +764,16 @@ export async function trashFile(paper: Id, file: Id) {
     else await closeTab(reader);
   }
   await change("delete_file", { id: paper, file });
+}
+
+/** 補足のPDFと、今の本文を入れ替える。 */
+export async function makeMain(id: Id, file: Id) {
+  const reader = tabs.value.find((t) => t.paper === id);
+  await reader?.settle();
+  await change("make_main", { id, file });
+  if (!reader) return;
+  await attempt(async () => reader.setFiles(activeFiles((await run("paper", { id })).paper)));
+  await reader.checkFile();
 }
 
 /** 論文に付けるファイルを選ぶ。 */

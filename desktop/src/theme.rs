@@ -3,7 +3,7 @@
 use crate::config::Appearance;
 use gpui::*;
 use gpui_component::{Theme, ThemeMode, scroll::ScrollbarMode};
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::OnceLock};
 
 /// 明るい配色と暗い配色。画面では、[`apply`] が移した先の `cx.theme()` の色を使う。
 struct Palette {
@@ -91,7 +91,15 @@ pub const SELECTION: u32 = 0x2468cc;
 /// 注釈の引き出し線。
 pub const LEADER: u32 = 0x858b90;
 /// 日本語の書体。
-pub const JAPANESE: &str = "Zen Kaku Gothic New";
+const EMBEDDED: &str = "Zen Kaku Gothic New";
+/// Windowsに入っている、読みやすさを確かめて作られた書体（ユニバーサルデザイン）。
+const UNIVERSAL: [&str; 2] = ["BIZ UDPGothic", "BIZ UDPゴシック"];
+static JAPANESE: OnceLock<&str> = OnceLock::new();
+
+/// 日本語と英語の書体。
+pub fn japanese() -> &'static str {
+    JAPANESE.get().copied().unwrap_or(EMBEDDED)
+}
 
 pub fn color(hex: u32) -> Hsla {
     rgb(hex).into()
@@ -119,6 +127,10 @@ pub fn init(cx: &mut App) {
     let _ = cx
         .text_system()
         .add_fonts(fonts.into_iter().map(Cow::Borrowed).collect());
+    // 名前は、OSの言語で返る
+    let names = cx.text_system().all_font_names();
+    let found = UNIVERSAL.into_iter().find(|u| names.iter().any(|n| n == u));
+    let _ = JAPANESE.set(found.unwrap_or(EMBEDDED));
     apply(false, cx);
 }
 
@@ -260,7 +272,7 @@ pub fn set_language(locale: &str, cx: &mut App) {
             pick("Microsoft JhengHei UI", "PingFang TC", "Noto Sans CJK TC")
         }
         Some("zh") => pick("Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC"),
-        _ => JAPANESE,
+        _ => japanese(),
     };
     Theme::global_mut(cx).font_family = family.into();
     cx.refresh_windows();

@@ -163,6 +163,7 @@ export interface Paper {
   memo?: { text: string };
   files: PaperFile[];
   attachments?: Attachment[];
+  deleted_at?: string;
 }
 
 /** PDFの座標（左下が原点、pt）。 */
@@ -216,6 +217,17 @@ export interface OutlineItem {
   title: string;
   page: number | null;
   depth: number;
+  /** ページの上からの高さ（pt）。 */
+  y: number | null;
+}
+
+/** 引用文献の1件。 */
+export interface Reference {
+  /** 番号。番号のない一覧では空。 */
+  label: string;
+  text: string;
+  page: number;
+  boxes: Box[];
 }
 
 export interface Selected {
@@ -307,6 +319,7 @@ export interface MarkRow {
 /** 操作ごとの `[引数, 結果]`。 */
 export interface Ops {
   sync: [{}, { changed: boolean; error: string | null }];
+  library_id: [{}, Id];
   state: [{}, { counts: Counts; labels: Label[]; marks: Mark[] }];
   list: [ListQuery, Row[]];
   paper: [{ id: Id }, PaperDetail];
@@ -322,6 +335,8 @@ export interface Ops {
   delete_attachment: [{ id: Id; file: Id }, null];
   /** 今のPDFに付けられなかった数を返す。 */
   attach_waiting: [{ id: Id }, number];
+  /** 補足のPDFを本文にし、今の本文を補足にする。 */
+  make_main: [{ id: Id; file: Id }, null];
   delete_waiting: [{ id: Id; note: string }, null];
   create_label: [{ parent: Id | null; name: string }, unknown];
   rename_label: [{ id: Id; name: string }, null];
@@ -373,6 +388,8 @@ export interface Ops {
     { doc: number; page: number; query: string; case_sensitive: boolean; regex: boolean },
     Box[][],
   ];
+  heading: [{ doc: number; title: string; page: number; y: number | null }, Box[]];
+  references: [{ doc: number }, Reference[]];
   translation: [{ paper: Id }, TranslationText | null];
 }
 

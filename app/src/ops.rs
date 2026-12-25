@@ -21,7 +21,7 @@ use papermagi_core::{
     translate::Translation,
 };
 use papermagi_pdf::{
-    ViewRect,
+    OutlineItem, ViewRect, references as cited,
     search::{SearchOptions, compile},
     select,
 };
@@ -41,6 +41,8 @@ const STALE_MINUTES: i64 = 10;
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
     Sync,
+    /// 同期フォルダのID。
+    LibraryId,
     /// 件数、ラベル、マーク。
     State,
     List(ListQuery),
@@ -83,6 +85,11 @@ pub enum Op {
         file: Uuid,
     },
     DeleteAttachment {
+        id: Uuid,
+        file: Uuid,
+    },
+    /// 補足のPDFを本文にし、今の本文を補足にする。
+    MakeMain {
         id: Uuid,
         file: Uuid,
     },
@@ -246,6 +253,17 @@ pub enum Op {
         case_sensitive: bool,
         regex: bool,
     },
+    /// 目次の見出しの、ページの中での場所。
+    Heading {
+        doc: u32,
+        title: String,
+        page: usize,
+        y: Option<f32>,
+    },
+    /// 引用文献の一覧。
+    References {
+        doc: u32,
+    },
     Translation {
         paper: Uuid,
     },
@@ -322,6 +340,7 @@ impl App {
                     "error": r.errors.first().map(ToString::to_string),
                 })
             }
+            Op::LibraryId => json!(lib.repository().open_library().await?.library_id),
             Op::State => {
                 let labels = lib.repository().labels().await?;
                 let marks: MarkSet = lib.repository().marks().await?;
@@ -350,7 +369,7 @@ impl App {
             }
             Op::Paper { id } => {
                 let repo = lib.repository();
-                let (paper, notes) = (repo.paper(id).await?, repo.annotations(id).await?);
+                let (paper, notes) = (lib.paper(id).await?, repo.annotations(id).await?);
                 json!({
                     "title_ja": paper.translated_title(),
                     "abstract_ja": paper.translated_abstract(),
@@ -409,6 +428,10 @@ impl App {
             }
             Op::DeleteAttachment { id, file } => {
                 lib.trash_attachment(id, file).await?;
+                Value::Null
+            }
+            Op::MakeMain { id, file } => {
+                lib.make_main(id, file).await?;
                 Value::Null
             }
             Op::AttachWaiting { id } => json!(lib.attach_waiting(id).await?),
@@ -639,6 +662,38 @@ impl App {
                 let pattern = compile(&query, options).map_err(Error::Invalid)?;
                 let text = self.text(doc, page).await?;
                 text.find(&pattern).iter().map(|r| rect_list(r)).collect()
+            }
+            Op::Heading {
+                doc,
+                title,
+                page,
+                y,
+            } => {
+                let chars = self.chars(doc, page).await?;
+                let item = OutlineItem {
+                    title,
+                    page: Some(page),
+                    depth: 0,
+                    y,
+                };
+                let found = cited::heading(&chars, &item);
+                rect_list(&found.into_iter().collect::<Vec<_>>())
+            }
+            Op::References { doc } => {
+                let sizes = self.doc(doc, |d| d.pages.clone())?;
+                let mut pages = vec![];
+                for (i, size) in sizes.iter().enumerate() {
+                    let chars = self.chars(doc, i).await?;
+                    pages.push((page_size(size), chars.to_vec()));
+                }
+                let found = cited::references(&pages);
+                let one = |r: &cited::Reference| {
+                    json!({
+                        "label": r.label, "text": r.text, "page": r.page,
+                        "boxes": rect_list(&r.rects),
+                    })
+                };
+                found.iter().map(one).collect()
             }
             Op::Translation { paper } => {
                 // 読めないときは、訳文がないのと同じ表示にする

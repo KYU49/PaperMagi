@@ -13,6 +13,7 @@ import {
   type PageSize,
   type Paper,
   type PaperFile,
+  type Reference,
   type Selected,
   type TranslationText,
 } from "../api";
@@ -107,6 +108,11 @@ export class Reader {
   readonly error = signal<string | null>(null);
   readonly outline = signal<OutlineItem[]>([]);
   readonly showOutline = signal(false);
+  readonly contents = signal<"outline" | "references">("outline");
+  /** 引用文献。`null` は、まだ読み取っていない。 */
+  readonly references = signal<Reference[] | null>(null);
+  /** 移動した先で点滅させる範囲。 */
+  readonly flash = signal<{ page: number; boxes: Box[]; id: number } | null>(null);
   readonly notes = signal<Annotation[]>([]);
   readonly translation = signal<Translated | null>(null);
   readonly showTranslation = signal(false);
@@ -151,6 +157,10 @@ export class Reader {
     return this.notes.value.filter((a) => !a.deleted_at && a.file_id === id);
   });
 
+  /** 押した注釈か、メモを書いている注釈。 */
+  readonly picked = computed(() => this.editing.value ?? this.noteMenu.value);
+
+  private awake = false;
   private scroller: HTMLElement | null = null;
   /** 次に表示したときに移動する位置。 */
   private jump: Position | null = null;
@@ -178,8 +188,6 @@ export class Reader {
     const main = files.findIndex((f) => f.role === "main");
     const asked = files.findIndex((f) => f.id === file);
     this.file.value = Math.max(asked, asked < 0 ? main : 0, 0);
-    void this.load();
-    void this.loadTranslation();
     let first = true;
     this.stop = effect(() => {
       const on = spread.value;
@@ -194,6 +202,14 @@ export class Reader {
     return this.files.value[this.file.value]?.id;
   }
 
+  /** 初めて見るときに、PDFを読み込む。 */
+  wake() {
+    if (this.awake) return;
+    this.awake = true;
+    void this.load();
+    void this.loadTranslation();
+  }
+
   private async load() {
     const file = this.fileId;
     if (!file) return;
@@ -203,6 +219,8 @@ export class Reader {
     batch(() => {
       this.error.value = null;
       this.outline.value = [];
+      this.references.value = null;
+      this.flash.value = null;
       this.hits.value = [];
       this.editing.value = null;
       this.clearSelection();
@@ -224,7 +242,10 @@ export class Reader {
         this.accept(opened);
       });
       if (this.query.value) void this.runSearch();
-      this.outline.value = await api.outline(opened.handle).catch(() => []);
+      const outline = await api.outline(opened.handle).catch(() => []);
+      if (generation !== this.generation) return;
+      this.outline.value = outline;
+      this.fillContents();
     } catch (e) {
       if (generation === this.generation) this.error.value = reason(e);
     }
@@ -292,6 +313,10 @@ export class Reader {
 
   async selectFile(i: number) {
     if (i === this.file.value) return;
+    if (!this.awake) {
+      this.file.value = i;
+      return;
+    }
     this.finishEdit();
     this.savePosition();
     void this.flush();
@@ -308,6 +333,21 @@ export class Reader {
   addFiles(files: PaperFile[]) {
     const known = new Set(this.files.value.map((f) => f.id));
     this.files.value = [...this.files.value, ...files.filter((f) => !known.has(f.id))];
+  }
+
+  /** 書きかけの注釈を、PDFに書き込む。 */
+  async settle() {
+    this.finishEdit();
+    await this.flush();
+  }
+
+  /** PDFの役割が変わったとき。見ているPDFは変えない。 */
+  setFiles(files: PaperFile[]) {
+    const shown = this.fileId;
+    batch(() => {
+      this.files.value = files;
+      this.file.value = Math.max(files.findIndex((f) => f.id === shown), 0);
+    });
   }
 
   /** 削除するPDFの表示をやめる。書きかけの注釈は、書き込んでから。 */
@@ -393,9 +433,59 @@ export class Reader {
     }
   }
 
-  goToPage(page: number) {
+  // ---- 目次と引用文献 ----
+
+  toggleOutline() {
+    this.showOutline.value = !this.showOutline.value;
+    this.fillContents();
+  }
+
+  showContents(contents: "outline" | "references") {
+    this.contents.value = contents;
+    this.fillContents();
+  }
+
+  private reading = 0;
+
+  /** 目次のないPDFでは、引用文献を出す。読み取りには時間がかかるので、見るときに行う。 */
+  private fillContents() {
+    const doc = this.pdf.value?.doc;
+    if (!this.showOutline.value || doc === undefined) return;
+    if (this.outline.value.length === 0) this.contents.value = "references";
+    if (this.contents.value !== "references" || this.references.value || this.reading === doc) return;
+    this.reading = doc;
+    const generation = this.generation;
+    run("references", { doc })
+      // 注釈を書き込んで、開き直したとき
+      .catch(() => run("references", { doc: this.pdf.value?.doc ?? doc }))
+      .catch(() => [])
+      .then((found) => {
+        if (generation === this.generation) this.references.value = found;
+      });
+  }
+
+  async goToHeading({ title, page, y }: OutlineItem) {
+    const doc = this.pdf.value?.doc;
+    if (page === null || doc === undefined) return;
+    const generation = this.generation;
+    const boxes = await run("heading", { doc, title, page, y }).catch(() => []);
+    if (generation === this.generation) this.flashAt(page, boxes, y ?? 0);
+  }
+
+  /** `boxes` が見えるところへ移動して、点滅させる。なければ `y` の高さへ移動する。 */
+  flashAt(page: number, boxes: Box[], y = 0) {
     const p = this.layout.value.pages[page];
-    if (p) this.scroller?.scrollTo({ top: p.top });
+    if (!p || !this.scroller) return;
+    const top = boxes.length ? Math.min(...boxes.map((b) => b[1])) : y;
+    // 前の行も少し見せる
+    const above = Math.min(this.scroller.clientHeight * 0.15, 100);
+    this.scroller.scrollTo({ top: p.top + top * this.layout.value.scale - above });
+    this.flash.value = { page, boxes, id: (this.flash.value?.id ?? 0) + 1 };
+  }
+
+  /** `y` は、表示している範囲より下にあるか。 */
+  isBelow(y: number) {
+    return this.scroller !== null && y > this.scroller.scrollTop + this.scroller.clientHeight;
   }
 
   scrolled() {
@@ -997,6 +1087,10 @@ export class Reader {
       return;
     }
     // 動かさずに離したので、クリックとみなす
-    this.noteMenu.value = (spot && this.noteAt(spot)?.id) ?? null;
+    const note = spot && this.noteAt(spot);
+    batch(() => {
+      this.noteMenu.value = note?.id ?? null;
+      if (note?.note?.trim()) side.value = "notes";
+    });
   }
 }

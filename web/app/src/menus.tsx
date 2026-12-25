@@ -8,6 +8,7 @@ import {
   chooseFolder,
   detail,
   libraryName,
+  makeMain,
   marks,
   menu,
   modal,
@@ -101,10 +102,18 @@ function items(m: Menu) {
       );
     case "file":
       return (
-        <Item
-          text={tr("paper.trash_file")}
-          run={() => (modal.value = { type: "trash_file", paper: m.paper, file: m.file })}
-        />
+        <>
+          {m.file.role === "supporting" && (
+            <Item
+              text={tr("paper.make_main")}
+              run={() => void makeMain(m.paper, m.file.id)}
+            />
+          )}
+          <Item
+            text={tr("paper.trash_file")}
+            run={() => (modal.value = { type: "trash_file", paper: m.paper, file: m.file })}
+          />
+        </>
       );
   }
 }

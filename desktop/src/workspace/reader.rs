@@ -84,7 +84,7 @@ impl Workspace {
             );
         }
         bar = bar.child(div().w_2());
-        if v.has_outline() {
+        if v.page().1 > 0 {
             let entity = view.clone();
             bar = bar.child(
                 ui::switch("outline", tr!("reader.outline"), v.show_outline, cx)

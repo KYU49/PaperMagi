@@ -10,11 +10,12 @@ use std::{
     ops::Range,
 };
 
-struct Line {
-    chars: Range<usize>,
-    rect: ViewRect,
-    size: f32,
-    text: String,
+#[derive(Clone)]
+pub(crate) struct Line {
+    pub chars: Range<usize>,
+    pub rect: ViewRect,
+    pub size: f32,
+    pub text: String,
 }
 
 struct Block {
@@ -32,16 +33,16 @@ fn right(r: &ViewRect) -> f32 {
     r.x + r.width
 }
 
-fn bottom(r: &ViewRect) -> f32 {
+pub(crate) fn bottom(r: &ViewRect) -> f32 {
     r.y + r.height
 }
 
-fn median(mut v: Vec<f32>) -> f32 {
+pub(crate) fn median(mut v: Vec<f32>) -> f32 {
     v.sort_by(f32::total_cmp);
     v.get(v.len() / 2).copied().unwrap_or(0.0)
 }
 
-fn lines(chars: &[TextChar]) -> Vec<Line> {
+pub(crate) fn lines(chars: &[TextChar]) -> Vec<Line> {
     let mut starts: Vec<usize> = vec![];
     // 行の高さの基準にする文字（上付きや下付きではないもの）と、直前の文字
     let mut current: Option<(ViewRect, ViewRect)> = None;
@@ -123,7 +124,7 @@ fn heading_key(text: &str) -> String {
         .to_lowercase()
 }
 
-fn is_heading(text: &str) -> bool {
+pub(crate) fn is_heading(text: &str) -> bool {
     const WORDS: [&str; 24] = [
         "abstract",
         "summary",
@@ -153,7 +154,7 @@ fn is_heading(text: &str) -> bool {
     WORDS.contains(&heading_key(text).as_str()) || is_references(text)
 }
 
-fn is_references(text: &str) -> bool {
+pub(crate) fn is_references(text: &str) -> bool {
     const WORDS: [&str; 7] = [
         "references",
         "references and notes",
@@ -257,6 +258,22 @@ fn running(blocks: &[Block], pages: &[(PageSize, Vec<TextChar>)]) -> HashSet<usi
     hits.filter(|(_, b)| edge(b) && repeated(b))
         .map(|(i, _)| i)
         .collect()
+}
+
+/// [`running`] に当たる行。
+pub(crate) fn running_lines(
+    lines: &[(usize, Line)],
+    pages: &[(PageSize, Vec<TextChar>)],
+) -> HashSet<usize> {
+    let blocks: Vec<Block> = lines
+        .iter()
+        .map(|(page, l)| {
+            let mut b = Block::new(*page, l.clone());
+            b.text = l.text.clone();
+            b
+        })
+        .collect();
+    running(&blocks, pages)
 }
 
 /// 著者名や所属の並びか。訳すと、読み方の分からない名前に勝手な漢字が当たる。
@@ -427,7 +444,7 @@ fn join_blocks(pages: &[(PageSize, Vec<TextChar>)], blocks: &[Block]) -> String 
     }))
 }
 
-fn joined<'a>(lines: impl Iterator<Item = &'a [TextChar]>) -> String {
+pub(crate) fn joined<'a>(lines: impl Iterator<Item = &'a [TextChar]>) -> String {
     let mut all = vec![];
     for l in lines {
         all.extend_from_slice(l);

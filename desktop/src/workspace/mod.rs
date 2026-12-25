@@ -25,7 +25,7 @@ mod translate;
 mod translate_settings;
 
 use crate::{
-    config::{Appearance, Config},
+    config::{Appearance, Config, LastView},
     ime,
     llama::{ChatServer, Found},
     locale,
@@ -156,6 +156,8 @@ fn is_reference_file(path: &Path) -> bool {
 
 /// 同期フォルダの変更の知らせを受けてから、読み直すまでの時間。
 const SETTLE: Duration = Duration::from_secs(1);
+/// 続けて届いているとき、取り込みの間を空ける時間。すべてのファイルを調べるので、負担が大きい。
+const SYNC_INTERVAL: Duration = Duration::from_secs(5);
 /// 並べ替えの初期状態（追加した日の新しい順）。
 const DEFAULT_SORT: (SortKey, bool) = (SortKey::AddedAt, false);
 
@@ -331,6 +333,8 @@ impl Workspace {
                     t.view.update(cx, |v, _| v.flush(true));
                 }
                 this.save_memo_now(cx);
+                this.save_titles_now();
+                this.remember_view(cx);
                 this.stop_jobs(cx);
                 async {}
             }),
@@ -607,27 +611,125 @@ impl Workspace {
     fn opened(&mut self, mut session: Session, cx: &mut Context<Self>) {
         self.stop_jobs(cx);
         self.close_all_tabs(cx);
-        if let Some(mut changes) = session.watch() {
+        let last = self.config.last_view.clone();
+        let last = last.filter(|v| v.library == session.id);
+        let changes = session.watch();
+        let session = Arc::new(session);
+        if let Some(mut changes) = changes {
+            let library = Arc::downgrade(&session);
             cx.spawn(async move |this, cx| {
-                while changes.recv().await.is_some() {
+                while let Some(first) = changes.recv().await {
                     // 同期ソフトは、いくつものファイルを続けて書き込む
                     cx.background_executor().timer(SETTLE).await;
-                    if this.update(cx, |this, cx| this.sync(cx)).is_err() {
+                    let mut paths = HashSet::from([first]);
+                    while let Ok(path) = changes.try_recv() {
+                        paths.insert(path);
+                    }
+                    let Some(s) = library.upgrade() else { return };
+                    let news = cx.background_spawn(async move {
+                        for path in paths {
+                            let news = match &path {
+                                Some(p) => s.library.is_news(p).await,
+                                None => true,
+                            };
+                            if news {
+                                return true;
+                            }
+                        }
+                        false
+                    });
+                    let news = news.await;
+                    let done = this.update(cx, |this, cx| match news {
+                        true => this.sync(cx),
+                        false => this.check_files(cx),
+                    });
+                    if done.is_err() {
                         return;
+                    }
+                    if news {
+                        cx.background_executor().timer(SYNC_INTERVAL).await;
                     }
                 }
             })
             .detach();
         }
-        self.session = Some(Arc::new(session));
+        self.session = Some(session);
         self.signing_in = None;
         self.config.save();
         self.status = None;
-        self.scope = Scope::All;
+        self.scope = last.as_ref().map_or(Scope::All, |v| v.scope);
         self.selected.clear();
         self.detail = None;
         self.reload(cx);
         self.check_retractions(cx);
+        if let Some(last) = last {
+            self.restore_tabs(last, cx);
+        }
+    }
+
+    /// 前に開いていたタブを戻す。PDFは、見るときまで読み込まない。
+    fn restore_tabs(&mut self, last: LastView, cx: &mut Context<Self>) {
+        let Some(s) = self.session.clone().filter(|_| !last.tabs.is_empty()) else {
+            return;
+        };
+        let session = s.clone();
+        self.run(
+            async move {
+                let mut found = vec![];
+                for (i, (id, file)) in last.tabs.into_iter().enumerate() {
+                    // 消えた論文と、ゴミ箱に入れた論文は開かない
+                    if let Ok(p) = s.library.repository().paper(id).await
+                        && p.deleted_at.is_none()
+                        && p.active_files().next().is_some()
+                    {
+                        found.push((p, file, last.active == Some(i)));
+                    }
+                }
+                found
+            },
+            move |this, found, cx| {
+                let same = this.session.as_ref();
+                let same = same.is_some_and(|s| Arc::ptr_eq(s, &session));
+                // 読み込みを待つ間に、利用者が操作したとき
+                if !same || !this.tabs.is_empty() {
+                    return;
+                }
+                let mut active = None;
+                for (p, file, on) in found {
+                    this.add_tab(session.clone(), &p, file, cx);
+                    if on {
+                        active = Some(this.tabs.len() - 1);
+                    }
+                }
+                if active.is_some() {
+                    this.activate_tab(active, cx);
+                }
+                this.remember_view(cx);
+                cx.notify();
+            },
+            cx,
+        );
+    }
+
+    /// 開いているタブと選んでいる分類を覚える。
+    fn remember_view(&mut self, cx: &App) {
+        let Some(library) = self.session.as_ref().map(|s| s.id) else {
+            return;
+        };
+        let tab = |t: &Tab| {
+            let v = t.view.read(cx);
+            (t.paper_id, v.files.get(v.file).map(|f| f.id))
+        };
+        let view = Some(LastView {
+            library,
+            scope: self.scope,
+            tabs: self.tabs.iter().map(tab).collect(),
+            active: self.active,
+        });
+        if self.config.last_view != view {
+            self.config.last_view = view;
+            self.config.save();
+        }
     }
 
     /// 撤回された論文がないかを、裏で調べる。通信できなければ、次に開いたときに調べる。
@@ -720,13 +822,18 @@ impl Workspace {
         .detach();
     }
 
+    /// 開いているPDFが、ほかのアプリで変わっていないか確かめる。
+    fn check_files(&mut self, cx: &mut Context<Self>) {
+        for t in &self.tabs {
+            t.view.update(cx, |v, cx| v.check_file(cx));
+        }
+    }
+
     fn sync(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.session.clone().filter(|_| !self.signed_out()) else {
             return;
         };
-        for t in &self.tabs {
-            t.view.update(cx, |v, cx| v.check_file(cx));
-        }
+        self.check_files(cx);
         self.run(
             async move { s.library.sync().await },
             |this, result, cx| match result {
@@ -760,7 +867,19 @@ impl Workspace {
                 Ok::<_, papermagi_core::Error>((repo.labels().await?, repo.marks().await?))
             },
             |this, result, cx| match result {
-                Ok((labels, marks)) => (this.labels, this.marks) = (labels, marks),
+                Ok((labels, marks)) => {
+                    (this.labels, this.marks) = (labels, marks);
+                    let gone = match this.scope {
+                        Scope::Label(id) => this.labels.path(id).is_none(),
+                        Scope::Mark(id) => !this.marks.active().iter().any(|m| m.id == id),
+                        _ => false,
+                    };
+                    // 前に選んでいたラベルが、ほかの端末で削除されたとき
+                    if gone {
+                        this.scope = Scope::All;
+                        this.refresh(cx);
+                    }
+                }
                 Err(e) => this.fail(e, cx),
             },
             cx,
@@ -785,6 +904,7 @@ impl Workspace {
         match s.library.list(&query) {
             Ok(rows) => {
                 self.rows = rows;
+                self.jobs.fill_titles(&mut self.rows);
                 self.translate_titles(None, cx);
             }
             Err(e) => self.fail(e, cx),
@@ -822,7 +942,7 @@ impl Workspace {
             async move {
                 let repo = s.library.repository();
                 Ok::<_, papermagi_core::Error>(Detail {
-                    paper: repo.paper(id).await?,
+                    paper: s.library.paper(id).await?,
                     notes: repo.annotations(id).await?,
                 })
             },
@@ -884,6 +1004,7 @@ impl Workspace {
         self.active = None;
         self.refresh(cx);
         self.load_detail(cx);
+        self.remember_view(cx);
     }
 
     // ---- 取り込み ----
@@ -1202,6 +1323,48 @@ impl Workspace {
 
     // ---- タブ ----
 
+    /// タブを加える。PDFは、選ぶまで読み込まない。
+    fn add_tab(
+        &mut self,
+        session: Arc<Session>,
+        p: &Paper,
+        file: Option<Uuid>,
+        cx: &mut Context<Self>,
+    ) {
+        let spread = self.config.spread;
+        let view = cx.new(|cx| {
+            let mut v = PdfView::new(session, p, file, cx);
+            v.set_spread(spread, cx);
+            v
+        });
+        cx.observe(&view, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&view, |this, view, e: &PdfEvent, cx| match e {
+            PdfEvent::Notes(set) => {
+                let id = view.read(cx).paper_id;
+                if let Some(d) = this.detail.as_mut().filter(|d| d.paper.id == id) {
+                    d.notes = set.clone();
+                }
+                cx.notify();
+            }
+            PdfEvent::Picked => {
+                if this.reader_side != ReaderSide::Notes {
+                    this.show_side(ReaderSide::Notes, cx);
+                }
+            }
+            PdfEvent::Failed(text) => this.fail(text, cx),
+            PdfEvent::Delete(id) => {
+                this.modal = Some(Modal::DeleteNote(view, id.clone()));
+                cx.notify();
+            }
+        })
+        .detach();
+        self.tabs.push(Tab {
+            paper_id: p.id,
+            title: p.biblio.title.clone().into(),
+            view,
+        });
+    }
+
     /// `file` は表示するPDF。`None` なら、開いているときはそのまま、開いていなければ本文。
     fn open_paper(&mut self, id: Uuid, file: Option<PaperFile>, cx: &mut Context<Self>) {
         if let Some(i) = self.tabs.iter().position(|t| t.paper_id == id) {
@@ -1224,33 +1387,7 @@ impl Workspace {
                     this.say(tr!("reader.no_pdf"), cx);
                 }
                 Ok(p) => {
-                    let spread = this.config.spread;
-                    let view = cx.new(|cx| {
-                        let mut v = PdfView::new(session, &p, file.map(|f| f.id), cx);
-                        v.set_spread(spread, cx);
-                        v
-                    });
-                    cx.observe(&view, |_, _, cx| cx.notify()).detach();
-                    cx.subscribe(&view, |this, view, e: &PdfEvent, cx| match e {
-                        PdfEvent::Notes(set) => {
-                            let id = view.read(cx).paper_id;
-                            if let Some(d) = this.detail.as_mut().filter(|d| d.paper.id == id) {
-                                d.notes = set.clone();
-                            }
-                            cx.notify();
-                        }
-                        PdfEvent::Failed(text) => this.fail(text, cx),
-                        PdfEvent::Delete(id) => {
-                            this.modal = Some(Modal::DeleteNote(view, id.clone()));
-                            cx.notify();
-                        }
-                    })
-                    .detach();
-                    this.tabs.push(Tab {
-                        paper_id: p.id,
-                        title: p.biblio.title.clone().into(),
-                        view,
-                    });
+                    this.add_tab(session, &p, file.map(|f| f.id), cx);
                     this.activate_tab(Some(this.tabs.len() - 1), cx);
                 }
                 Err(e) => this.fail(e, cx),
@@ -1312,6 +1449,10 @@ impl Workspace {
 
     fn activate_tab(&mut self, tab: Option<usize>, cx: &mut Context<Self>) {
         self.active = tab;
+        if let Some(i) = tab {
+            self.tabs[i].view.update(cx, |v, cx| v.wake(cx));
+        }
+        self.remember_view(cx);
         self.mark_menu = None;
         self.apply_pdf_search(cx);
         self.load_detail(cx);

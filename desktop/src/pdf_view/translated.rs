@@ -191,7 +191,7 @@ impl PdfView {
             if !t.shows(i) || p.parts.iter().all(|x| x.page as usize != page + 1) {
                 continue;
             }
-            let mut font = gpui::font(theme::JAPANESE);
+            let mut font = gpui::font(theme::japanese());
             if p.size > t.heading {
                 font.weight = FontWeight::BOLD;
             }

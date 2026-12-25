@@ -40,6 +40,7 @@ async fn serve(parts: Vec<String>) -> (Server, tokio::task::JoinHandle<String>) 
         url,
         model: "gemma".into(),
         key: Some("test-key".into()),
+        progress: false,
     };
     (server, task)
 }

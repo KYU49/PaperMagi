@@ -85,6 +85,8 @@ pub struct OutlineItem {
     /// 0から始まるページ番号。
     pub page: Option<usize>,
     pub depth: usize,
+    /// ページの中での高さ（表示用の座標）。目次に書いてあるときだけ。
+    pub y: Option<f32>,
 }
 
 /// 改行をそろえ、ハイフンで分けた単語をつなぐ。

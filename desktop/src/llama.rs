@@ -189,9 +189,13 @@ impl Llama {
             .stdout(out.try_clone().map_err(failed)?)
             .stderr(out)
             .kill_on_drop(true);
-        // 黒いウィンドウを出さない（CREATE_NO_WINDOW）
+        // 前の質問の結果をためるメモリ。初期値（8GB）では大きすぎる。引数で渡すと、対応していない
+        // 版が起動しなくなる
+        command.env("LLAMA_ARG_CACHE_RAM", "1024");
+        // 黒いウィンドウを出さない（CREATE_NO_WINDOW）。ほかのアプリの処理を優先する
+        // （BELOW_NORMAL_PRIORITY_CLASS）
         #[cfg(windows)]
-        command.creation_flags(0x0800_0000);
+        command.creation_flags(0x0800_0000 | 0x4000);
         let mut child = command.spawn().map_err(failed)?;
         #[cfg(windows)]
         let job = child.raw_handle().and_then(job::Job::new);
@@ -199,6 +203,7 @@ impl Llama {
             url: format!("http://127.0.0.1:{port}/v1"),
             model: String::new(),
             key: Some(key),
+            progress: true,
         };
         let start = Instant::now();
         loop {

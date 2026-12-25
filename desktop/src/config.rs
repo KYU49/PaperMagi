@@ -1,7 +1,7 @@
 //! この端末だけの設定（同期しない）。
 
-use papermagi_core::{chat, paths, storage::drive::DriveFolder};
-use serde::{Deserialize, Serialize};
+use papermagi_core::{cache::Scope, chat, paths, storage::drive::DriveFolder};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::{collections::HashSet, path::PathBuf};
 use uuid::Uuid;
 
@@ -106,6 +106,23 @@ pub struct DriveDraft {
     pub done: Vec<String>,
 }
 
+/// 終わるときに開いていたもの。次に開いたときに戻す。
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct LastView {
+    /// 同期フォルダのID。
+    pub library: Uuid,
+    pub scope: Scope,
+    /// 開いていた論文と、表示していたPDF。
+    pub tabs: Vec<(Uuid, Option<Uuid>)>,
+    pub active: Option<usize>,
+}
+
+/// 読めない形なら、ほかの設定まで失わないように、なかったことにする。
+fn lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Option<LastView>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -115,6 +132,8 @@ pub struct Config {
     pub drive: Option<DriveLibrary>,
     /// 最後に開いたのがGoogle Driveか。
     pub last_drive: bool,
+    #[serde(deserialize_with = "lenient")]
+    pub last_view: Option<LastView>,
     pub drive_draft: Option<DriveDraft>,
     /// 表示する言語（`ja` など）。`None` はOSに合わせる。
     pub language: Option<String>,

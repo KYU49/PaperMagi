@@ -10,7 +10,7 @@ use papermagi_core::{
     paths,
     repository::Repository,
     storage::{
-        StorageBackend,
+        RelPath, StorageBackend,
         drive::DriveBackend,
         local_fs::{self, LocalFsBackend},
     },
@@ -90,11 +90,10 @@ impl Session {
     }
 
     /// 同期フォルダの変更の知らせ。フォルダを閉じると終わる。Google Driveにはない。
-    pub fn watch(&mut self) -> Option<mpsc::Receiver<()>> {
-        // 続けて何度も変わるので、1つにまとめて知らせる
-        let (tx, rx) = mpsc::channel(1);
-        let changed = move || {
-            let _ = tx.try_send(());
+    pub fn watch(&mut self) -> Option<mpsc::UnboundedReceiver<Option<RelPath>>> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let changed = move |path| {
+            let _ = tx.send(path);
         };
         self.watcher = local_fs::watch(self.folder.as_ref()?, changed);
         self.watcher.is_some().then_some(rx)

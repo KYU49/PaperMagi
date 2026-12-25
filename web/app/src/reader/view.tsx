@@ -83,11 +83,11 @@ function Toolbar({ reader }: { reader: Reader }) {
         />
       ))}
       <div class="space" />
-      {reader.outline.value.length > 0 && (
+      {count > 0 && (
         <Switch
           label={tr("reader.outline")}
           on={reader.showOutline.value}
-          onClick={() => (reader.showOutline.value = !reader.showOutline.value)}
+          onClick={() => reader.toggleOutline()}
         />
       )}
       {reader.files.value.length > 1 &&
@@ -229,20 +229,51 @@ function History({ pick, close }: { pick: (q: string) => void; close: () => void
   );
 }
 
-const Outline = ({ reader }: { reader: Reader }) => (
-  <div class="outline">
-    {reader.outline.value.map((item, i) => (
-      <Choice
-        key={i}
-        style={{ paddingLeft: 8 + 14 * Math.min(item.depth, 6) }}
-        title={item.title}
-        onClick={() => item.page !== null && reader.goToPage(item.page)}
-      >
-        <span class="truncate">{item.title}</span>
-      </Choice>
-    ))}
-  </div>
-);
+/** 目次と引用文献。 */
+function Outline({ reader }: { reader: Reader }) {
+  const items = reader.outline.value;
+  const contents = reader.contents.value;
+  const found = reader.references.value;
+  const tab = (name: typeof contents, label: string) => (
+    <Switch label={label} on={contents === name} onClick={() => reader.showContents(name)} />
+  );
+  return (
+    <div class="outline">
+      <div class="outline-tabs">
+        {items.length > 0 && tab("outline", tr("reader.outline"))}
+        {tab("references", tr("reader.references"))}
+      </div>
+      <div class="outline-list" key={contents}>
+        {contents === "outline" &&
+          items.map((item, i) => (
+            <Choice
+              key={i}
+              style={{ paddingLeft: 8 + 14 * Math.min(item.depth, 6) }}
+              title={item.title}
+              onClick={() => void reader.goToHeading(item)}
+            >
+              <span class="truncate">{item.title}</span>
+            </Choice>
+          ))}
+        {contents === "references" &&
+          found?.map((r, i) => (
+            <Choice
+              key={i}
+              class="reference"
+              title={r.text}
+              onClick={() => reader.flashAt(r.page, r.boxes)}
+            >
+              {r.label && <span class="muted number">{r.label}</span>}
+              <span class="three-lines">{r.text}</span>
+            </Choice>
+          ))}
+        {contents === "references" && !found?.length && (
+          <div class="muted empty">{tr(found ? "reader.no_references" : "reader.loading")}</div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function Pages({ reader }: { reader: Reader }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -343,6 +374,8 @@ function PageBody({ reader, index }: { reader: Reader; index: number }) {
 
   const selection = reader.selection.value;
   const area = reader.area.value;
+  const flash = reader.flash.value;
+  const picked = reader.current.value.find((a) => a.id === reader.picked.value);
   // PDFに書き込んであるものは、画像に含まれている
   const notes = reader.current.value.filter(
     (a) => a.page === index + 1 && !sameColor(a.color, image?.drawn[a.id]),
@@ -359,7 +392,15 @@ function PageBody({ reader, index }: { reader: Reader; index: number }) {
           />
         )),
       )}
+      {picked?.page === index + 1 &&
+        boxesOf(size, picked.kind).map((box, i) => (
+          <div key={`picked-${i}`} class="picked" style={place(box, scale)} />
+        ))}
       <Translation reader={reader} index={index} />
+      {flash?.page === index &&
+        flash.boxes.map((box, i) => (
+          <div key={`flash-${flash.id}-${i}`} class="flash" style={place(box, scale)} />
+        ))}
       {selection?.page === index &&
         selection.selected.rects.map((r, i) => (
           <div key={i} class="selected-text" style={place(r, scale)} />
@@ -433,21 +474,39 @@ function Notes({ reader }: { reader: Reader }) {
   const width = NOTES_WIDTH - LEADER_WIDTH - 4;
   const paper = detail.value?.paper.id === reader.paper ? detail.value.paper : null;
   // 一番上は、論文全体へのコメント
-  let floor = paper ? GAP + (heights.memo ?? 80) + 14 : 0;
-  const placed = listed.map((n) => {
-    const top = Math.max(n.y - 11, floor);
-    floor = top + (heights[n.a.id] ?? 44) + 14;
-    return { ...n, top };
-  });
+  const start = paper ? GAP + (heights.memo ?? 80) + 14 : 0;
+  const height = (i: number) => (heights[listed[i].a.id] ?? 44) + 14;
+  /** `from` 番目から後を、上から詰めて並べる。 */
+  const stack = (tops: number[], from: number, floor: number) => {
+    for (let i = from; i < listed.length; i++) {
+      tops[i] = Math.max(listed[i].y - 11, floor);
+      floor = tops[i] + height(i);
+    }
+    return tops;
+  };
+  let tops = stack([], 0, start);
+  // 押した注釈が、並べきれずに画面の下へ外れていたら、印の横に来るように前の注釈を上へずらす
+  const picked = reader.picked.value;
+  const p = listed.findIndex((n) => n.a.id === picked);
+  if (p >= 0 && reader.isBelow(tops[p] + height(p)) && !reader.isBelow(listed[p].y)) {
+    const top = Math.max(listed[p].y - 11, start);
+    const moved = tops.slice(0, p);
+    let next = top;
+    for (let i = p - 1; i >= 0; i--) next = moved[i] = Math.min(moved[i], next - height(i));
+    tops = stack([...moved, top], p + 1, top + height(p));
+  }
+  // 上へずらしたものが、論文全体へのコメントに重なるなら出さない
+  const placed = listed.map((n, i) => ({ ...n, top: tops[i], shown: tops[i] >= start }));
   return (
     <>
       <div class="notes-side" style={{ width: NOTES_WIDTH }} />
       <svg class="leaders" width={layout.width} height={layout.height}>
-        {placed.map(({ a, y, right, edge, top }) => (
+        {placed.map(({ a, y, right, edge, top, shown }) => (
           <g key={a.id}>
             <path
+              visibility={shown ? "visible" : "hidden"}
               d={`M${edge + 5} ${y}H${edge + 14}L${left - 18} ${top + 11}H${left - 6}`}
-              class="leader"
+              class={cx("leader", a.id === picked && "on")}
             />
             <rect x={right} y={y - 7} width={5} height={14} fill={a.color} />
           </g>
@@ -467,18 +526,18 @@ function Notes({ reader }: { reader: Reader }) {
             <Memo id={paper.id} text={paper.memo?.text ?? ""} />
           </div>
         )}
-        {placed.map(({ a, top }) => (
+        {placed.map(({ a, top, shown }) => (
           <div
             key={a.id}
             data-id={a.id}
             class="note"
-            style={{ left, top, width }}
+            style={{ left, top, width, visibility: shown ? "visible" : "hidden" }}
             onMouseDown={(e) => e.stopPropagation()}
           >
             {a.id === editing ? (
               <NoteEditor reader={reader} note={a} resized={measure} />
             ) : (
-              <div class="note-text" onClick={() => reader.edit(a.id)}>
+              <div class={cx("note-text", a.id === picked && "on")} onClick={() => reader.edit(a.id)}>
                 <div>{a.note}</div>
                 <div class="muted small">{shortDate(a.updated_at)}</div>
               </div>

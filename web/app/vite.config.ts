@@ -62,7 +62,7 @@ const artifact: Plugin = {
       tag: "link",
       attrs: {
         rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap",
+        href: "https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap",
       },
       injectTo: "head",
     },

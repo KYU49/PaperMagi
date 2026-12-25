@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        Store.remember()
         for (s in Store.screens) if (s is Screen.Pdf) s.reader.pause()
     }
 }

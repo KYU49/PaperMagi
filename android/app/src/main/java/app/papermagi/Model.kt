@@ -112,6 +112,7 @@ data class Paper(
     val files: List<PaperFile>,
     val others: List<Attachment>,
     val notes: List<Note>,
+    val trashed: Boolean,
 )
 
 /** 重複していそうな論文の組。 */
@@ -179,6 +180,7 @@ fun paper(j: JSONObject): Paper {
         files = files.map { PaperFile(it.getString("id"), it.getString("role") == "main", it.getString("path")) },
         others = others.map { Attachment(it.getString("id"), it.getString("path")) },
         notes = j.getJSONArray("notes").map(::Note),
+        trashed = !p.isNull("deleted_at"),
     )
 }
 

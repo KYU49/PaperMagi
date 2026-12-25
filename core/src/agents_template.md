@@ -19,6 +19,7 @@
 | `annotations/<paper_id>.json` | ハイライトとメモ |
 | `translations/<paper_id>.ja.txt` | 日本語訳（翻訳した論文だけ）。ページの区切りは `texts` と同じ |
 | `translations/<paper_id>.ja.json` | 日本語訳と原文を、段落ごとに並べたもの。`paragraphs[]` の `source` が原文、`text` が訳文 |
+| `titles.ja.json` | 題名の日本語訳（翻訳した論文だけ）。`titles` の `<paper_id>` ごとに `text` と `source_sha256` がある |
 | `marks.json` | 論文に付けるマーク（星など）の種類。`papers` の `mark_ids` から参照する。種類を変えるまでファイルはない |
 | `labels.json` | ラベルの階層。`papers` の `label_ids` から参照する |
 | `pdfs/*.pdf` | PDF本体。名前は書誌情報から作るので変わる。`papers` の `files[].path` から参照する |
@@ -43,7 +44,7 @@
 - `distinct_from[]`: 題名などが似ていても、重複ではないと利用者が決めた論文の `paper_id`（なければ省略）
 - `files[]`: `id`, `role`（`main` / `supporting`）, `path`, `original_name`, `page_count`
 - `attachments[]`: PDF以外のファイル。`id`, `path`, `original_name`。なければ省略
-- `title_ja.text`, `abstract_ja.text`: 題名と抄録の日本語訳（翻訳した論文だけ）。`source_sha256` が今の題名や抄録のSHA-256と違うときは、古い訳文なので使わない
+- `abstract_ja.text`: 抄録の日本語訳（翻訳した論文だけ）。`source_sha256` が今の抄録のSHA-256と違うときは、古い訳文なので使わない。`titles.ja.json` の題名の訳も同じ（前の版は、題名の訳も論文のJSONの `title_ja` に入れていた）
 - `deleted_at` がある論文はゴミ箱の中にあるので、特に求められない限り除く。`files[]`、`attachments[]`、`annotations[]` の各項目も同じ
 
 `marks.json`

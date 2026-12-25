@@ -1,7 +1,7 @@
 use crate::{OutlineItem, PageSize, PdfError, TextChar, ViewRect, page::plain_text};
 use futures_channel::oneshot;
 use papermagi_core::model::Rect;
-use pdfium_render::prelude::*;
+use pdfium_render::prelude::{PdfDestinationViewSettings as View, *};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -273,14 +273,23 @@ fn info(d: &PdfDocument) -> Result<DocumentInfo, PdfError> {
         if outline.len() >= 5000 {
             break;
         }
-        let page = b
-            .destination()
-            .and_then(|x| x.page_index().ok())
-            .map(|i| i as usize);
+        let destination = b.destination();
+        let page = destination.as_ref().and_then(|x| x.page_index().ok());
+        let page = page.map(|i| i as usize);
+        let at = destination.and_then(|x| x.view_settings().ok());
+        let y = at.and_then(|v| match v {
+            View::SpecificCoordinatesAndZoom(_, y, _)
+            | View::FitPageHorizontallyToWindow(y)
+            | View::FitBoundsHorizontallyToWindow(y) => y,
+            View::FitPageToRectangle(r) => Some(r.top()),
+            _ => None,
+        });
+        let size = page.and_then(|p| pages.get(p));
         outline.push(OutlineItem {
             title: b.title().unwrap_or_default(),
             page,
             depth,
+            y: y.zip(size).map(|(y, s)| s.point_to_view(0.0, y.value).1),
         });
         if let Some(n) = b.next_sibling() {
             stack.push((n, depth));

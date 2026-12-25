@@ -41,6 +41,9 @@ pub mod layout {
     pub fn marks() -> RelPath {
         path("marks.json".into())
     }
+    pub fn titles() -> RelPath {
+        path("titles.ja.json".into())
+    }
     pub fn settings() -> RelPath {
         path("settings.json".into())
     }
@@ -171,6 +174,13 @@ impl Repository {
     pub async fn marks(&self) -> Result<MarkSet> {
         Ok(self
             .read_json_opt(&layout::marks())
+            .await?
+            .unwrap_or_default())
+    }
+
+    pub async fn titles(&self) -> Result<TranslatedTitles> {
+        Ok(self
+            .read_json_opt(&layout::titles())
             .await?
             .unwrap_or_default())
     }

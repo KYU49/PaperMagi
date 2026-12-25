@@ -4,19 +4,20 @@
 //! 同期フォルダにDBを置かないのは、同期サービス越しに複数端末から開くと壊れるため。
 
 use crate::{
-    Error, Result, model::*, storage::FileMeta, storage::RelPath, sync::KnownFiles, text_index,
+    Error, Result, model::*, pdf::sha256_hex, storage::FileMeta, storage::RelPath,
+    sync::KnownFiles, text_index,
 };
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value as Sql};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::Path,
 };
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 /// テーブル定義を変えたら上げる。古いキャッシュは捨てて作り直す。
-const CACHE_VERSION: u32 = 8;
+const CACHE_VERSION: u32 = 9;
 
 /// 外部のAIエージェントも読むので、変更したら `agents_md` の説明も直す。
 pub const SCHEMA: &str = "
@@ -36,6 +37,7 @@ CREATE TABLE distinct_papers (paper_id TEXT NOT NULL, other_id TEXT NOT NULL, PR
 CREATE TABLE labels (id TEXT PRIMARY KEY, name TEXT NOT NULL, parent_id TEXT, path TEXT NOT NULL, sort_order REAL NOT NULL);
 CREATE TABLE paper_labels (paper_id TEXT NOT NULL, label_id TEXT NOT NULL, PRIMARY KEY (paper_id, label_id)) WITHOUT ROWID;
 CREATE INDEX paper_labels_label ON paper_labels(label_id);
+CREATE TABLE titles_ja (paper_id TEXT PRIMARY KEY, text TEXT NOT NULL, source_sha256 TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE marks (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_order REAL NOT NULL);
 CREATE TABLE paper_marks (paper_id TEXT NOT NULL, mark_id TEXT NOT NULL, PRIMARY KEY (paper_id, mark_id)) WITHOUT ROWID;
 CREATE INDEX paper_marks_mark ON paper_marks(mark_id);
@@ -259,6 +261,12 @@ impl Cache {
         Ok(out)
     }
 
+    pub fn revision(&self, path: &RelPath) -> Result<Option<String>> {
+        let sql = "SELECT revision FROM synced_files WHERE path = ?1";
+        let mut s = self.db.prepare_cached(sql)?;
+        Ok(s.query_row([path.as_str()], |r| r.get(0)).optional()?)
+    }
+
     pub fn mark_synced(&self, file: &FileMeta) -> Result<()> {
         self.db.execute(
             "INSERT OR REPLACE INTO synced_files VALUES (?1, ?2)",
@@ -300,6 +308,7 @@ impl Cache {
             .collect::<Vec<_>>()
             .join(", ");
         let keywords = b.keywords.join("; ");
+        let title_ja = self.translated_title(p)?;
         self.db
             .prepare_cached(
                 "INSERT INTO papers (id, title, authors, year, container_title, doi, pmid, abstract,
@@ -328,7 +337,7 @@ impl Cache {
                 p.memo(),
                 b.retraction.is_some(),
                 title_key(&b.title),
-                p.translated_title(),
+                title_ja,
             ])?;
         for (table, ids) in [
             ("paper_labels", &p.label_ids),
@@ -384,7 +393,7 @@ impl Cache {
             )?
             .execute(params![
                 row,
-                with(&b.title, p.translated_title()),
+                with(&b.title, title_ja.as_deref()),
                 text_index::index_text(&authors),
                 text_index::index_text(&journal),
                 with(
@@ -440,6 +449,50 @@ impl Cache {
         }
         self.db.execute("DELETE FROM papers WHERE id = ?1", [&id])?;
         Ok(())
+    }
+
+    /// 題名の訳文。原文が変わっていれば `None`。
+    pub fn translated_title(&self, p: &Paper) -> Result<Option<String>> {
+        let saved: Option<(String, String)> = self
+            .db
+            .prepare_cached("SELECT text, source_sha256 FROM titles_ja WHERE paper_id = ?1")?
+            .query_row([p.id.to_string()], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        Ok(saved
+            .filter(|(_, source)| *source == sha256_hex(p.biblio.title.as_bytes()))
+            .map(|(text, _)| text)
+            .or_else(|| p.translated_title().map(str::to_owned)))
+    }
+
+    /// 題名の訳文を入れ替え、変わった論文を返す。論文の行には、[`Self::upsert_paper`] で反映する。
+    pub fn set_titles(&self, set: &TranslatedTitles) -> Result<BTreeSet<Uuid>> {
+        let mut old: HashMap<String, (String, String)> = HashMap::new();
+        let mut s = self.db.prepare("SELECT * FROM titles_ja")?;
+        for row in s.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))? {
+            let (id, title) = row?;
+            old.insert(id, title);
+        }
+        let mut changed = BTreeSet::new();
+        for (id, t) in &set.titles {
+            let key = id.to_string();
+            if old
+                .remove(&key)
+                .is_some_and(|o| o.0 == t.text && o.1 == t.source_sha256)
+            {
+                continue;
+            }
+            self.db.execute(
+                "INSERT OR REPLACE INTO titles_ja VALUES (?1,?2,?3)",
+                [&key, &t.text, &t.source_sha256],
+            )?;
+            changed.insert(*id);
+        }
+        for key in old.keys() {
+            self.db
+                .execute("DELETE FROM titles_ja WHERE paper_id = ?1", [key])?;
+            changed.extend(Uuid::try_parse(key).ok());
+        }
+        Ok(changed)
     }
 
     pub fn set_labels(&self, set: &LabelSet) -> Result<()> {

@@ -137,11 +137,12 @@ private fun Body(p: Paper) {
     }
     for (f in p.files) {
         val role = tr(if (f.main) "paper.main" else "paper.supporting").takeIf { named }
-        FileLine(f.name, role, { Store.openPdf(p, f) }) {
+        val promote = { Store.change("make_main", "id" to p.id, "file" to f.id); Unit }.takeIf { !f.main }
+        FileLine(f.name, role, { Store.openPdf(p, f) }, promote) {
             askTrash(tr("paper.trash_title"), f.name) { Store.change("delete_file", "id" to p.id, "file" to f.id) }
         }
     }
-    for (f in p.others) FileLine(f.name, null, { Store.openAttachment(p.id, f) }) {
+    for (f in p.others) FileLine(f.name, null, { Store.openAttachment(p.id, f) }, null) {
         askTrash(tr("paper.trash_other_title"), f.name) {
             Store.change("delete_attachment", "id" to p.id, "file" to f.id)
         }
@@ -213,7 +214,13 @@ private fun askTrash(title: String, name: String, run: () -> Unit) {
 }
 
 @Composable
-private fun FileLine(name: String, role: String?, onClick: () -> Unit, onTrash: () -> Unit) = Box(Modifier.padding(bottom = 6.dp)) {
+private fun FileLine(
+    name: String,
+    role: String?,
+    onClick: () -> Unit,
+    onMain: (() -> Unit)?,
+    onTrash: () -> Unit,
+) = Box(Modifier.padding(bottom = 6.dp)) {
     var menu by remember { mutableStateOf(false) }
     Choice(
         Modifier.background(Hover, RoundedCornerShape(8.dp)),
@@ -226,6 +233,12 @@ private fun FileLine(name: String, role: String?, onClick: () -> Unit, onTrash: 
         Text(name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
     DropdownMenu(menu, { menu = false }) {
+        onMain?.let {
+            Item(tr("paper.make_main")) {
+                menu = false
+                it()
+            }
+        }
         Item(tr("paper.trash_file")) {
             menu = false
             onTrash()

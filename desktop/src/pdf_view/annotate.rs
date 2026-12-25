@@ -32,6 +32,8 @@ pub enum PdfEvent {
     Notes(AnnotationSet),
     /// PDFに書き込めなかった理由。
     Failed(SharedString),
+    /// メモのある注釈を押した。
+    Picked,
     /// 注釈を削除しようとしている。確認してから [`PdfView::delete`] を呼ぶ。
     Delete(String),
 }
@@ -122,6 +124,12 @@ impl Annotating {
             || self.writing
             || self.drag.is_some()
             || self.editor.is_some()
+    }
+
+    /// 選んでいる注釈。ページの印と右の文を、対応が分かるように目立たせる。
+    pub(super) fn active(&self) -> Option<&str> {
+        let editing = self.editor.as_ref().map(|e| e.id.as_str());
+        editing.or(self.menu.as_deref())
     }
 
     /// 別のPDFを表示するとき。論文の注釈だけは、読み直すまで残しておく。
@@ -763,7 +771,11 @@ impl PdfView {
             Some(Drag::Text { .. } | Drag::Pan { .. }) if self.ann.selection.is_none() => {
                 // 動かさずに離したので、クリックとみなす
                 let spot = at.and_then(|p| self.locate(p));
-                self.ann.menu = spot.and_then(|s| self.note_at(s)).map(|a| a.id.clone());
+                let picked = spot.and_then(|s| self.note_at(s));
+                if picked.is_some_and(|a| !a.note.trim().is_empty()) {
+                    cx.emit(PdfEvent::Picked);
+                }
+                self.ann.menu = picked.map(|a| a.id.clone());
             }
             Some(drag @ Drag::Area { from, to }) => {
                 let big = (from.x - to.x).abs() > 5.0 && (from.y - to.y).abs() > 5.0;
@@ -822,7 +834,7 @@ impl PdfView {
     }
 
     /// ページの上に重ねる、選択範囲、囲み、ピン。
-    pub(super) fn render_marks(&self, page: usize) -> Vec<AnyElement> {
+    pub(super) fn render_marks(&self, page: usize, cx: &App) -> Vec<AnyElement> {
         let Some(size) = self.doc.as_ref().and_then(|d| d.info.pages.get(page)) else {
             return vec![];
         };
@@ -855,6 +867,25 @@ impl PdfView {
                         .bg(color),
                 ),
             }
+        }
+        let picked = self.ann.active().and_then(|id| self.note(id));
+        if let Some(a) = picked.filter(|a| a.page as usize == page + 1) {
+            let rects: Vec<ViewRect> = match &a.kind {
+                AnnotationKind::Highlight { quads, .. } => {
+                    quads.iter().map(|q| size.rect_to_view(q)).collect()
+                }
+                AnnotationKind::Area { rect } => vec![size.rect_to_view(rect)],
+                AnnotationKind::Pin { x, y } => vec![pin_rect(size.point_to_view(*x, *y))],
+            };
+            let around = |r: ViewRect| ViewRect {
+                x: r.x - 3.0 / s,
+                y: r.y - 3.0 / s,
+                width: r.width + 6.0 / s,
+                height: r.height + 6.0 / s,
+            };
+            let color = cx.theme().drag_border;
+            let frame = |r| boxed(around(r)).border_2().border_color(color).rounded_sm();
+            out.extend(rects.into_iter().map(frame));
         }
         if let Some(sel) = self.ann.selection.as_ref().filter(|x| x.page == page) {
             let color = theme::color(theme::SELECTION).opacity(0.3);
@@ -1017,12 +1048,19 @@ impl PdfView {
                 )
                 .into_any_element();
         }
-        let hover = cx.theme().border;
+        let (hover, picked) = (cx.theme().border, cx.theme().sidebar_accent);
+        let on = self.ann.active() == Some(&id);
         div()
             .id(SharedString::from(id.clone()))
+            // 色を付けても文字がずれないように、外側に広げる
+            .mx(px(-6.))
+            .px(px(6.))
             .rounded(cx.theme().radius)
             .cursor_pointer()
-            .hover(move |s| s.bg(hover))
+            .map(|d| match on {
+                true => d.bg(picked),
+                false => d.hover(move |s| s.bg(hover)),
+            })
             .child(div().text_size(px(14.)).child(a.note.clone()))
             .child(
                 div()

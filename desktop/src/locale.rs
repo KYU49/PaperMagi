@@ -57,10 +57,19 @@ pub fn short_date(at: DateTime<Local>) -> SharedString {
     }
 }
 
-/// キャッシュにある日時（UTCの文字列）から。
-pub fn short_date_from(s: &str) -> SharedString {
-    DateTime::parse_from_rfc3339(s)
-        .map_or_else(|_| "".into(), |d| short_date(d.with_timezone(&Local)))
+/// 今日なら、時刻も出す。
+pub fn short_time(at: DateTime<Local>) -> SharedString {
+    if at.date_naive() == Local::now().date_naive() {
+        format!("{} {}", tr!("date.today"), at.format("%H:%M")).into()
+    } else {
+        short_date(at)
+    }
+}
+
+/// キャッシュにある日時（UTCの文字列）。
+pub fn parse(s: &str) -> Option<DateTime<Local>> {
+    let at = DateTime::parse_from_rfc3339(s).ok()?;
+    Some(at.with_timezone(&Local))
 }
 
 #[cfg(test)]

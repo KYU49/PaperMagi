@@ -37,6 +37,14 @@ export function tr(key: string, values: Record<string, unknown> = {}): string {
   return text.replace(/%\{(\w+)\}/g, (_, k: string) => String(values[k] ?? ""));
 }
 
+/** 今日なら、時刻も出す。 */
+export function shortTime(at: string | null | undefined): string {
+  const d = new Date(at ?? "");
+  if (d.toDateString() !== new Date().toDateString()) return shortDate(at);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${tr("date.today")} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
 /** 一覧に出す短い日付。 */
 export function shortDate(at: string | null | undefined): string {
   const d = new Date(at ?? "");

@@ -10,11 +10,32 @@ use papermagi_core::{
     chat::{self, Delta, Finish, Message, Role},
     repository::layout,
 };
+use std::cell::Cell;
 
 /// 回答に使うトークン数。考えてから答えるモデルは、考えた分も使う。
 const ANSWER: usize = 8192;
 /// 最後の回答から、モデルを止めてメモリを空けるまでの時間。
-const IDLE: Duration = Duration::from_secs(5 * 60);
+/// 長く残すと、ほかのアプリがグラフィックメモリを使えない。
+const IDLE: Duration = Duration::from_secs(2 * 60);
+
+/// 回答が届き始めるまでの段階。
+enum Step {
+    Loading,
+    Asked,
+    Got(Delta),
+}
+
+impl Step {
+    fn name(&self) -> Option<SharedString> {
+        Some(match self {
+            Self::Loading => tr!("ai.loading"),
+            Self::Asked => tr!("ai.waiting"),
+            Self::Got(Delta::Reading(100)) | Self::Got(Delta::Thinking) => tr!("ai.thinking"),
+            Self::Got(Delta::Reading(percent)) => tr!("ai.reading", percent = percent),
+            Self::Got(Delta::Text(_)) => return None,
+        })
+    }
+}
 
 struct Shown {
     message: Message,
@@ -35,8 +56,13 @@ impl Shown {
 pub(super) struct Chat {
     messages: Vec<Shown>,
     running: Option<Running>,
+    step: Option<SharedString>,
     error: Option<SharedString>,
     scroll: ScrollHandle,
+    /// 前に表示したときの位置。
+    last: Cell<Pixels>,
+    /// 上へ動かして読み返している。
+    away: Cell<bool>,
 }
 
 impl Chat {
@@ -45,9 +71,21 @@ impl Chat {
         messages.filter(|m| !m.text.is_empty()).collect()
     }
 
-    /// 一番下を見ているか。読み返しているときは、回答が届いても動かさない。
-    fn at_bottom(&self) -> bool {
-        self.scroll.max_offset().y + self.scroll.offset().y < px(40.)
+    /// 一番下を表示し続ける。読み返しているときは、回答が届いても動かさない。
+    ///
+    /// 回答の行数は、文字を加えた後、少し遅れて決まる。そのため、表示のたびに合わせる。
+    fn follow(&self) {
+        let y = self.scroll.offset().y;
+        let rest = self.scroll.max_offset().y + y;
+        let last = self.last.replace(y);
+        if y > last + px(1.) && rest > px(1.) {
+            self.away.set(true);
+        } else if y < last - px(1.) && rest < px(40.) {
+            self.away.set(false);
+        }
+        if !self.away.get() {
+            self.scroll.scroll_to_bottom();
+        }
     }
 }
 
@@ -75,7 +113,6 @@ impl Workspace {
                         messages,
                         ..Default::default()
                     };
-                    chat.scroll.scroll_to_bottom();
                     this.chats.insert(id, chat);
                 }
             },
@@ -120,7 +157,7 @@ impl Workspace {
             let role = Role::User;
             chat.messages.push(Shown::new(Message { role, text }, cx));
         }
-        chat.error = None;
+        (chat.error, chat.step) = (None, None);
         let messages = chat.to_save();
         let (config, files) = (self.config.ai.clone(), self.config.translate.clone());
         let local = self.chat_server.clone();
@@ -134,13 +171,15 @@ impl Workspace {
             let server = if config.local {
                 let asked: usize = messages.iter().map(|m| llama::tokens(&m.text)).sum();
                 let needed = llama::tokens(&instructions) + asked + ANSWER;
+                let _ = tx.send(Step::Loading);
                 local.ready(files, config.local_model, needed).await?
             } else {
                 ai::ready_server(config).await?
             };
+            let _ = tx.send(Step::Asked);
             server
                 .ask(&instructions, &messages, |d| {
-                    let _ = tx.send(d);
+                    let _ = tx.send(Step::Got(d));
                 })
                 .await
         });
@@ -152,12 +191,22 @@ impl Workspace {
                     .timer(Duration::from_millis(50))
                     .await;
                 let mut text = String::new();
+                let mut name = None;
                 let mut next = Some(first);
-                while let Some(d) = next {
-                    if let Delta::Text(t) = d {
+                while let Some(step) = next {
+                    name = step.name().or(name);
+                    if let Step::Got(Delta::Text(t)) = step {
                         text.push_str(&t);
                     }
                     next = rx.try_recv().ok();
+                }
+                if name.is_some() {
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(chat) = this.chats.get_mut(&id) {
+                            chat.step = name;
+                            cx.notify();
+                        }
+                    });
                 }
                 if !text.is_empty() {
                     let _ = this.update(cx, |this, cx| this.extend_answer(id, &text, cx));
@@ -176,7 +225,7 @@ impl Workspace {
         });
         if let Some(chat) = self.chats.get_mut(&id) {
             chat.running = Some(Running { abort, _task: task });
-            chat.scroll.scroll_to_bottom();
+            chat.away.set(false);
         }
         self.save_chat(id, cx);
         cx.notify();
@@ -187,7 +236,6 @@ impl Workspace {
         let Some(chat) = self.chats.get_mut(&id) else {
             return;
         };
-        let follow = chat.at_bottom();
         match chat.messages.last_mut() {
             Some(Shown {
                 message,
@@ -204,9 +252,6 @@ impl Workspace {
                 chat.messages.push(Shown::new(message, cx));
             }
         }
-        if follow {
-            chat.scroll.scroll_to_bottom();
-        }
         cx.notify();
     }
 
@@ -218,9 +263,6 @@ impl Workspace {
                 cx.background_executor().timer(IDLE).await;
                 let _ = this.update(cx, |this, _| this.chat_server.stop());
             }));
-            if chat.at_bottom() {
-                chat.scroll.scroll_to_bottom();
-            }
             self.save_chat(id, cx);
             cx.notify();
         }
@@ -329,6 +371,7 @@ impl Workspace {
                     )
                 })
         });
+        chat.follow();
         let suggestions = chat.messages.is_empty().then(|| {
             let list = [
                 tr!("ai.ask_summary"),
@@ -389,23 +432,29 @@ impl Workspace {
         base.child(header)
             .child(
                 div()
-                    .id("chat-messages")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&chat.scroll)
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .px_3()
-                    .pb_3()
-                    .children(suggestions)
-                    .children(messages)
-                    .when(waiting, |d| {
-                        d.child(div().text_color(muted).child(tr!("ai.waiting")))
-                    })
-                    .children(error)
-                    .children(retry)
+                    .child(
+                        div()
+                            .id("chat-messages")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&chat.scroll)
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .px_3()
+                            .pb_3()
+                            .children(suggestions)
+                            .children(messages)
+                            .when(waiting, |d| {
+                                let step = chat.step.clone().unwrap_or_else(|| tr!("ai.waiting"));
+                                d.child(div().text_color(muted).child(step))
+                            })
+                            .children(error)
+                            .children(retry),
+                    )
                     .vertical_scrollbar(&chat.scroll),
             )
             .child(

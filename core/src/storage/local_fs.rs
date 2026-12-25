@@ -80,16 +80,26 @@ pub struct Watcher {
     _inner: notify::RecommendedWatcher,
 }
 
-/// フォルダの中が変わるたびに `changed` を呼ぶ。自分の書き込みでも呼ばれる。
+/// フォルダの中が変わるたびに、変わったファイルを `changed` に渡す。自分の書き込みでも呼ばれる。
+/// どれが変わったか分からないときは `None` を渡す。
 ///
 /// ネットワーク上のフォルダなどでは監視できず、知らせが届かないこともある。定期的な確認も続けること。
-pub fn watch(folder: &Path, changed: impl Fn() + Send + 'static) -> Option<Watcher> {
+pub fn watch(folder: &Path, changed: impl Fn(Option<RelPath>) + Send + 'static) -> Option<Watcher> {
     use notify::Watcher as _;
+    let root = folder.to_path_buf();
+    let rel = move |p: &Path| {
+        let inside = p.strip_prefix(&root).ok()?.to_str()?;
+        RelPath::new(inside.replace('\\', "/")).ok()
+    };
     let mut watcher = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
         // 読んだだけの知らせは除く。同期のたびに自分で読むので、繰り返しになってしまう。
         // 知らせが多すぎて届かなかったときは、エラーになる
-        if e.map_or(true, |e| !e.kind.is_access()) {
-            changed();
+        match e {
+            Ok(e) if e.kind.is_access() => {}
+            Ok(e) if !e.paths.is_empty() && !e.need_rescan() => {
+                e.paths.iter().for_each(|p| changed(rel(p)));
+            }
+            _ => changed(None),
         }
     })
     .ok()?;

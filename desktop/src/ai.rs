@@ -74,7 +74,12 @@ pub async fn server(ai: AiConfig, typed: Option<String>) -> Result<Server> {
         None => secrets::get(url.clone()).await?,
     };
     let model = ai.model;
-    Ok(Server { url, model, key })
+    Ok(Server {
+        url,
+        model,
+        key,
+        progress: false,
+    })
 }
 
 /// 質問に使う接続先。モデルを選んでいなければ、使えるものを1つ選ぶ。

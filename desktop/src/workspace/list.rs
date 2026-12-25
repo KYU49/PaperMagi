@@ -297,8 +297,10 @@ impl Workspace {
                     .child(two_lines().child(r.container_title.unwrap_or_default())),
             )
             .when(!self.narrow, |d| {
-                let read = r.last_read_at.as_deref().map(locale::short_date_from);
-                d.child(self.cell(5).child(locale::short_date_from(&r.added_at)))
+                let added = locale::parse(&r.added_at).map(locale::short_date);
+                let read = r.last_read_at.as_deref().and_then(locale::parse);
+                let read = read.map(locale::short_time);
+                d.child(self.cell(5).child(added.unwrap_or_default()))
                     .child(self.cell(6).child(read.unwrap_or_default()))
             })
             .into_any_element()

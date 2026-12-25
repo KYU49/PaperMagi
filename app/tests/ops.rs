@@ -95,6 +95,12 @@ async fn a_paper_from_import_to_highlight() {
     });
     assert!(!run(&app, search).await.as_array().unwrap().is_empty());
 
+    let title = lines[0].clone();
+    let heading = json!({ "op": "heading", "doc": doc, "title": text, "page": 0, "y": title[1] });
+    assert!(!run(&app, heading).await.as_array().unwrap().is_empty());
+    let cited = run(&app, json!({ "op": "references", "doc": doc })).await;
+    assert!(cited.is_array(), "{cited}");
+
     let now = "2026-12-25T00:00:00Z";
     let note = json!({
         "id": "n1", "file_id": file, "page": 1, "color": "#ffd400", "storage": "overlay",

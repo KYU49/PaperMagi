@@ -60,6 +60,11 @@ object Prefs {
         get() = text("citation_style") ?: "american-chemical-society"
         set(v) = put("citation_style", v)
 
+    /** 前に見ていた画面。 */
+    var lastView: JSONObject?
+        get() = text("last_view")?.let { runCatching { JSONObject(it) }.getOrNull() }
+        set(v) = put("last_view", v?.toString())
+
     /** 最後に開いた保存先。 */
     var place: Place?
         get() = text("place")?.let { text ->

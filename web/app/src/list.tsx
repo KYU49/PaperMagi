@@ -6,7 +6,7 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Row, SortKey } from "./api";
 import { save, stored } from "./config";
 import { Detail } from "./detail";
-import { shortDate, tr } from "./i18n";
+import { shortDate, shortTime, tr } from "./i18n";
 import {
   change,
   chooseFiles,
@@ -268,7 +268,7 @@ function PaperRow({ row }: { row: Row }) {
         <div class="two-lines">{row.container_title}</div>
       </Cell>
       <Cell column={3}>{shortDate(row.added_at)}</Cell>
-      <Cell column={4}>{shortDate(row.last_read_at)}</Cell>
+      <Cell column={4}>{shortTime(row.last_read_at)}</Cell>
     </div>
   );
 }

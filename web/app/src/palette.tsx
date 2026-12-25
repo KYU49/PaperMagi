@@ -74,9 +74,8 @@ function commands(): Item[] {
       const name = reader.showTranslation.value ? tr("translate.original") : tr("translate.show");
       out.push(item("translate", name, () => reader.toggleTranslation()));
     }
-    if (reader.outline.value.length) {
-      const toggle = () => (reader.showOutline.value = !reader.showOutline.value);
-      out.push(item("list", tr("reader.outline"), toggle));
+    if (reader.pdf.value) {
+      out.push(item("list", tr("reader.outline"), () => reader.toggleOutline()));
     }
     out.push(
       item("highlighter", tr("reader.notes"), () => (side.value = "notes")),

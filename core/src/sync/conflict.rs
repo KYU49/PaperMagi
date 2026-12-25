@@ -42,6 +42,7 @@ pub fn classify(path: &RelPath) -> PathKind {
             for (prefix, original, cached) in [
                 ("labels", layout::labels(), true),
                 ("marks", layout::marks(), true),
+                ("titles.ja", layout::titles(), true),
                 // 設定はキャッシュに入れず、使うときに読む
                 ("settings", layout::settings(), false),
             ] {
@@ -152,6 +153,18 @@ pub fn merge_marks(a: MarkSet, b: MarkSet) -> MarkSet {
     }
 }
 
+/// 両方の訳文を残す。同じ論文なら、どの端末でも同じ方を選ぶ。
+pub fn merge_titles(mut a: TranslatedTitles, b: TranslatedTitles) -> TranslatedTitles {
+    let key = |t: &Translated| (t.source_sha256.clone(), t.text.clone());
+    for (id, title) in b.titles {
+        match a.titles.get(&id) {
+            Some(old) if key(old) >= key(&title) => {}
+            _ => drop(a.titles.insert(id, title)),
+        }
+    }
+    a
+}
+
 pub fn merge_settings(a: SharedSettings, b: SharedSettings) -> SharedSettings {
     newer(a, b, |s| s.updated_at).0
 }
@@ -184,6 +197,7 @@ pub async fn resolve(repo: &Repository, c: &ConflictCopy) -> Result<()> {
         layout::ANNOTATIONS => merge_into(repo, c, merge_annotations).await?,
         _ if c.original == layout::settings() => merge_into(repo, c, merge_settings).await?,
         _ if c.original == layout::marks() => merge_into(repo, c, merge_marks).await?,
+        _ if c.original == layout::titles() => merge_into(repo, c, merge_titles).await?,
         _ => merge_into(repo, c, merge_labels).await?,
     }
     let raw = repo.storage().read(&c.copy).await?;
@@ -243,6 +257,13 @@ mod tests {
             }
         );
         assert_eq!(kind("marks.json".into()), PathKind::Data);
+        assert_eq!(kind("titles.ja.json".into()), PathKind::Data);
+        assert_eq!(
+            kind("titles.ja (1).json".into()),
+            PathKind::ConflictCopy {
+                original: layout::titles()
+            }
+        );
         assert_eq!(kind("settings.json".into()), PathKind::Other);
         assert_eq!(kind("papers/memo.json".into()), PathKind::Other);
         assert_eq!(kind(format!("texts/{ID}.{ID}.txt")), PathKind::Data);

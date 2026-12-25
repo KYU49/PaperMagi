@@ -269,6 +269,36 @@ impl Workspace {
         );
     }
 
+    /// 補足のPDFと、今の本文を入れ替える。
+    fn make_main(&mut self, paper: Uuid, file: Uuid, cx: &mut Context<Self>) {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        let view = self.tabs.iter().find(|t| t.paper_id == paper);
+        // 名前を変える前に、書きかけの注釈を書き込む
+        let write = view.and_then(|t| t.view.update(cx, |v, _| v.pending_write()));
+        self.run(
+            async move {
+                if let Some(write) = write {
+                    write.await;
+                }
+                s.library.make_main(paper, file).await
+            },
+            move |this, result, cx| {
+                match result {
+                    Ok(p) => {
+                        if let Some(t) = this.tabs.iter().find(|t| t.paper_id == paper) {
+                            t.view.update(cx, |v, cx| v.set_roles(&p, cx));
+                        }
+                    }
+                    Err(e) => this.fail(e, cx),
+                }
+                this.reload(cx);
+            },
+            cx,
+        );
+    }
+
     // ---- 他のアプリで開く ----
 
     fn open_attachment(&mut self, file: Attachment, cx: &mut Context<Self>) {
@@ -315,6 +345,10 @@ impl Workspace {
             Item::Pdf(_) => tr!("paper.open_default"),
             Item::Other(_) => tr!("paper.open"),
         };
+        let supporting = match &file {
+            Item::Pdf(f) if f.role == FileRole::Supporting => Some(f.id),
+            _ => None,
+        };
         let openable = local || matches!(file, Item::Other(_));
         let menu =
             ui::popup(cx)
@@ -341,6 +375,16 @@ impl Workspace {
                             this.reveal_item(reveal.clone(), cx);
                         }),
                     ))
+                })
+                .when_some(supporting, |menu, id| {
+                    menu.child(
+                        ui::menu_item("make-main", tr!("paper.make_main"), cx).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.file_menu = None;
+                                this.make_main(paper, id, cx);
+                            }),
+                        ),
+                    )
                 })
                 .when(openable, |menu| menu.child(ui::divider(cx)))
                 .child(

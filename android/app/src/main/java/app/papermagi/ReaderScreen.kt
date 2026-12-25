@@ -9,8 +9,10 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.splineBasedDecay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -35,6 +37,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -152,7 +155,7 @@ private fun TopBar(reader: Reader, search: () -> Unit, show: (Sheet) -> Unit) = 
     PicButton(R.drawable.ic_area, tr("reader.tool_area"), on = reader.tool == Tool.Area) { pick(Tool.Area) }
     PicButton(R.drawable.ic_note, tr("reader.tool_note"), on = reader.tool == Tool.Pin) { pick(Tool.Pin) }
     PicButton(R.drawable.ic_search, tr("reader.search"), onClick = search)
-    if (reader.outline.isNotEmpty()) PicButton(R.drawable.ic_list, tr("reader.outline")) { show(Sheet.Outline) }
+    PicButton(R.drawable.ic_list, tr("reader.outline")) { show(Sheet.Outline) }
     PicButton(R.drawable.ic_notes, tr("reader.notes")) { show(Sheet.Notes) }
 }
 
@@ -207,10 +210,10 @@ private fun NoteList(reader: Reader, close: () -> Unit) = ModalBottomSheet(close
             FieldTitle(tr("reader.notes"))
         }
         if (notes.isEmpty()) item { Text(tr("android.no_notes"), color = Muted) }
-        items(notes, { it.first.id }) { (a, y) ->
+        items(notes, { it.first.id }) { (a, _) ->
             NoteLine(a) {
                 close()
-                reader.goTo(a.page - 1, y)
+                reader.show(a)
             }
         }
     }
@@ -219,14 +222,35 @@ private fun NoteList(reader: Reader, close: () -> Unit) = ModalBottomSheet(close
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun OutlineList(reader: Reader, close: () -> Unit) = ModalBottomSheet(close, containerColor = Popover) {
-    LazyColumn(Modifier.padding(horizontal = 10.dp)) {
-        items(reader.outline) { o ->
+    val outlined = reader.outline.isNotEmpty()
+    var cited by remember { mutableStateOf(!outlined) }
+    LaunchedEffect(cited) { if (cited) reader.loadReferences() }
+    Row(Modifier.padding(horizontal = 14.dp), Arrangement.spacedBy(8.dp)) {
+        if (outlined) FilterChip(!cited, { cited = false }, { Text(tr("reader.outline")) })
+        FilterChip(cited, { cited = true }, { Text(tr("reader.references")) })
+    }
+    LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+        if (!cited) items(reader.outline) { o ->
             Choice(Modifier.padding(start = 14.dp * o.depth), onClick = {
                 close()
-                o.page?.let { reader.goTo(it) }
+                reader.goTo(o)
             }) {
                 Text(o.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 o.page?.let { Text("${it + 1}", color = Muted, style = MaterialTheme.typography.bodySmall) }
+            }
+        } else {
+            val found = reader.references
+            if (found.isNullOrEmpty()) item {
+                val text = tr(if (found == null) "reader.loading" else "reader.no_references")
+                Text(text, Modifier.padding(14.dp), color = Muted)
+            } else items(found) { r ->
+                Choice(onClick = {
+                    close()
+                    reader.flashAt(r.page, r.boxes)
+                }) {
+                    r.label?.let { Text(it, Modifier.align(Alignment.Top), color = Muted) }
+                    Text(r.text, Modifier.weight(1f), maxLines = 4, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
@@ -304,6 +328,17 @@ private fun Pages(reader: Reader) {
         TranslationWriter(font ?: Typeface.DEFAULT)
     }
     val description = tr("reader.tool_text")
+    val accent = Accent
+    val blink = remember(reader) { Animatable(0f) }
+    LaunchedEffect(reader.flash) {
+        blink.snapTo(0f)
+        if (reader.flash == null) return@LaunchedEffect
+        repeat(3) {
+            blink.animateTo(0.35f, tween(300))
+            blink.animateTo(0f, tween(300))
+        }
+        reader.flash = null
+    }
     Canvas(
         Modifier.fillMaxSize().onSizeChanged { size = it }.semantics { contentDescription = description }
             .pointerInput(reader) { awaitEachGesture { with(touch) { gesture() } } },
@@ -348,6 +383,15 @@ private fun Pages(reader: Reader) {
                 for ((n, p) in t.paragraphs.withIndex()) if (reader.translates(n)) for (part in p.parts) {
                     if (part.page == i + 1) with(writer) { write(page.toView(part.rect), part.text, p, t.heading, at, s) }
                 }
+            }
+            fun DrawScope.frame(r: RectF, room: Float, draw: (Offset, Size) -> Unit) =
+                draw(at + Offset(r.left * s - room, r.top * s - room), Size(r.width() * s + room * 2, r.height() * s + room * 2))
+            // 内容を出している注釈
+            reader.opened?.let(reader::note)?.takeIf { it.page == i + 1 && !it.deleted }?.let { a ->
+                for (r in page.boxes(a)) frame(r, 2.dp.toPx()) { o, size -> drawRect(accent, o, size, style = Stroke(2.dp.toPx())) }
+            }
+            reader.flash?.takeIf { it.page == i }?.let { f ->
+                for (r in f.boxes) frame(r, 3.dp.toPx()) { o, size -> drawRect(accent, o, size, blink.value) }
             }
             for ((n, h) in reader.hits.withIndex()) if (h.first == i) for (r in h.second) {
                 fill(r, if (n == reader.hit) Color(0x80FF8C00) else Color(0x66FFE600))

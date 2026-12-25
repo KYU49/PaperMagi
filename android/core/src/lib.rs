@@ -220,7 +220,7 @@ impl Core {
         let items = self.reader.outline(handle)?;
         let items = items
             .iter()
-            .map(|i| json!({ "title": i.title, "page": i.page, "depth": i.depth }));
+            .map(|i| json!({ "title": i.title, "page": i.page, "y": i.y, "depth": i.depth }));
         Ok(items.collect::<serde_json::Value>().to_string())
     }
 

@@ -120,7 +120,24 @@ class Paragraph(j: JSONObject) {
 /** これより大きい文字は、見出しとみなす。 */
 class Translated(val paragraphs: List<Paragraph>, val heading: Float)
 
-data class OutlineItem(val title: String, val page: Int?, val depth: Int)
+data class OutlineItem(val title: String, val page: Int?, /** 表示用の座標。 */ val y: Double?, val depth: Int)
+
+/** 引用文献の1件。 */
+class Reference(j: JSONObject) {
+    val label: String? = j.text("label")?.ifEmpty { null }
+    val text: String = j.getString("text")
+    val page = j.getInt("page")
+    val boxes = j.getJSONArray("boxes").rects()
+}
+
+/** 点滅させる範囲。同じ場所でも、移動するたびに作り直す。 */
+class Flash(val page: Int, val boxes: List<RectF>)
+
+/** `[x, y, 幅, 高さ]` の並び。 */
+private fun JSONArray.rects() = List(length()) { i ->
+    val (x, y, w, h) = getJSONArray(i).floats()
+    RectF(x, y, x + w, y + h)
+}
 
 /** ページ上の位置（表示用の座標、pt）。 */
 data class Spot(val page: Int, val x: Float, val y: Float)
@@ -136,6 +153,10 @@ class Reader(val paper: String, val file: PaperFile) {
         private set
     var outline by mutableStateOf(listOf<OutlineItem>())
         private set
+    /** `null` は、まだ調べていない。 */
+    var references by mutableStateOf<List<Reference>?>(null)
+        private set
+    var flash by mutableStateOf<Flash?>(null)
     private var all by mutableStateOf(listOf<Note>())
     /** 今表示しているPDFの、削除されていない注釈。 */
     val notes by derivedStateOf { all.filter { !it.deleted && it.file == file.id } }
@@ -191,7 +212,12 @@ class Reader(val paper: String, val file: PaperFile) {
             }
             accept(o)
             val items = withContext(Dispatchers.Default) { parse(Store.core!!.outline(o.handle.toUInt())) }
-            outline = (items as JSONArray).map { OutlineItem(it.getString("title"), it.int("page"), it.getInt("depth")) }
+            outline = (items as JSONArray).map { 
+                OutlineItem(
+                    it.getString("title"), it.int("page"),
+                    if (it.isNull("y")) null else it.getDouble("y"), it.getInt("depth"),
+                )
+             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -297,7 +323,7 @@ class Reader(val paper: String, val file: PaperFile) {
         moveTo(left, pageTop(at.page.coerceIn(0, pdf!!.pages.lastIndex)) + at.y * scale)
         val a = target?.takeIf { it.page in 1..pdf!!.pages.size } ?: return
         target = null
-        goTo(a.page - 1, pdf!!.pages[a.page - 1].boxes(a).firstOrNull()?.top ?: 0f)
+        show(a)
     }
 
     private fun moveTo(x: Float, y: Float) {
@@ -335,6 +361,35 @@ class Reader(val paper: String, val file: PaperFile) {
         val last = pdf?.pages?.lastIndex ?: return
         val p = page.coerceIn(0, last)
         moveTo(left, pageTop(p) + y * scale - if (y > 0) viewHeight / 3 else 0f)
+    }
+
+    /** 移動して、点滅させる。 */
+    fun flashAt(page: Int, boxes: List<RectF>) {
+        goTo(page, boxes.firstOrNull()?.top ?: 0f)
+        if (boxes.isNotEmpty()) flash = Flash(page, boxes)
+    }
+
+    fun show(a: Note) {
+        val size = pdf?.pages?.getOrNull(a.page - 1) ?: return
+        flashAt(a.page - 1, size.boxes(a))
+    }
+
+    /** 目次の見出しに移動する。 */
+    fun goTo(item: OutlineItem) {
+        val (pdf, page) = (pdf ?: return) to (item.page ?: return)
+        // 見出しの文字を探す間に、先に移動しておく
+        goTo(page, item.y?.toFloat() ?: 0f)
+        Store.launch {
+            val found = Store.run("heading", "doc" to pdf.doc, "title" to item.title, "page" to page, "y" to item.y)
+            val boxes = (found as JSONArray).rects()
+            if (boxes.isNotEmpty()) flashAt(page, boxes)
+        }
+    }
+
+    suspend fun loadReferences() {
+        val pdf = pdf ?: return
+        if (references != null) return
+        Store.attempt { references = (Store.run("references", "doc" to pdf.doc) as JSONArray).map(::Reference) }
     }
 
     /** 見えているページ。 */
@@ -485,7 +540,7 @@ class Reader(val paper: String, val file: PaperFile) {
                     ) as JSONArray
                     if (found.length() == 0) continue
                     val first = hits.size
-                    hits = hits + List(found.length()) { page to rects(found.getJSONArray(it)) }
+                    hits = hits + List(found.length()) { page to found.getJSONArray(it).rects() }
                     // 今読んでいるページ以降で、最初に見つかった箇所へ移動する
                     if (!jumped && page >= origin) {
                         jumped = true
@@ -568,13 +623,8 @@ class Reader(val paper: String, val file: PaperFile) {
         ends = null
     }
 
-    private fun rects(a: JSONArray) = List(a.length()) { i ->
-        val (x, y, w, h) = a.getJSONArray(i).floats()
-        RectF(x, y, x + w, y + h)
-    }
-
     private fun selected(page: Int, r: Any?): Selection? {
-        val rects = rects((r as? JSONObject)?.getJSONArray("rects") ?: return null)
+        val rects = ((r as? JSONObject)?.getJSONArray("rects") ?: return null).rects()
         return if (rects.isEmpty()) null else Selection(page, r.getString("text"), rects)
     }
 

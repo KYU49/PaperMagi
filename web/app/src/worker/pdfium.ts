@@ -218,6 +218,20 @@ export class Pdfium {
     });
   }
 
+  /** 目次の移動先の、ページの中での高さ。 */
+  private height(number: number, page: number, dest: number): number | null {
+    // XYZ、FitH、FitR、FitBH。ほかは高さが決まっていない
+    const PLACES: Record<number, number> = { 1: 1, 3: 0, 5: 3, 7: 0 };
+    const top = this.using(4 + 4 * 4, (at) => {
+      const place = PLACES[this.lib.FPDFDest_GetView(dest, at, at + 4)];
+      const count = this.lib.pdfium.getValue(at, "i32");
+      return place < count ? this.float(at + 4 + place * 4) : null;
+    });
+    const [f, g] = this.get(number).sizes.subarray(page * 8 + 6, page * 8 + 8);
+    // 0は、決まっていないという意味で使われている
+    return top ? f * top + g : null;
+  }
+
   outline(number: number): OutlineItem[] {
     const { doc } = this.get(number);
     const out: OutlineItem[] = [];
@@ -236,7 +250,10 @@ export class Pdfium {
         const action = dest ? 0 : this.lib.FPDFBookmark_GetAction(item);
         if (action) dest = this.lib.FPDFAction_GetDest(doc, action);
         const page = dest ? this.lib.FPDFDest_GetDestPageIndex(doc, dest) : -1;
-        if (title.trim()) out.push({ title: title.trim(), page: page < 0 ? null : page, depth });
+        if (title.trim()) {
+          const y = page < 0 ? null : this.height(number, page, dest);
+          out.push({ title: title.trim(), page: page < 0 ? null : page, depth, y });
+        }
         walk(item, depth + 1);
         item = this.lib.FPDFBookmark_GetNextSibling(doc, item);
       }

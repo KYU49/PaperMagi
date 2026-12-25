@@ -68,7 +68,7 @@ body {
   overflow: hidden;
   background: var(--base);
   color: var(--ink);
-  font: 400 13px/1.55 "Zen Kaku Gothic New", system-ui, sans-serif;
+  font: 400 13px/1.55 "BIZ UDPGothic", "Zen Kaku Gothic New", system-ui, sans-serif;
 }
 
 /* 日本語の漢字の字形で出ないように、言語に合う書体にする */
@@ -939,6 +939,12 @@ main {
   white-space: nowrap;
 }
 
+/* 「今日 14:05」が入りきらなければ、時刻を2行目に出す */
+.paper .cell.date {
+  white-space: normal;
+  word-break: keep-all;
+}
+
 .table {
   container-type: inline-size;
 }
@@ -1219,12 +1225,49 @@ main {
 }
 
 .outline {
+  display: flex;
   flex: none;
-  overflow-y: auto;
-  width: 224px;
-  padding: 8px;
+  flex-direction: column;
+  width: 280px;
   border-right: 1px solid var(--line);
   background: var(--side);
+}
+
+.outline-tabs {
+  display: flex;
+  flex: none;
+  padding: 0 4px;
+}
+
+.outline-list {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+  padding: 0 8px 8px;
+}
+
+.outline-list .empty {
+  padding: 8px;
+}
+
+.choice.reference {
+  align-items: flex-start;
+  gap: 4px;
+  height: auto;
+  padding: 4px 8px;
+}
+
+.reference .number {
+  flex: none;
+  width: 24px;
+}
+
+.three-lines {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow-wrap: anywhere;
 }
 
 .pages {
@@ -1291,6 +1334,30 @@ main {
   background: var(--color);
 }
 
+/* 押した注釈 */
+.picked {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+
+/* 目次や引用文献から移動した先 */
+.flash {
+  margin: -2px -4px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  box-sizing: content-box;
+  background: var(--accent);
+  opacity: 0;
+  animation: flash 0.6s ease-in-out 3;
+}
+
+@keyframes flash {
+  50% {
+    opacity: 0.35;
+  }
+}
+
 .selected-text {
   background: rgb(36 104 204 / 30%);
 }
@@ -1340,6 +1407,11 @@ main {
   stroke: var(--leader);
 }
 
+.leader.on {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
 .note {
   position: absolute;
   cursor: auto;
@@ -1363,6 +1435,12 @@ main {
 
 .note-text:hover {
   background: var(--hover);
+}
+
+.note-text.on {
+  margin: 0 -6px;
+  padding: 0 6px;
+  background: var(--picked);
 }
 
 .note-editor textarea {
@@ -1413,13 +1491,13 @@ main {
 }
 
 .cite-preview {
-  font-family: "Times New Roman", "Zen Kaku Gothic New", serif;
+  font-family: "Times New Roman", "BIZ UDPGothic", "Zen Kaku Gothic New", serif;
   font-size: 15px;
   overflow-wrap: anywhere;
 }
 
 .cite-preview .field-title {
-  font: 700 13px/1.55 "Zen Kaku Gothic New", sans-serif;
+  font: 700 13px/1.55 "BIZ UDPGothic", "Zen Kaku Gothic New", sans-serif;
 }
 
 .cite-preview .field-title:first-child {

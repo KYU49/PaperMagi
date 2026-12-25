@@ -7,6 +7,7 @@ use crate::pdf::sha256_hex;
 use chrono::{DateTime, Duration, SubsecRound, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// 同期フォルダ内のJSONの形式。互換性のない変更をしたときだけ上げる。
@@ -52,7 +53,8 @@ pub struct Paper {
     /// PDF以外のファイル。古い版が読めなくならないように、`files` とは分けている。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
-    /// 題名の日本語訳。読むときは [`Paper::translated_title`] を使う。
+    /// 題名の日本語訳。今は [`TranslatedTitles`] に書く。ここにあるものは、前の版が書いたもの。
+    /// 読むときは `Library::paper` で読み、[`Paper::translated_title`] を使う。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_ja: Option<Translated>,
     /// 抄録の日本語訳。読むときは [`Paper::translated_abstract`] を使う。
@@ -161,9 +163,25 @@ impl Translated {
         }
     }
 
-    fn of(&self, source: &str) -> Option<&str> {
+    /// `source` の訳文。原文が変わっていれば `None`。
+    pub fn of(&self, source: &str) -> Option<&str> {
         (self.source_sha256 == sha256_hex(source.as_bytes())).then_some(&self.text)
     }
+}
+
+/// `titles.ja.json`。論文の題名の日本語訳。
+///
+/// 論文リストの題名はまとめて訳すので、論文ごとのJSONに入れると、訳すたびに何百ものファイルを
+/// 書き直すことになる。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TranslatedTitles {
+    #[serde(default)]
+    pub schema_version: u32,
+    /// 論文のIDごと。
+    #[serde(default)]
+    pub titles: BTreeMap<Uuid, Translated>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 /// 論文全体のメモ。手で書いた文章を失わないように、論文のほかの項目とは別に日時を持ち、

@@ -5,15 +5,19 @@ use crate::llama::{self, Llama};
 use papermagi_core::{
     chat::Server,
     download::Family,
-    model::FileRole,
+    model::{FileRole, Translated},
     translate::{self, Field, Paragraph, Translation, Translator},
 };
 use papermagi_pdf::paragraphs::paragraphs;
-use std::{collections::VecDeque, sync::Mutex};
+use std::{collections::VecDeque, sync::Mutex, time::Instant};
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
 
 /// 1段落ずつ訳すので、短くてよい。
 const CONTEXT: u32 = 8192;
+
+/// 題名の訳文をためておく数と時間。1件ずつ保存すると、ディスクと同期の負担が大きい。
+const TITLES_AT_ONCE: usize = 100;
+const TITLES_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -47,6 +51,19 @@ impl Job {
 
 type Queue = Arc<Mutex<VecDeque<Job>>>;
 
+/// 訳したが、まだ保存していない題名。
+type Titles = Arc<Mutex<Vec<(Uuid, Translated)>>>;
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+async fn save_titles(s: &Session, titles: &Titles) -> Result<(), String> {
+    let list = std::mem::take(&mut *lock(titles));
+    let saved = s.library.set_translated_titles(list).await;
+    saved.map_err(|e| e.to_string())
+}
+
 enum Event {
     /// 開いている論文と、見ているページ（1から）を尋ねる。
     Where(oneshot::Sender<Option<(Uuid, u32)>>),
@@ -68,6 +85,7 @@ struct Current {
 #[derive(Default)]
 pub(super) struct Jobs {
     queue: Queue,
+    unsaved: Titles,
     current: Option<Current>,
     /// 必要なファイルを探している間も `true`。
     active: bool,
@@ -94,7 +112,17 @@ impl Jobs {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<Job>> {
-        self.queue.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.queue)
+    }
+
+    /// まだ保存していない訳文を、一覧に入れる。
+    pub(super) fn fill_titles(&self, rows: &mut [PaperRow]) {
+        let unsaved = lock(&self.unsaved);
+        for (id, title) in unsaved.iter() {
+            if let Some(r) = rows.iter_mut().find(|r| r.id == *id) {
+                r.title_ja = title.of(&r.title).map(str::to_owned);
+            }
+        }
     }
 
     /// 左の欄に出す、進み具合。
@@ -163,7 +191,7 @@ async fn looking_at(tx: &UnboundedSender<Event>) -> Option<(Uuid, u32)> {
 /// 次に訳すもの。待たせている抄録、本文、題名の順。本文は、開いている論文を先にする。
 async fn next(queue: &Queue, tx: &UnboundedSender<Event>) -> Option<Job> {
     let open = looking_at(tx).await.map(|x| x.0);
-    let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
+    let mut queue = lock(queue);
     let find = |f: &dyn Fn(&Job) -> bool| queue.iter().position(f);
     let i = find(&|j| j.kind == ABSTRACT)
         .or_else(|| find(&|j| j.is_body() && Some(j.paper) == open))
@@ -172,14 +200,14 @@ async fn next(queue: &Queue, tx: &UnboundedSender<Event>) -> Option<Job> {
 }
 
 fn next_abstract(queue: &Queue) -> Option<Job> {
-    let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
+    let mut queue = lock(queue);
     let i = queue.iter().position(|j| j.kind == ABSTRACT)?;
     queue.remove(i)
 }
 
 /// 題名か抄録のうち、まだ訳していない外国語の原文。
 async fn untranslated(s: &Session, paper: Uuid, f: Field) -> Result<Option<String>, String> {
-    let paper = s.library.repository().paper(paper).await;
+    let paper = s.library.paper(paper).await;
     let paper = paper.map_err(|e| e.to_string())?;
     let source = f.source(&paper).filter(|t| translate::is_foreign(t));
     let source = source.filter(|_| f.translated(&paper).is_none());
@@ -188,6 +216,7 @@ async fn untranslated(s: &Session, paper: Uuid, f: Field) -> Result<Option<Strin
 
 /// 翻訳に使うモデル。
 struct Model {
+    titles: Titles,
     server: Server,
     family: Family,
     name: String,
@@ -213,11 +242,20 @@ impl Model {
             Err(t!("translate.failed").into_owned())
         } else {
             let text = lines.join("\n");
-            let saved = s
-                .library
-                .set_translated(job.paper, f, source, &text, &self.name);
-            let saved = saved.await.map_err(|e| e.to_string());
-            saved.map(|saved| saved.then_some(text))
+            match f {
+                Field::Title => {
+                    let title = Translated::new(source, &text, &self.name);
+                    lock(&self.titles).push((job.paper, title));
+                    Ok(Some(text))
+                }
+                Field::Abstract => {
+                    let saved = s
+                        .library
+                        .set_translated(job.paper, f, source, &text, &self.name);
+                    let saved = saved.await.map_err(|e| e.to_string());
+                    saved.map(|saved| saved.then_some(text))
+                }
+            }
         };
         let _ = tx.send(Event::Field(job, f, result));
         Ok(())
@@ -229,11 +267,18 @@ async fn work(
     s: Arc<Session>,
     (program, model, family): (PathBuf, PathBuf, Family),
     queue: Queue,
+    titles: Titles,
     tx: UnboundedSender<Event>,
 ) -> Result<(), String> {
+    let mut saved_at = Instant::now();
     let mut llama = None;
     let name = model.file_stem().unwrap_or_default().to_string_lossy();
     while let Some(job) = next(&queue, &tx).await {
+        let full = lock(&titles).len() >= TITLES_AT_ONCE || saved_at.elapsed() > TITLES_INTERVAL;
+        if full || !job.is_title() {
+            save_titles(&s, &titles).await?;
+            saved_at = Instant::now();
+        }
         // 訳すものがあると分かるまで、モデルを読み込まない
         let (body, field) = match job.kind {
             Kind::Body { again } => match prepare(&s, job, again).await {
@@ -261,6 +306,7 @@ async fn work(
         let model = Model {
             server: running.server.clone(),
             family,
+            titles: titles.clone(),
             name: name.to_string(),
         };
         llama = Some(running);
@@ -313,7 +359,7 @@ async fn work(
         };
         let _ = tx.send(Event::Finished(job, result));
     }
-    Ok(())
+    save_titles(&s, &titles).await
 }
 
 impl Workspace {
@@ -496,9 +542,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let work = self
-            .runtime
-            .spawn(work(s, files, self.jobs.queue.clone(), tx));
+        let (queue, titles) = (self.jobs.queue.clone(), self.jobs.unsaved.clone());
+        let work = self.runtime.spawn(work(s, files, queue, titles, tx));
         let abort = work.abort_handle();
         let task = cx.spawn(async move |this, cx| {
             while let Some(e) = rx.recv().await {
@@ -530,8 +575,29 @@ impl Workspace {
         self.jobs.running = Some(Running { abort, _task: task });
     }
 
+    /// アプリが終わる前に、訳した題名を保存する。
+    pub(super) fn save_titles_now(&self) {
+        if let Some(s) = &self.session {
+            let _ = self.runtime.block_on(save_titles(s, &self.jobs.unsaved));
+        }
+    }
+
     /// 翻訳をやめる。待っている論文も取りやめる。
     pub(super) fn stop_jobs(&mut self, cx: &mut Context<Self>) {
+        if !lock(&self.jobs.unsaved).is_empty()
+            && let Some(s) = self.session.clone()
+        {
+            let titles = self.jobs.unsaved.clone();
+            self.run(
+                async move { save_titles(&s, &titles).await },
+                |this, saved, cx| {
+                    if let Err(e) = saved {
+                        this.fail(e, cx);
+                    }
+                },
+                cx,
+            );
+        }
         self.jobs.lock().clear();
         (self.jobs.active, self.jobs.running) = (false, None);
         self.jobs.titles = (0, 0);

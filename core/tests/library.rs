@@ -964,6 +964,73 @@ async fn attachments_follow_the_paper() {
     );
 }
 
+/// 本文と補足を取り違えて追加したとき。
+#[tokio::test]
+async fn supporting_pdf_becomes_the_main_one() {
+    let storage = memory();
+    let lib = device(&storage).await;
+    let mut p = Paper::new(Biblio {
+        title: "Swapped".into(),
+        ..Default::default()
+    });
+    let mut file = |role, name: &str| {
+        let id = Uuid::now_v7();
+        p.files.push(PaperFile {
+            id,
+            role,
+            path: format!("pdfs/{name}.pdf"),
+            original_name: name.into(),
+            original_sha256: name.into(),
+            content_fingerprint: None,
+            page_count: Some(1),
+            protection: Protection::None,
+            added_at: now(),
+            deleted_at: None,
+            extra: Default::default(),
+        });
+        id
+    };
+    let (a, b) = (file(FileRole::Main, "a"), file(FileRole::Supporting, "b"));
+    let put = async |path: &RelPath, text: &str| {
+        storage.write_atomic(path, text.as_bytes()).await.unwrap();
+    };
+    put(&RelPath::new("pdfs/a.pdf").unwrap(), "PDF a").await;
+    put(&RelPath::new("pdfs/b.pdf").unwrap(), "PDF b").await;
+    put(&layout::text(p.id), "supplement words").await;
+    put(&layout::supporting_text(p.id, b), "article words").await;
+    let repo = lib.repository();
+    repo.write_json(&layout::paper(p.id), &p).await.unwrap();
+    lib.sync().await.unwrap();
+    lib.rename_all_pdfs(false).await.unwrap();
+    let before = repo.paper(p.id).await.unwrap();
+
+    let after = lib.make_main(p.id, b).await.unwrap();
+    assert_eq!(repo.paper(p.id).await.unwrap(), after);
+    let role = |id| after.files.iter().find(|f| f.id == id).unwrap().role;
+    assert_eq!((role(a), role(b)), (FileRole::Supporting, FileRole::Main));
+    // 本文が先頭になり、名前も入れ替わる
+    assert_eq!(after.files[0].id, b);
+    for i in 0..2 {
+        assert_eq!(after.files[i].path, before.files[i].path);
+    }
+    let data = lib.read_pdf(&after.files[0]).await.unwrap().0;
+    assert_eq!(data, b"PDF b");
+    let text = async |path| repo.text(&path).await.unwrap();
+    assert_eq!(text(layout::text(p.id)).await.unwrap(), "article words");
+    let side = text(layout::supporting_text(p.id, a)).await;
+    assert_eq!(side.unwrap(), "supplement words");
+    assert_eq!(text(layout::supporting_text(p.id, b)).await, None);
+    for word in ["supplement", "article"] {
+        let query = ListQuery {
+            search: word.into(),
+            ..Default::default()
+        };
+        assert_eq!(lib.list(&query).unwrap().len(), 1, "{word}");
+    }
+    let report = lib.sync().await.unwrap();
+    assert_eq!((report.updated, report.removed), (0, 0));
+}
+
 #[tokio::test]
 async fn translated_titles_and_abstracts() {
     let storage = memory();
@@ -1003,6 +1070,24 @@ async fn translated_titles_and_abstracts() {
         "ほかの端末での変更を負かさない"
     );
     assert_eq!(now.translated_abstract(), Some("核酸を運ぶ。"));
+    assert_eq!(now.title_ja, None, "題名の訳は、論文のJSONに書かない");
+    let filled = lib.paper(p.id).await.unwrap();
+    assert_eq!(filled.translated_title(), Some("脂質ナノ粒子"));
+
+    // 自分が書いたものは、取り込み済みになっている
+    let titles = RelPath::new("titles.ja.json").unwrap();
+    for own in [&path, &titles] {
+        assert!(!lib.is_news(own).await, "{own}");
+    }
+    assert!(!lib.is_news(&RelPath::new("papers/.a.tmp").unwrap()).await);
+    // ほかの端末が訳した題名
+    let mut set = lib.repository().titles().await.unwrap();
+    let new = Translated::new("Lipid nanoparticles", "脂質のナノ粒子", "m");
+    set.titles.insert(p.id, new);
+    lib.repository().write_json(&titles, &set).await.unwrap();
+    assert!(lib.is_news(&titles).await);
+    lib.sync().await.unwrap();
+    assert_eq!(find("脂質")[0].title_ja.as_deref(), Some("脂質のナノ粒子"));
 
     // 題名が変わったら、前の訳文は出さない
     let edit = |p: &mut Paper| p.biblio.title = "Another title".into();

@@ -18,7 +18,8 @@ use papermagi_core::{
     pdf::sha256_hex,
 };
 use papermagi_pdf::{
-    OpenDocument, PageSize, TextChar, ViewRect,
+    OpenDocument, OutlineItem, PageSize, TextChar, ViewRect,
+    references::{self, Reference},
     search::{SearchOptions, SearchText, compile},
 };
 use rust_i18n::t;
@@ -42,6 +43,9 @@ const MEMO: &str = "memo";
 const LEADER_WIDTH: f32 = 56.0;
 /// 倍率1.0で、1ptを何論理ピクセルにするか。
 const PX_PER_PT: f32 = 96.0 / 72.0;
+/// 移動先を点滅させる時間と回数。
+const FLASH: Duration = Duration::from_millis(1800);
+const FLASHES: f32 = 3.0;
 /// 見えているページの前後に残しておく、描画済みのページ数。
 const KEEP_PAGES: usize = 4;
 
@@ -58,6 +62,23 @@ struct Row {
     pages: Range<usize>,
     top: f32,
     height: f32,
+}
+
+/// 左に出す欄の中身。
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Contents {
+    #[default]
+    Outline,
+    References,
+}
+
+/// 点滅させる場所。
+struct Flash {
+    page: usize,
+    rects: Vec<ViewRect>,
+    /// 続けて押したときも、点滅をはじめからやり直すための番号。
+    id: usize,
+    _task: Task<()>,
 }
 
 #[derive(Default)]
@@ -116,6 +137,11 @@ pub struct PdfView {
     saved: Option<Position>,
     save_task: Option<Task<()>>,
     pub show_outline: bool,
+    contents: Contents,
+    /// 引用文献の一覧。読み取るまでは `None`。
+    references: Option<Arc<Vec<Reference>>>,
+    reading_references: Option<Task<()>>,
+    flash: Option<Flash>,
     ann: Annotating,
     focus: FocusHandle,
     show_notes: bool,
@@ -139,6 +165,8 @@ pub struct PdfView {
     translated: Option<Translated>,
     /// 開き直すたびに増やし、古い読み込みの結果を捨てるのに使う。
     generation: usize,
+    /// タブを選ぶまでは、PDFを読み込まない。
+    awake: bool,
 }
 
 impl PdfView {
@@ -152,7 +180,7 @@ impl PdfView {
         let mut files: Vec<PaperFile> = paper.active_files().cloned().collect();
         files.sort_by_key(|f| f.role != FileRole::Main);
         let first = files.iter().position(|f| Some(f.id) == file);
-        let mut this = Self {
+        let this = Self {
             session,
             paper_id: paper.id,
             files,
@@ -170,6 +198,10 @@ impl PdfView {
             saved: None,
             save_task: None,
             show_outline: false,
+            contents: Contents::Outline,
+            references: None,
+            reading_references: None,
+            flash: None,
             ann: Annotating::default(),
             focus: cx.focus_handle(),
             show_notes: true,
@@ -185,12 +217,31 @@ impl PdfView {
             search: Search::default(),
             translated: None,
             generation: 0,
+            awake: false,
         };
         // ウィンドウを閉じたときも、書き込んでから終わる
         cx.on_release(|this, _| this.flush(true)).detach();
-        this.load(cx);
-        this.load_translation(false, cx);
         this
+    }
+
+    /// 初めて見るときに読み込む。
+    pub fn wake(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.awake, true) {
+            self.load(cx);
+            self.load_translation(false, cx);
+        }
+    }
+
+    /// PDFの役割が変わったとき。見ているPDFは変えない。
+    pub fn set_roles(&mut self, paper: &Paper, cx: &mut Context<Self>) {
+        let shown = self.files.get(self.file).map(|f| f.id);
+        let mut files: Vec<PaperFile> = paper.active_files().cloned().collect();
+        files.sort_by_key(|f| f.role != FileRole::Main);
+        self.file = files.iter().position(|f| Some(f.id) == shown).unwrap_or(0);
+        self.files = files;
+        self.drop_translation(cx);
+        self.load_translation(false, cx);
+        cx.notify();
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -203,6 +254,7 @@ impl PdfView {
         self.texts.clear();
         self.chars.clear();
         self.ann.reset();
+        (self.references, self.reading_references, self.flash) = (None, None, None);
         self.saved = None;
         self.search.hits.clear();
         let Some(file) = self.files.get(self.file).cloned() else {
@@ -265,6 +317,7 @@ impl PdfView {
                         this.jump = Some(p);
                         this.doc = Some(doc);
                         this.opened(notes, cx);
+                        this.fill_contents(cx);
                         if !this.search.query.is_empty() {
                             this.run_search(cx);
                         }
@@ -499,15 +552,115 @@ impl PdfView {
 
     // ---- 画面の帯からの操作 ----
 
-    pub fn has_outline(&self) -> bool {
-        self.doc
-            .as_ref()
-            .is_some_and(|d| !d.info.outline.is_empty())
-    }
-
     pub fn toggle_outline(&mut self, cx: &mut Context<Self>) {
         self.show_outline ^= true;
+        self.fill_contents(cx);
         cx.notify();
+    }
+
+    fn show_contents(&mut self, contents: Contents, cx: &mut Context<Self>) {
+        self.contents = contents;
+        self.fill_contents(cx);
+        cx.notify();
+    }
+
+    /// 左の欄に出すものを用意する。
+    fn fill_contents(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone().filter(|_| self.show_outline) else {
+            return;
+        };
+        if doc.info.outline.is_empty() {
+            self.contents = Contents::References;
+        }
+        let waiting = self.references.is_some() || self.reading_references.is_some();
+        if self.contents == Contents::Outline || waiting {
+            return;
+        }
+        let task = self.session.spawn(async move {
+            let mut pages = vec![];
+            for (i, size) in doc.info.pages.iter().enumerate() {
+                pages.push((*size, doc.text(i).await.unwrap_or_default()));
+            }
+            references::references(&pages)
+        });
+        self.reading_references = Some(cx.spawn(async move |this, cx| {
+            let found = task.await.unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                this.references = Some(Arc::new(found));
+                this.reading_references = None;
+                cx.notify();
+            });
+        }));
+    }
+
+    /// 目次の見出しへ移動して、点滅させる。
+    fn go_to_heading(&mut self, item: OutlineItem, cx: &mut Context<Self>) {
+        let (Some(doc), Some(page)) = (self.doc.clone(), item.page) else {
+            return;
+        };
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            let chars = doc.text(page).await.unwrap_or_default();
+            let found = references::heading(&chars, &item);
+            let _ = this.update(cx, |this, cx| {
+                if this.generation == generation {
+                    let y = item.y.unwrap_or(0.0);
+                    this.flash_at(page, found.into_iter().collect(), y, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// `rects` が見えるところへ移動して、点滅させる。なければ `y` の高さへ移動する。
+    fn flash_at(&mut self, page: usize, rects: Vec<ViewRect>, y: f32, cx: &mut Context<Self>) {
+        let view = f32::from(self.scroll.bounds().size.height);
+        let top = rects.iter().map(|r| r.y).reduce(f32::min).unwrap_or(y);
+        // 前の行も少し見せる
+        let above = (view * 0.15).min(100.0) / self.scale();
+        self.go_to(Position {
+            page,
+            y: top - above,
+            zoom: self.zoom,
+        });
+        let id = self.flash.as_ref().map_or(0, |f| f.id + 1);
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FLASH).await;
+            let _ = this.update(cx, |this, cx| {
+                this.flash = None;
+                cx.notify();
+            });
+        });
+        self.flash = Some(Flash {
+            page,
+            rects,
+            id,
+            _task: task,
+        });
+        cx.notify();
+    }
+
+    /// ページに重ねる点滅。
+    fn render_flash(&self, page: usize, cx: &App) -> Option<impl IntoElement + use<>> {
+        let f = self.flash.as_ref().filter(|f| f.page == page)?;
+        let (s, color) = (self.scale(), cx.theme().drag_border);
+        let marks = f.rects.iter().map(move |r| {
+            div()
+                .absolute()
+                .left(px(r.x * s - 4.0))
+                .top(px(r.y * s - 2.0))
+                .w(px(r.width * s + 8.0))
+                .h(px(r.height * s + 4.0))
+                .rounded_sm()
+                .bg(color)
+        });
+        let marks = div().absolute().inset_0().children(marks);
+        Some(
+            marks.with_animation(("flash", f.id), Animation::new(FLASH), |d, t| {
+                let wave = (t * FLASHES * std::f32::consts::TAU).cos();
+                d.opacity(0.35 * (1.0 - wave) / 2.0)
+            }),
+        )
     }
 
     /// 今のページと、全体のページ数。
@@ -844,7 +997,8 @@ impl PdfView {
         if near {
             el = el.children(self.render_translation(page, cx));
         }
-        el = el.children(self.render_marks(page));
+        el = el.children(self.render_marks(page, cx));
+        el = el.children(self.render_flash(page, cx));
         for (i, (_, rects)) in self
             .search
             .hits
@@ -904,30 +1058,61 @@ impl PdfView {
             out.push(self.beside_page(MEMO.into(), left, GAP, content, cx));
             floor = GAP + self.note_heights.get(MEMO).copied().unwrap_or(80.0) + 14.0;
         }
-        for (y, right, edge, a) in notes {
+        let height = |a: &Annotation| self.note_heights.get(&a.id).copied().unwrap_or(44.0);
+        let mut tops = vec![];
+        let start = floor;
+        for (y, .., a) in &notes {
             let top = (y - 11.0).max(floor);
-            let height = self.note_heights.get(&a.id).copied().unwrap_or(44.0);
-            floor = top + height + 14.0;
-            leaders.push((y, right, edge, top + 11.0, theme::parse(&a.color)));
+            tops.push(top);
+            floor = top + height(a) + 14.0;
+        }
+        let active = self.ann.active();
+        let picked = notes.iter().position(|n| Some(n.3.id.as_str()) == active);
+        // 押した注釈が、並べきれずに画面の下へ外れていたら、印の横に来るように前の注釈を上へずらす
+        let end = f32::from(self.scroll.bounds().size.height - self.scroll.offset().y);
+        let hidden = |i: usize| tops[i] > notes[i].0 && tops[i] + height(notes[i].3) > end;
+        if let Some(i) = picked.filter(|i| hidden(*i) && notes[*i].0 < end) {
+            let mut moved = tops.clone();
+            moved[i] = (notes[i].0 - 11.0).max(start);
+            for j in (0..i).rev() {
+                moved[j] = moved[j].min(moved[j + 1] - height(notes[j].3) - 14.0);
+            }
+            for j in i + 1..notes.len() {
+                let after = moved[j - 1] + height(notes[j - 1].3) + 14.0;
+                moved[j] = (notes[j].0 - 11.0).max(after);
+            }
+            tops = moved;
+        }
+        for (i, (y, right, edge, a)) in notes.into_iter().enumerate() {
+            let top = tops[i];
+            let on = picked == Some(i);
+            // 上へずらしたものが、論文全体へのコメントに重なるなら出さない
+            let text_y = (top >= start).then_some(top + 11.0);
+            leaders.push((y, right, edge, text_y, theme::parse(&a.color), on));
+            if text_y.is_none() {
+                continue;
+            }
             let note = self.render_note(a, cx);
             out.push(self.beside_page(a.id.clone(), left, top, note, cx));
         }
+        let accent = cx.theme().drag_border;
         let lines = canvas(
             |_, _, _| (),
             move |bounds, (), window, _| {
                 let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
                 let gray = theme::color(theme::LEADER);
-                for (y, right, edge, text_y, color) in leaders {
-                    let mut line = PathBuilder::stroke(px(1.));
+                for (y, right, edge, text_y, color, on) in leaders {
+                    let tab = Bounds::new(at(right, y - 7.0), size(px(5.), px(14.)));
+                    window.paint_quad(fill(tab, color));
+                    let Some(text_y) = text_y else { continue };
+                    let mut line = PathBuilder::stroke(px(if on { 2. } else { 1. }));
                     line.move_to(at(edge + 5.0, y));
                     line.line_to(at(edge + 14.0, y));
                     line.line_to(at(left - 18.0, text_y));
                     line.line_to(at(left - 6.0, text_y));
                     if let Ok(path) = line.build() {
-                        window.paint_path(path, gray);
+                        window.paint_path(path, if on { accent } else { gray });
                     }
-                    let tab = Bounds::new(at(right, y - 7.0), size(px(5.), px(14.)));
-                    window.paint_quad(fill(tab, color));
                 }
             },
         )
@@ -986,34 +1171,102 @@ impl PdfView {
 
     fn render_outline(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let doc = self.doc.as_ref().filter(|_| self.show_outline)?;
+        let muted = cx.theme().muted_foreground;
+        let tab = |id: &'static str, label, contents, cx: &mut Context<Self>| {
+            ui::switch(id, label, self.contents == contents, cx)
+                .flex_none()
+                .on_click(cx.listener(move |this, _, _, cx| this.show_contents(contents, cx)))
+        };
+        let tabs = div()
+            .flex()
+            .flex_none()
+            .px_1()
+            .when(!doc.info.outline.is_empty(), |d| {
+                let name = tr!("reader.outline");
+                d.child(tab("contents-outline", name, Contents::Outline, cx))
+            })
+            .child(tab(
+                "contents-references",
+                tr!("reader.references"),
+                Contents::References,
+                cx,
+            ));
+        let list: Vec<AnyElement> = match (self.contents, &self.references) {
+            (Contents::Outline, _) => {
+                let items = doc.info.outline.iter().enumerate();
+                let row =
+                    |(i, item): (usize, &OutlineItem)| {
+                        let target = item.clone();
+                        ui::choice_row(i, false, cx)
+                            .pl(px(8.0 + 14.0 * item.depth.min(6) as f32))
+                            .pr_2()
+                            .child(div().truncate().child(item.title.clone()))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.go_to_heading(target.clone(), cx)
+                            }))
+                            .into_any_element()
+                    };
+                items.map(row).collect()
+            }
+            (Contents::References, Some(found)) if !found.is_empty() => {
+                let row = |(i, r): (usize, &Reference)| {
+                    let list = found.clone();
+                    ui::choice_row(("reference", i), false, cx)
+                        .h_auto()
+                        .items_start()
+                        .gap_1()
+                        .px_2()
+                        .py_1()
+                        .when(!r.label.is_empty(), |d| {
+                            let number = div().w(px(24.)).flex_none().text_color(muted);
+                            d.child(number.child(r.label.clone()))
+                        })
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .line_clamp(3)
+                                .text_ellipsis()
+                                .child(r.text.clone()),
+                        )
+                        .tooltip(ui::long_tooltip(r.text.clone().into()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let r = &list[i];
+                            this.flash_at(r.page, r.rects.clone(), 0.0, cx);
+                        }))
+                        .into_any_element()
+                };
+                found.iter().enumerate().map(row).collect()
+            }
+            (Contents::References, found) => {
+                let text = match found {
+                    Some(_) => tr!("reader.no_references"),
+                    None => tr!("reader.loading"),
+                };
+                vec![div().p_2().text_color(muted).child(text).into_any_element()]
+            }
+        };
         Some(
             div()
-                .id("outline-panel")
                 .flex_none()
-                .w_56()
+                .w(px(280.))
                 .h_full()
+                .flex()
+                .flex_col()
                 .border_r_1()
                 .border_color(cx.theme().border)
                 .bg(cx.theme().sidebar)
-                .p_2()
-                .children(doc.info.outline.iter().enumerate().map(|(i, item)| {
-                    let page = item.page;
-                    ui::choice_row(i, false, cx)
-                        .pl(px(8.0 + 14.0 * item.depth.min(6) as f32))
-                        .pr_2()
-                        .child(div().truncate().child(item.title.clone()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(page) = page {
-                                this.go_to(Position {
-                                    page,
-                                    y: 0.0,
-                                    zoom: this.zoom,
-                                });
-                                cx.notify();
-                            }
-                        }))
-                }))
-                .overflow_y_scrollbar(),
+                .child(tabs)
+                .child(
+                    div()
+                        .id("outline-panel")
+                        .flex_1()
+                        .min_h_0()
+                        .px_2()
+                        .pb_2()
+                        .children(list)
+                        .overflow_y_scrollbar(),
+                ),
         )
     }
 }

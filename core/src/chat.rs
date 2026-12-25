@@ -34,11 +34,16 @@ pub struct Server {
     pub url: String,
     pub model: String,
     pub key: Option<String>,
+    /// 論文を読み込んだ割合を知らせてもらう。llama-serverだけの機能で、知らない項目を受け付けない
+    /// サーバーもあるので、アプリが動かしたものにだけ頼む。
+    pub progress: bool,
 }
 
 /// 受け取った回答の一部。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Delta {
+    /// 論文と質問を読み込んだ割合（%）。
+    Reading(u8),
     /// 答える前に考えている。
     Thinking,
     Text(String),
@@ -243,6 +248,13 @@ impl Reader {
             if error_message(&v).is_some() {
                 return Err(server_error(None, &data));
             }
+            let read = |key: &str| v["prompt_progress"][key].as_f64();
+            if let (Some(total), Some(done)) = (read("total"), read("processed")) {
+                // 前の質問で読み込んだ分は、すぐに終わるので数えない
+                let cached = read("cache").unwrap_or(0.);
+                let percent = (done - cached) / (total - cached).max(1.) * 100.;
+                out.push(Delta::Reading(percent.clamp(0., 100.) as u8));
+            }
             let choice = &v["choices"][0];
             let delta = &choice["delta"];
             let some = |key: &str| delta[key].as_str().filter(|s| !s.is_empty());
@@ -407,10 +419,14 @@ mod client {
         ) -> Result<Finish> {
             // 手元のAIは、モデルの準備と論文の読み込みに数分かかることがある
             let timeout = Duration::from_secs(600);
+            let mut body = request_body(&self.model, instructions, messages);
+            if self.progress {
+                body["return_progress"] = true.into();
+            }
             let request = self
                 .request(reqwest::Method::POST, "/chat/completions", timeout)?
                 .header("content-type", "application/json")
-                .body(request_body(&self.model, instructions, messages).to_string());
+                .body(body.to_string());
             let mut res = self.send(request).await?;
             let mut reader = Reader::default();
             while let Some(bytes) = res.chunk().await.map_err(|e| self.failure(e))? {
@@ -490,6 +506,7 @@ mod tests {
                 match d {
                     Delta::Text(t) => text.push_str(&t),
                     Delta::Thinking => thought = true,
+                    Delta::Reading(_) => {}
                 }
             }
         }
@@ -524,6 +541,14 @@ mod tests {
         // 途中で切れたものを、完成した答えとして扱わない
         assert!(read(&chunk("a")).is_err());
         assert!(read("data: {\"error\":{\"message\":\"bad\"}}\n").is_err());
+    }
+
+    #[test]
+    fn reads_progress() {
+        let p = json!({ "total": 1100, "cache": 100, "processed": 600, "time_ms": 5 });
+        let v = json!({ "choices": [{ "delta": {} }], "prompt_progress": p });
+        let read = Reader::default().push(format!("data: {v}\n").as_bytes());
+        assert_eq!(read.unwrap(), [Delta::Reading(50)]);
     }
 
     #[test]

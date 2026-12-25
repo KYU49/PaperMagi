@@ -202,7 +202,7 @@ impl Workspace {
                     move |this, w, cx| this.translate(vec![id], true, w.window_handle(), cx),
                 ));
             }
-            if v.has_outline() {
+            if v.page().1 > 0 {
                 out.push(on_view("list", tr!("reader.outline"), |v, cx| {
                     v.toggle_outline(cx)
                 }));

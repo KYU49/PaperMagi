@@ -1,5 +1,6 @@
 // このブラウザだけの設定。同期フォルダには入れない。
 
+import type { Id, Scope } from "./api";
 import { store } from "./idb";
 
 const KEY = "papermagi";
@@ -28,6 +29,16 @@ export interface DriveDraft {
   done: string[];
 }
 
+/** 前に開いていたもの。次に開いたときに戻す。 */
+export interface LastView {
+  /** 同期フォルダのID。 */
+  library: Id;
+  scope: Scope;
+  tabs: { paper: Id; file?: Id }[];
+  /** 見ていたタブ。論文リストなら `-1`。 */
+  active: number;
+}
+
 export interface Config {
   /** このブラウザに付けた番号。読んだ位置などを、端末ごとに分けて保存するのに使う。 */
   device: string;
@@ -38,6 +49,7 @@ export interface Config {
   drive?: DriveLibrary;
   /** 最後に開いたのがGoogle Driveか。 */
   lastDrive?: boolean;
+  lastView?: LastView;
   driveDraft?: DriveDraft;
   /** 開くたびにログインする。 */
   signInEachTime?: boolean;
