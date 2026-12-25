@@ -11,6 +11,7 @@ import {
   chosen,
   clickRow,
   detail,
+  findPdfs,
   importFiles,
   labels,
   marks,
@@ -29,7 +30,7 @@ import {
   refresh,
   toTrash,
 } from "./state";
-import { Button, cx, dragSource, Icon, IconButton, MarkIcon, Splitter, TextField } from "./ui";
+import { Button, cx, dragSource, Icon, IconButton, MarkIcon, Splitter, Tag, TextField } from "./ui";
 
 const ROW_HEIGHT = 34;
 /** 印の列に並べる数。これより多く付いているときは、先頭から出す。 */
@@ -50,6 +51,7 @@ function scopeName(): string {
     recently_read: tr("scope.recently_read"),
     unsorted: tr("scope.unsorted"),
     metadata_only: tr("scope.metadata_only"),
+    retracted: tr("scope.retracted"),
     trash: tr("scope.trash"),
   };
   return names[s.type];
@@ -117,6 +119,9 @@ function Toolbar() {
           </>
         ) : (
           <>
+            {scope.value.type === "metadata_only" && (
+              <Button onClick={() => void findPdfs(chosen.value)}>{tr("pdf.find")}</Button>
+            )}
             <Button onClick={() => (modal.value = { type: "cite", ids: chosen.value })}>
               {tr("cite.title")}
             </Button>
@@ -176,7 +181,10 @@ function PaperRow({ row }: { row: Row }) {
           <Marks ids={row.mark_ids} later={row.is_read_later} max={MARKS_IN_ROW} />
         </IconButton>
       </div>
-      <div class="cell title">{row.title || tr("list.no_title")}</div>
+      <div class="cell title">
+        {row.is_retracted && <Tag>{tr("retraction.tag")}</Tag>}
+        {row.title || tr("list.no_title")}
+      </div>
       <div class="cell authors">{row.authors}</div>
       <div class="cell year">{row.year}</div>
       <div class="cell journal">{row.container_title}</div>

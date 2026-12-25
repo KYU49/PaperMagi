@@ -418,8 +418,13 @@ impl Workspace {
                 c.metadata_only,
                 Scope::MetadataOnly,
             ),
+            (tr!("scope.retracted"), c.retracted, Scope::Retracted),
             (tr!("scope.trash"), c.trash, Scope::Trash),
         ] {
+            // ほとんどのライブラリには1件もない
+            if scope == Scope::Retracted && count == 0 && self.scope != scope {
+                continue;
+            }
             items.push(self.scope_item(name, count, scope, cx));
         }
         items.push(self.section(

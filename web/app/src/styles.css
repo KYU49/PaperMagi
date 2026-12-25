@@ -780,6 +780,20 @@ main {
   padding: 0 4px;
 }
 
+.tag {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--danger);
+  border-radius: 3px;
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.cell.title .tag {
+  margin-right: 6px;
+}
+
 .cell.title {
   flex: 1;
   min-width: 0;
@@ -864,8 +878,32 @@ main {
   gap: 8px;
 }
 
-.label-line {
+.label-line,
+.no-pdf {
   align-items: center;
+}
+
+.no-pdf {
+  display: flex;
+  gap: 8px;
+}
+
+.retraction {
+  padding-bottom: 8px;
+}
+
+.open-links {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding-top: 8px;
+}
+
+.open-links a {
+  flex: none;
+  color: inherit;
 }
 
 .label-line + .input {

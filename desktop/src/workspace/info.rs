@@ -5,7 +5,7 @@ use gpui_component::{
     Sizable,
     input::{Input, Textarea},
 };
-use papermagi_core::model::{Annotation, FileRole};
+use papermagi_core::model::{Annotation, FileRole, IssuedDate};
 
 /// 表示するメモ。書いてある順（ページ順）に並べる。
 fn visible_notes(d: &Detail) -> Vec<&Annotation> {
@@ -19,6 +19,14 @@ fn visible_notes(d: &Detail) -> Vec<&Annotation> {
         .collect();
     out.sort_by_key(|a| (a.page, a.created_at));
     out
+}
+
+fn date_text(d: IssuedDate) -> String {
+    let mut s = d.year.to_string();
+    for v in [d.month, d.day].into_iter().flatten() {
+        s.push_str(&format!("-{v:02}"));
+    }
+    s
 }
 
 pub(super) fn file_name(f: &PaperFile) -> SharedString {
@@ -64,13 +72,7 @@ impl Workspace {
         if let Some(v) = &b.page {
             journal.push_str(&format!(", {v}"));
         }
-        let issued = b.issued.map(|d| {
-            let mut s = d.year.to_string();
-            for v in [d.month, d.day].into_iter().flatten() {
-                s.push_str(&format!("-{v:02}"));
-            }
-            s
-        });
+        let issued = b.issued.map(date_text);
         let mut marks = self.mark_icons(&p.mark_ids, usize::MAX);
         if p.is_read_later {
             marks.push(ui::icon("bookmark", theme.foreground).size(px(14.)));
@@ -114,6 +116,21 @@ impl Workspace {
                     .font_weight(FontWeight::BOLD)
                     .child(b.title.clone()),
             )
+            .children(b.retraction.as_ref().map(|r| {
+                let text = match r.date {
+                    Some(d) => tr!("retraction.note_date", date = date_text(d)),
+                    None => tr!("retraction.note"),
+                };
+                let danger = theme.danger;
+                let line = div().flex().pb_2().text_color(danger);
+                match &r.doi {
+                    Some(doi) => {
+                        let url = format!("https://doi.org/{doi}");
+                        line.child(ui::link("retraction", text, url, cx))
+                    }
+                    None => line.child(text),
+                }
+            }))
             .child(div().child(authors))
             .child(div().text_color(muted).child(journal))
             .children(issued.map(|v| div().text_color(muted).child(v)));
@@ -237,7 +254,18 @@ impl Workspace {
             );
         }
         if p.active_files().next().is_none() {
-            out = out.child(div().text_color(muted).child(tr!("paper.no_pdf")));
+            out = out.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().text_color(muted).child(tr!("paper.no_pdf")))
+                    .when(b.doi.is_some(), |d| {
+                        d.child(button("find-pdf", tr!("pdf.find"), Kind::Quiet).on_click(
+                            cx.listener(move |this, _, _, cx| this.find_pdfs(vec![id], cx)),
+                        ))
+                    }),
+            );
         }
         if let Some(a) = &b.abstract_text {
             out = out

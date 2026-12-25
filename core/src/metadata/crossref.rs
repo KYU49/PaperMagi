@@ -1,9 +1,10 @@
 use super::{HttpClient, encode, non_empty, parse_json, plain_text};
 use crate::{
     Error, Result,
-    model::{Author, Biblio, IssuedDate},
+    model::{Author, Biblio, IssuedDate, Retraction},
 };
 use serde_json::Value;
+use std::collections::HashMap;
 
 pub async fn fetch(http: &dyn HttpClient, doi: &str) -> Result<Biblio> {
     parse(
@@ -53,8 +54,68 @@ pub fn parse(body: &str) -> Result<Biblio> {
         pmid: None,
         abstract_text: m["abstract"].as_str().map(plain_text).and_then(non_empty),
         keywords: vec![],
+        retraction: retraction(m),
         extra: Default::default(),
     })
+}
+
+/// 1回にまとめて調べるDOIの数。
+pub const MAX_CHECKED: usize = 50;
+
+/// 撤回されているかを、まとめて調べる。Crossrefにない論文は、結果に入らない。
+///
+/// CrossrefはRetraction Watchのデータも含む（`docs/decisions/0023-retraction-and-open-pdf.md`）。
+pub async fn retractions(
+    http: &dyn HttpClient,
+    dois: &[String],
+) -> Result<HashMap<String, Option<Retraction>>> {
+    // 形の正しくないDOIが1つでもあると、全体が断られる。カンマは条件の区切りになる
+    static VALID: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"^10\.\d{4,9}/[^\s,]+$").unwrap());
+    let filter: Vec<String> = dois
+        .iter()
+        .filter(|d| VALID.is_match(d))
+        .map(|d| format!("doi:{}", encode(d)))
+        .collect();
+    if filter.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let url = format!(
+        "https://api.crossref.org/v1/works?filter={}&select=DOI,updated-by&rows={}",
+        filter.join(","),
+        filter.len()
+    );
+    let json = parse_json(&http.get(&url).await?)?;
+    let items = json["message"]["items"]
+        .as_array()
+        .ok_or_else(|| Error::MetadataParse("items".into()))?;
+    Ok(items
+        .iter()
+        .filter_map(|m| Some((m["DOI"].as_str()?.to_lowercase(), retraction(m))))
+        .collect())
+}
+
+/// 論文に付いた知らせ（訂正など）の中から、撤回を探す。
+fn retraction(m: &Value) -> Option<Retraction> {
+    let mut found: Option<Retraction> = None;
+    let mut updates: Vec<&Value> = m["updated-by"].as_array().into_iter().flatten().collect();
+    updates.sort_by_key(|u| u["updated"]["timestamp"].as_i64());
+    for u in updates {
+        match u["type"].as_str() {
+            Some("retraction" | "withdrawal" | "removal") => {
+                // 同じ知らせが、出版社とRetraction Watchの両方から入っていることがある
+                found.get_or_insert_with(|| Retraction {
+                    doi: u["DOI"].as_str().map(str::to_lowercase),
+                    date: date(&u["updated"]["date-parts"][0]),
+                    extra: Default::default(),
+                });
+            }
+            // 撤回が取り消された
+            Some("reinstatement") => found = None,
+            _ => {}
+        }
+    }
+    found
 }
 
 /// 出版日。年は `issued`（最も早い出版日）に従う。

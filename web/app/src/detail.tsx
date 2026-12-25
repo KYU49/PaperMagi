@@ -1,7 +1,7 @@
 // 1つの論文の書誌情報、ラベル、メモ。一覧の右の欄と、PDFの右側の両方で使う。
 
 import { useState } from "preact/hooks";
-import type { Author, Paper } from "./api";
+import type { Author, Paper, PartialDate } from "./api";
 import { tr } from "./i18n";
 import { Marks } from "./list";
 import { Memo } from "./memo";
@@ -10,12 +10,13 @@ import {
   activeFiles,
   change,
   detail,
+  findPdfs,
   labels,
   menu,
   modal,
   openPaper,
 } from "./state";
-import { FieldTitle, IconButton, TextField } from "./ui";
+import { Button, FieldTitle, IconButton, TextField } from "./ui";
 
 const authorName = (a: Author) => a.literal ?? [a.family, a.given].filter(Boolean).join(" ");
 
@@ -30,11 +31,29 @@ function journalLine({ biblio: b }: Paper): string {
   return s;
 }
 
-function issuedOn({ biblio: { issued } }: Paper): string {
-  if (!issued) return "";
+function dateText(date: PartialDate | undefined): string {
+  if (!date) return "";
   const two = (v: number) => String(v).padStart(2, "0");
-  const rest = [issued.month, issued.day].filter((v) => v !== undefined && v !== null);
-  return [issued.year, ...rest.map((v) => two(v!))].join("-");
+  const rest = [date.month, date.day].filter((v) => v !== undefined && v !== null);
+  return [date.year, ...rest.map((v) => two(v!))].join("-");
+}
+
+function Retraction({ biblio: { retraction: r } }: Paper) {
+  if (!r) return null;
+  const text = r.date
+    ? tr("retraction.note_date", { date: dateText(r.date) })
+    : tr("retraction.note");
+  return (
+    <div class="retraction danger">
+      {r.doi ? (
+        <a href={`https://doi.org/${encodeURI(r.doi)}`} target="_blank" rel="noreferrer">
+          {text}
+        </a>
+      ) : (
+        text
+      )}
+    </div>
+  );
 }
 
 const Link = ({ name, value, base }: { name: string; value?: string; base: string }) =>
@@ -86,9 +105,10 @@ export function Detail() {
         />
       </div>
       <h1>{b.title}</h1>
+      <Retraction {...paper} />
       <div>{b.authors.map(authorName).join(", ")}</div>
       <div class="muted">{journalLine(paper)}</div>
-      <div class="muted">{issuedOn(paper)}</div>
+      <div class="muted">{dateText(b.issued)}</div>
       <Link name="DOI" value={b.doi} base="https://doi.org/" />
       <Link name="PMID" value={b.pmid} base="https://pubmed.ncbi.nlm.nih.gov/" />
 
@@ -131,7 +151,12 @@ export function Detail() {
       ))}
 
       <FieldTitle>{tr("paper.files")}</FieldTitle>
-      {files.length === 0 && <div class="muted">{tr("paper.no_pdf")}</div>}
+      {files.length === 0 && (
+        <div class="no-pdf">
+          <span class="muted">{tr("paper.no_pdf")}</span>
+          {b.doi && <Button onClick={() => void findPdfs([id])}>{tr("pdf.find")}</Button>}
+        </div>
+      )}
       {files.map((f) => (
         <div key={f.id} class="file-line">
           {named && (

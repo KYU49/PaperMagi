@@ -1,6 +1,6 @@
 # ZoteroとMendeleyとの比較
 
-2026-12-25に、公式ページの内容と比べた。Zoteroは11.0（2026-12-21）。どれを作るかは、まだ決めていない。
+2026-12-25に、公式ページの内容と比べた。Zoteroは11.0（2026-12-21）。残りのどれを作るかは、まだ決めていない。
 
 ## 追加したほうがよい機能
 
@@ -11,8 +11,6 @@
 | 機能 | どう便利か | ほかのソフト | 作るときの見通し |
 | --- | --- | --- | --- |
 | **ブラウザからの取り込み** | 論文のページを開いてボタンを押すだけで、書誌情報とPDFが入る。今はPDFを保存してから入れ直すか、DOIをコピーする必要がある | [Zotero Connector][z-start]、[Mendeley Web Importer][m-ref] | ChromeとEdge、Firefoxの拡張機能を作る。ページに書かれたDOIを読み、デスクトップ版に渡す |
-| **公開版のPDFの自動取得** | DOIだけで登録した論文に、無料で読めるPDFを付けられる | [Zotero][z-oa]（Unpaywallを使う） | UnpaywallにDOIを問い合わせる。今の取り込みの処理をそのまま使える。小さい |
-| **撤回された論文の通知** | 撤回に気づかずに引用するのを防ぐ。Wordに引用を入れるときにも警告する | [Zotero][z-retract]（Retraction Watchを使う） | [CrossrefがRetraction Watchのデータを公開している][crossref]ので、DOIで照合できる。小さい |
 | **重複の一覧と統合** | 今は、取り込むときにしか重複に気づけない。文献ファイルをまとめて入れた後の整理に要る | [Zotero][z-dup] | 統合の処理はすでにある（コマンドでは使える）。題名と著者が似たものを探して並べる画面を足す |
 
 ### 優先度: 中
@@ -49,9 +47,12 @@
 
 ## おすすめの順番
 
-1. 公開版のPDFの自動取得と、撤回の通知。どちらもDOIで問い合わせるだけで、小さく作れて毎日効く
-2. 重複の一覧と統合。ZoteroやMendeleyから移るときに要る
-3. ブラウザからの取り込み。いちばん効果が大きいが、拡張機能を別に作って配る必要がある
+1. 重複の一覧と統合。ZoteroやMendeleyから移るときに要る
+2. ブラウザからの取り込み。いちばん効果が大きいが、拡張機能を別に作って配る必要がある
+
+## この比較から追加したもの
+
+- [公開版のPDFの取得][z-oa]と、[撤回された論文の通知][z-retract]（2026-12-25、`docs/decisions/0023-retraction-and-open-pdf.md`）
 
 ## 確認できていないこと
 
@@ -70,5 +71,4 @@
 [z-retract]: https://www.zotero.org/blog/retracted-item-notifications/
 [m-ref]: https://www.mendeley.com/reference-management/reference-manager
 [m-ask]: https://www.elsevier.support/mendeley/answer/mendeley-ai-ask-my-library-frequently-asked-questions-
-[crossref]: https://www.crossref.org/documentation/retrieve-metadata/retraction-watch/
 [plugins]: https://effortlessacademic.com/the-best-zotero-plugins-for-2026/

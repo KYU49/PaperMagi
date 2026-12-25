@@ -70,6 +70,7 @@ papermagi="target/release/papermagi --library test-library"   # PowerShellでは
 $papermagi import paper.pdf             # PDFを取り込む
 $papermagi add 10.1038/nature12373      # DOIかPMIDで登録する
 $papermagi add-file library.bib        # BibTeX / RIS / CSL-JSONから登録する
+$papermagi find-pdf <論文のID>          # 無料で公開されているPDFを探して追加する
 $papermagi list "siRNA 送達"            # 一覧と全文検索
 $papermagi label <論文のID> RNA/siRNA   # ラベルを付ける
 $papermagi filename                     # PDFの名前の書式とプリセットを見る

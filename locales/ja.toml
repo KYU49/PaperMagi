@@ -82,6 +82,7 @@ recently_added = "最近追加した"
 recently_read = "最近読んだ"
 unsorted = "ラベルなし"
 metadata_only = "PDFなし"
+retracted = "撤回された論文"
 trash = "ゴミ箱"
 
 [label]
@@ -186,6 +187,23 @@ memo = "メモ"
 keywords = "キーワード"
 main = "本文"
 supporting = "補足"
+
+[pdf]
+find = "PDFを探す"
+finding = "PDFを探しています…"
+added = "%{n}件のPDFを追加しました"
+preprints = "%{n}件は査読前の原稿です"
+none = "公開されているPDFは見つかりませんでした"
+missing = "%{n}件は公開されているPDFが見つかりませんでした"
+links_title = "PDFを自動で取得できませんでした"
+links_body = "ブラウザで開いて保存し、論文リストに追加してください。"
+
+[retraction]
+tag = "撤回"
+note = "撤回された論文です"
+note_date = "%{date}に撤回された論文です"
+found = "撤回された論文が%{n}件見つかりました"
+cite = "撤回された論文が含まれています"
 
 [reader]
 spread = "見開き"

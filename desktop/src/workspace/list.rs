@@ -29,6 +29,7 @@ impl Workspace {
             Scope::RecentlyRead => tr!("scope.recently_read"),
             Scope::Unsorted => tr!("scope.unsorted"),
             Scope::MetadataOnly => tr!("scope.metadata_only"),
+            Scope::Retracted => tr!("scope.retracted"),
             Scope::Trash => tr!("scope.trash"),
             Scope::Label(id) => self.labels.path(id).unwrap_or_default().into(),
             Scope::Mark(id) => self
@@ -152,7 +153,13 @@ impl Workspace {
                     } else {
                         FontWeight::MEDIUM
                     })
-                    .child(title),
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .when(r.is_retracted, |d| {
+                        d.child(ui::tag(tr!("retraction.tag"), cx))
+                    })
+                    .child(div().min_w_0().truncate().child(title)),
             )
             .child(cell(2).child(r.authors))
             .child(cell(3).child(r.year.map(|y| y.to_string()).unwrap_or_default()))
@@ -242,6 +249,14 @@ impl Workspace {
                     )),
                 );
         } else if n > 0 {
+            if self.scope == Scope::MetadataOnly {
+                bar = bar.child(button("find-pdfs", tr!("pdf.find"), Kind::Quiet).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        let ids = this.chosen();
+                        this.find_pdfs(ids, cx);
+                    }),
+                ));
+            }
             bar = bar.child(
                 button("cite-list", tr!("cite.title"), Kind::Quiet).on_click(cx.listener(
                     |this, _, _, cx| {

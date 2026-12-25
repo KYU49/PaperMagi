@@ -198,6 +198,10 @@ impl Form {
         b.issue = some(&self.issue);
         b.page = some(&self.page);
         b.publisher = some(&self.publisher);
+        if b.doi != doi {
+            // 別の論文の知らせになるので消す。新しいDOIは、次の確認のときに調べる
+            b.retraction = None;
+        }
         b.doi = doi;
         b.pmid = pmid;
         b.abstract_text = Some(self.abstract_text.trim().to_owned()).filter(|s| !s.is_empty());

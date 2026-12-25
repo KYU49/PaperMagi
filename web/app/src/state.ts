@@ -15,6 +15,7 @@ import {
   type Imported,
   type Label,
   type Mark,
+  type OpenLink,
   type Ops,
   type Paper,
   type PaperFile,
@@ -43,6 +44,8 @@ import { Reader } from "./reader/reader";
 
 /** 他の端末での変更を確かめる間隔（ミリ秒）。 */
 const SYNC_INTERVAL = 30_000;
+/** 撤回の確認を続けて行うときに空ける時間（ミリ秒）。 */
+const RETRACTION_INTERVAL = 1500;
 /** Workerがこの時間（ミリ秒）のうちに再び止まったら、同じ原因とみなして作り直さない。 */
 const CRASH_INTERVAL = 20_000;
 /** 成功の知らせを出しておく時間（ミリ秒）。 */
@@ -62,6 +65,7 @@ export type Modal =
   | { type: "duplicates"; list: Duplicate[]; fillable: Fillable[] }
   | { type: "references"; list: Fillable[] }
   | { type: "identifiers" }
+  | { type: "links"; links: OpenLink[] }
   | { type: "purge"; ids: Id[] }
   | { type: "remove_label"; paper: Id; label: Label }
   | { type: "delete_label"; label: Label }
@@ -105,6 +109,7 @@ const NO_COUNTS: Counts = {
   recently_read: 0,
   unsorted: 0,
   metadata_only: 0,
+  retracted: 0,
   trash: 0,
   labels: {},
   marks: {},
@@ -285,6 +290,7 @@ export async function load(library: Library) {
       status.value = null;
     });
     await reload();
+    void checkRetractions();
     save({ lastDrive: library.type === "drive" });
     if (library.type === "drive") {
       save({ drive: { settings: library.settings, folder: library.folder } });
@@ -526,6 +532,41 @@ export function showInList(id: Id) {
 export async function toTrash(ids: Id[]) {
   selected.value = [];
   await change("trash", { ids });
+}
+
+// ---- 撤回の確認と、公開版のPDF ----
+
+/** 撤回された論文がないかを、裏で調べる。通信できなければ、次に開いたときに調べる。 */
+async function checkRetractions() {
+  const opened = folder.value;
+  let found = 0;
+  try {
+    for (let more = true; more; ) {
+      const r = await run("check_retractions", {});
+      if (folder.value !== opened) return;
+      found += r.found;
+      more = r.more;
+      if (more) await new Promise((done) => setTimeout(done, RETRACTION_INTERVAL));
+    }
+  } catch {
+    // 急ぐものではないので、知らせない
+  }
+  if (found === 0 || folder.value !== opened) return;
+  say(tr("retraction.found", { n: found }));
+  await reload();
+}
+
+/** 無料で公開されているPDFを探して追加する。 */
+export async function findPdfs(ids: Id[]) {
+  say(tr("pdf.finding"));
+  await attempt(async () => {
+    const r = await run("find_pdfs", { ids });
+    if (r.failed) fail(r.text);
+    else if (r.text) say(r.text);
+    else status.value = null;
+    if (r.links.length > 0 && !modal.value) modal.value = { type: "links", links: r.links };
+  });
+  await reload();
 }
 
 // ---- 取り込み ----

@@ -12,7 +12,7 @@ use std::{collections::HashMap, path::Path};
 use uuid::Uuid;
 
 /// テーブル定義を変えたら上げる。古いキャッシュは捨てて作り直す。
-const CACHE_VERSION: u32 = 5;
+const CACHE_VERSION: u32 = 6;
 
 /// 外部のAIエージェントも読むので、変更したら `agents_md` の説明も直す。
 pub const SCHEMA: &str = "
@@ -22,7 +22,8 @@ CREATE TABLE papers (
   title TEXT NOT NULL, authors TEXT NOT NULL, year INTEGER, container_title TEXT,
   doi TEXT, pmid TEXT, abstract TEXT, keywords TEXT NOT NULL, memo TEXT NOT NULL,
   is_read_later INTEGER NOT NULL, has_pdf INTEGER NOT NULL,
-  added_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, last_read_at TEXT
+  added_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, last_read_at TEXT,
+  is_retracted INTEGER NOT NULL
 );
 CREATE INDEX papers_doi ON papers(doi);
 CREATE INDEX papers_pmid ON papers(pmid);
@@ -39,6 +40,7 @@ CREATE TABLE files (
 CREATE INDEX files_paper ON files(paper_id);
 CREATE INDEX files_hash ON files(original_sha256);
 CREATE INDEX files_fingerprint ON files(content_fingerprint);
+CREATE TABLE retraction_checks (doi TEXT PRIMARY KEY, checked_at TEXT NOT NULL) WITHOUT ROWID;
 CREATE VIRTUAL TABLE meta_fts USING fts5(title, authors, container_title, abstract, keywords, memo, content='', contentless_delete=1);
 CREATE VIRTUAL TABLE notes_fts USING fts5(notes, content='', contentless_delete=1);
 CREATE VIRTUAL TABLE body_fts USING fts5(body, content='', contentless_delete=1);
@@ -53,6 +55,9 @@ pub struct Cache {
 /// 「最近追加した」に入れる日数。
 const RECENT_DAYS: i64 = 14;
 
+/// 撤回されていないかを、もう一度調べるまでの日数。
+const RETRACTION_DAYS: i64 = 7;
+
 /// 左ペインで選べる範囲。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
@@ -65,6 +70,8 @@ pub enum Scope {
     RecentlyRead,
     Unsorted,
     MetadataOnly,
+    /// 撤回された論文。
+    Retracted,
     Trash,
     /// 子孫のラベルが付いた論文も含む。
     Label(Uuid),
@@ -80,6 +87,7 @@ pub struct Counts {
     pub recently_read: usize,
     pub unsorted: usize,
     pub metadata_only: usize,
+    pub retracted: usize,
     pub trash: usize,
     /// 子孫のラベルが付いた論文も含む。1件もないラベルは入らない。
     pub labels: HashMap<Uuid, usize>,
@@ -122,6 +130,7 @@ pub struct PaperRow {
     pub mark_ids: Vec<Uuid>,
     pub is_read_later: bool,
     pub has_pdf: bool,
+    pub is_retracted: bool,
     pub added_at: String,
     pub last_read_at: Option<String>,
 }
@@ -283,11 +292,12 @@ impl Cache {
         self.db
             .prepare_cached(
                 "INSERT INTO papers (id, title, authors, year, container_title, doi, pmid, abstract,
-                   is_read_later, has_pdf, added_at, updated_at, deleted_at, keywords, memo)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
+                   is_read_later, has_pdf, added_at, updated_at, deleted_at, keywords, memo, is_retracted)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
                  ON CONFLICT(id) DO UPDATE SET title=?2, authors=?3, year=?4, container_title=?5, doi=?6,
                    pmid=?7, abstract=?8, is_read_later=?9, has_pdf=?10, added_at=?11,
-                   updated_at=?12, deleted_at=?13, keywords=?14, memo=?15",
+                   updated_at=?12, deleted_at=?13, keywords=?14, memo=?15,
+                   is_retracted=?16",
             )?
             .execute(params![
                 id,
@@ -305,6 +315,7 @@ impl Cache {
                 p.deleted_at.map(ts),
                 keywords,
                 p.memo(),
+                b.retraction.is_some(),
             ])?;
         for (table, ids) in [("paper_labels", &p.label_ids), ("paper_marks", &p.mark_ids)] {
             self.db
@@ -478,6 +489,43 @@ impl Cache {
         Ok(out)
     }
 
+    /// 撤回されていないかを、しばらく調べていないDOI。
+    pub fn unchecked_dois(&self, limit: usize) -> Result<Vec<String>> {
+        let since = ts(now() - chrono::Duration::days(RETRACTION_DAYS));
+        let mut s = self.db.prepare_cached(
+            "SELECT DISTINCT doi FROM papers WHERE doi IS NOT NULL AND deleted_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM retraction_checks c
+                 WHERE c.doi = papers.doi AND c.checked_at >= ?1)
+             LIMIT ?2",
+        )?;
+        let rows = s.query_map(params![since, limit as i64], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn mark_checked(&self, dois: &[String]) -> Result<()> {
+        let time = ts(now());
+        let mut s = self
+            .db
+            .prepare_cached("INSERT OR REPLACE INTO retraction_checks VALUES (?1, ?2)")?;
+        for doi in dois {
+            s.execute(params![doi, time])?;
+        }
+        Ok(())
+    }
+
+    /// このDOIの論文と、撤回されたことになっているか。
+    pub fn papers_with_doi(&self, doi: &str) -> Result<Vec<(Uuid, bool)>> {
+        let mut s = self
+            .db
+            .prepare_cached("SELECT id, is_retracted FROM papers WHERE doi = ?1")?;
+        let rows = s.query_map([doi], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
+        rows.map(|row| {
+            let (id, retracted) = row?;
+            Ok((parse_id(&id)?, retracted))
+        })
+        .collect()
+    }
+
     /// 登録されているPDFの（ファイルID、論文ID、パス）。統合した論文どうしは同じPDFを共有する。
     pub fn pdf_paths(&self) -> Result<Vec<(Uuid, Uuid, String)>> {
         let mut s = self
@@ -514,6 +562,7 @@ impl Cache {
                     .into(),
             ),
             Scope::MetadataOnly => conditions.push("NOT p.has_pdf".into()),
+            Scope::Retracted => conditions.push("p.is_retracted".into()),
             Scope::Trash => conditions.push("p.deleted_at IS NOT NULL".into()),
             Scope::Label(id) => {
                 conditions.push(
@@ -562,6 +611,7 @@ impl Cache {
             recently_read: count(Scope::RecentlyRead)?,
             unsorted: count(Scope::Unsorted)?,
             metadata_only: count(Scope::MetadataOnly)?,
+            retracted: count(Scope::Retracted)?,
             trash: count(Scope::Trash)?,
             // UNIONは同じ組を2度たどらないので、ラベルの親子が循環していても止まる
             labels: grouped(
@@ -633,7 +683,7 @@ impl Cache {
         let sql = format!(
             "SELECT p.id, title, authors, year, container_title, doi, pmid,
                (SELECT group_concat(mark_id) FROM paper_marks x WHERE x.paper_id = p.id),
-               is_read_later, has_pdf, added_at, last_read_at
+               is_read_later, has_pdf, added_at, last_read_at, is_retracted
              FROM papers p{joins} WHERE {filter} ORDER BY {column} {} NULLS LAST, p.id DESC LIMIT {}",
             if q.ascending || sort == SortKey::Relevance { "ASC" } else { "DESC" },
             q.limit.map_or(-1, i64::from),
@@ -660,6 +710,7 @@ impl Cache {
                     has_pdf: r.get(9)?,
                     added_at: r.get(10)?,
                     last_read_at: r.get(11)?,
+                    is_retracted: r.get(12)?,
                 },
             ))
         })?;

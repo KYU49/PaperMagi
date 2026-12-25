@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -81,6 +82,11 @@ private fun Body(p: Paper) {
     val context = LocalContext.current
     val named = p.files.any { !it.main }
     SelectionContainer { Text(p.title.ifBlank { tr("list.no_title") }, style = MaterialTheme.typography.titleLarge) }
+    p.retraction?.let { r ->
+        val text = if (r.date == null) tr("retraction.note") else tr("retraction.note_date", "date" to r.date)
+        if (r.doi == null) Text(text, Modifier.padding(vertical = 4.dp), color = Danger)
+        else Link(text, Danger) { context.show("https://doi.org/${r.doi}") }
+    }
     Text(p.authors, Modifier.padding(top = 8.dp))
     val rest = listOf(p.journal, p.issued).filter { it.isNotBlank() }
     if (rest.isNotEmpty()) Text(rest.joinToString("  "), color = Muted)
@@ -102,7 +108,10 @@ private fun Body(p: Paper) {
     }
 
     FieldTitle(tr("paper.files"))
-    if (p.files.isEmpty()) Text(tr("paper.no_pdf"), color = Muted)
+    if (p.files.isEmpty()) Row(Modifier, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Text(tr("paper.no_pdf"), color = Muted)
+        if (p.doi != null) Sub(tr("pdf.find")) { Store.findPdfs(listOf(p.id)) }
+    }
     for (f in p.files) FileLine(p, f, named)
 
     FieldTitle(tr("label.title"))
@@ -144,8 +153,8 @@ private fun Body(p: Paper) {
 }
 
 @Composable
-private fun Link(text: String, onClick: () -> Unit) =
-    Text(text, Modifier.clickable(onClick = onClick).padding(vertical = 4.dp), color = Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+fun Link(text: String, color: Color = Accent, onClick: () -> Unit) =
+    Text(text, Modifier.clickable(onClick = onClick).padding(vertical = 4.dp), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
 @Composable
 fun NoteLine(a: Note, onClick: () -> Unit) = Row(

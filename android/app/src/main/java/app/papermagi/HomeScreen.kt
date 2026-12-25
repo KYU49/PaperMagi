@@ -166,7 +166,9 @@ private fun Sidebar(close: () -> Unit) {
     }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(10.dp)) {
         Text(Store.place?.name.orEmpty(), Modifier.padding(14.dp, 10.dp), fontWeight = FontWeight.Bold, fontSize = 17.sp)
-        for (type in listOf("all", "read_later", "recently_added", "recently_read", "unsorted", "metadata_only", "trash")) {
+        for (type in listOf("all", "read_later", "recently_added", "recently_read", "unsorted", "metadata_only", "retracted", "trash")) {
+            // ほとんどのライブラリには1件もない
+            if (type == "retracted" && counts.optInt(type) == 0 && Store.shown.type != type) continue
             Entry(tr("scope.$type"), counts.optInt(type), Store.shown.type == type) { go(Scope(type)) }
         }
         Heading(tr("mark.title")) {
@@ -355,6 +357,10 @@ private fun SelectionBar() = Bar {
             }
         }
     } else {
+        if (Store.shown.type == "metadata_only") PicButton(R.drawable.ic_file, tr("pdf.find")) {
+            done()
+            Store.findPdfs(ids)
+        }
         PicButton(R.drawable.ic_bookmark, tr("mark.change")) { Store.popup = Popup.MarksOf(ids) }
         PicButton(R.drawable.ic_tag, tr("label.add")) { Store.popup = Popup.AddLabel(ids) }
         PicButton(R.drawable.ic_quote, tr("cite.title")) { Store.open(Screen.Cite(ids)) }
@@ -403,6 +409,7 @@ private fun PaperRow(row: Row) {
                     fontWeight = FontWeight.Medium, lineHeight = 21.sp,
                 )
                 val small = MaterialTheme.typography.bodySmall
+                if (row.retracted) Text(tr("retraction.tag"), color = Danger, style = small)
                 if (row.authors.isNotEmpty()) {
                     Text(row.authors, color = Muted, style = small, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

@@ -14,6 +14,7 @@ import {
   chooseFolder,
   chosen,
   closeTab,
+  counts,
   detail,
   labels,
   marks,
@@ -116,6 +117,9 @@ function commands(): Item[] {
     go("scope", tr("scope.recently_read"), { type: "recently_read" }),
     go("scope", tr("scope.unsorted"), { type: "unsorted" }),
     go("scope", tr("scope.metadata_only"), { type: "metadata_only" }),
+    ...(counts.value.retracted > 0
+      ? [go("scope", tr("scope.retracted"), { type: "retracted" })]
+      : []),
     go("scope", tr("scope.trash"), { type: "trash" }),
     ...marks.value.map((m) => go("bookmark", m.name, { type: "mark", value: m.id })),
     ...labels.value.map((l) => go("tag", l.path, { type: "label", value: l.id })),
@@ -128,7 +132,7 @@ const paperItem = (r: Row): Item =>
     "fileText",
     r.title || tr("list.no_title"),
     () => (r.has_pdf ? openPaper(r.id) : showInList(r.id)),
-    `${r.authors} ${r.year ?? ""}`.trim(),
+    `${r.is_retracted ? `${tr("retraction.tag")}  ` : ""}${r.authors} ${r.year ?? ""}`.trim(),
   );
 
 const close = () => (palette.value = false);

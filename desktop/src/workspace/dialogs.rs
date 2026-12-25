@@ -243,6 +243,24 @@ impl Workspace {
                             ),
                     )
             }
+            Modal::OpenLinks(links) => card
+                .child(closable(tr!("pdf.links_title")))
+                .child(tr!("pdf.links_body"))
+                .child(
+                    div()
+                        .id("links")
+                        .max_h(px(300.))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .pt_2()
+                        .children(links.iter().enumerate().map(|(i, l)| {
+                            div()
+                                .flex()
+                                .child(ui::link(i, l.title.clone(), l.url.clone(), cx))
+                        })),
+                ),
             Modal::AddIdentifiers => card
                 .child(closable(tr!("import.identifier")))
                 .child(

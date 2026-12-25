@@ -297,6 +297,7 @@ fn csl_json(text: &str) -> Result<References> {
                 .or_else(|| identifiers::detect_pmid(&[text("note")?])),
             abstract_text: text("abstract"),
             keywords: text("keyword").map_or(vec![], |s| split_keywords(&s)),
+            retraction: None,
             extra: Default::default(),
         };
         let item = Item {
@@ -528,6 +529,7 @@ fn ris_biblio(fields: &[(String, String)]) -> Biblio {
             }
             out
         },
+        retraction: None,
         extra: Default::default(),
     }
 }
@@ -826,6 +828,7 @@ fn bib_biblio(kind: &str, f: &Fields) -> Biblio {
             .or_else(|| identifiers::detect_pmid(&[text(&["note", "annote"])?])),
         abstract_text: text(&["abstract"]),
         keywords: text(&["keywords", "keyword"]).map_or(vec![], |s| split_keywords(&s)),
+        retraction: None,
         extra: Default::default(),
     }
 }

@@ -123,6 +123,7 @@ pub fn parse(xml: &str, pmid: &str) -> Result<Biblio> {
         pmid: Some(pmid.to_owned()),
         abstract_text: non_empty(sections.join("\n")),
         keywords,
+        retraction: None,
         extra: Default::default(),
     })
 }

@@ -141,6 +141,10 @@ fun CiteScreen(ids: List<String>) {
     var style by remember { mutableStateOf(Prefs.citationStyle) }
     var result by remember { mutableStateOf<Cited?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var retracted by remember { mutableStateOf(false) }
+    LaunchedEffect(ids) {
+        Store.attempt { retracted = ids.any { paper(Store.run("paper", "id" to it) as JSONObject).retraction != null } }
+    }
     var choosing by remember { mutableStateOf(false) }
     val choose = { id: String ->
         style = id
@@ -192,6 +196,7 @@ fun CiteScreen(ids: List<String>) {
                     }
                 }
             }
+            if (retracted) Text(tr("retraction.cite"), Modifier.padding(top = 14.dp), color = Danger)
             error?.let { Text(it, Modifier.padding(vertical = 14.dp), color = Danger) }
             val r = result
             if (r == null) {

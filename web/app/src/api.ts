@@ -15,6 +15,7 @@ export type Scope =
         | "recently_read"
         | "unsorted"
         | "metadata_only"
+        | "retracted"
         | "trash";
     }
   | { type: "label" | "mark"; value: Id };
@@ -45,6 +46,7 @@ export interface Row {
   mark_ids: Id[];
   is_read_later: boolean;
   has_pdf: boolean;
+  is_retracted: boolean;
   added_at: string;
   last_read_at: string | null;
 }
@@ -56,6 +58,7 @@ export interface Counts {
   recently_read: number;
   unsorted: number;
   metadata_only: number;
+  retracted: number;
   trash: number;
   labels: Record<Id, number>;
   marks: Record<Id, number>;
@@ -90,13 +93,25 @@ export interface Author {
   literal?: string;
 }
 
+export interface PartialDate {
+  year: number;
+  month?: number;
+  day?: number;
+}
+
+/** 取得できなかったPDF。ブラウザで開いてもらう。 */
+export interface OpenLink {
+  title: string;
+  url: string;
+}
+
 export interface Paper {
   id: Id;
   biblio: {
     title: string;
     authors: Author[];
     container_title?: string;
-    issued?: { year: number; month?: number; day?: number };
+    issued?: PartialDate;
     volume?: string;
     issue?: string;
     page?: string;
@@ -104,6 +119,7 @@ export interface Paper {
     pmid?: string;
     abstract?: string;
     keywords?: string[];
+    retraction?: { doi?: string; date?: PartialDate };
   };
   label_ids: Id[];
   mark_ids?: Id[];
@@ -268,6 +284,8 @@ export interface Ops {
   ];
   fill_references: [{ token: number; fill: boolean }, number];
   add_identifiers: [{ text: string }, Imported];
+  find_pdfs: [{ ids: Id[] }, { text: string; failed: boolean; links: OpenLink[] }];
+  check_retractions: [Record<string, never>, { found: number; more: boolean }];
   form: [{ id: Id }, Form];
   save_form: [{ id: Id; form: Form }, null];
   fetch_form: [{ form: Form; pmid: boolean }, Form];

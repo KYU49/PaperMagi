@@ -6,7 +6,7 @@ use papermagi_core::{
     cache::{Cache, ListQuery, Scope},
     citation::{self, ExportFormat},
     filename, identifiers,
-    library::{ImportAction, Library, SyncReport},
+    library::{self, ImportAction, Library, SyncReport},
     metadata::ReqwestClient,
     model::FileRole,
     paths,
@@ -96,6 +96,10 @@ enum Command {
     },
     /// 本文を取り出せていないPDFから、もう一度取り出す
     ExtractMissing,
+    /// 無料で公開されているPDFを探して追加する
+    FindPdf { ids: Vec<Uuid> },
+    /// 撤回された論文がないかを調べる
+    CheckRetractions,
     /// 同期フォルダの変更を取り込む
     Sync,
     /// キャッシュDBの場所を表示する
@@ -316,6 +320,26 @@ async fn run(cli: Cli) -> Result<()> {
                 "{}件の本文を取り出しました",
                 lib.extract_missing_texts().await?
             );
+        }
+        Command::FindPdf { ids } => {
+            let r = lib.find_open_pdfs(&http()?, &ids).await?;
+            println!("{}", r.summary());
+            for l in r.links {
+                println!("{}\t{}", l.url, l.title);
+            }
+        }
+        Command::CheckRetractions => {
+            let http = http()?;
+            let mut found = 0;
+            loop {
+                let r = lib.check_retractions(&http).await?;
+                found += r.found;
+                if !r.more {
+                    break;
+                }
+                tokio::time::sleep(library::RETRACTION_INTERVAL).await;
+            }
+            println!("撤回された論文: 新しく{found}件");
         }
         Command::Sync => print_report(&report),
         Command::CachePath => println!("{}", cache_path.display()),

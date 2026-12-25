@@ -18,6 +18,8 @@ import { loadSecret } from "./vault";
 
 /** 1回の通信を待つ時間（ミリ秒）。 */
 const TIMEOUT = 30_000;
+/** ファイルを受け取るのを待つ時間（ミリ秒）。 */
+const FILE_TIMEOUT = 90_000;
 
 interface Request {
   id: number;
@@ -31,14 +33,21 @@ const post = (message: unknown, transfer: Transferable[] = []) =>
 /** 復帰できない異常。画面側でWorkerを作り直す。 */
 const crash = (detail: string) => post({ crash: detail });
 
+const request = (url: string, timeout: number) =>
+  fetch(url, {
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+    signal: AbortSignal.timeout(timeout),
+  });
+
 const http = {
   async get(url: string): Promise<[number, string]> {
-    const response = await fetch(url, {
-      credentials: "omit",
-      referrerPolicy: "no-referrer",
-      signal: AbortSignal.timeout(TIMEOUT),
-    });
+    const response = await request(url, TIMEOUT);
     return [response.status, await response.text()];
+  },
+  async file(url: string): Promise<[number, Uint8Array]> {
+    const response = await request(url, FILE_TIMEOUT);
+    return [response.status, new Uint8Array(await response.arrayBuffer())];
   },
 };
 

@@ -115,6 +115,12 @@ pub enum Op {
     AddIdentifiers {
         text: String,
     },
+    /// 公開されているPDFを探して追加する。
+    FindPdfs {
+        ids: Vec<Uuid>,
+    },
+    /// 撤回されていないかを調べる。`more` なら、少し待ってからもう一度呼ぶ。
+    CheckRetractions,
 
     Form {
         id: Uuid,
@@ -395,6 +401,11 @@ impl App {
                 }
             }
             Op::AddIdentifiers { text } => self.add_identifiers(&text).await,
+            Op::FindPdfs { ids } => {
+                let r = lib.find_open_pdfs(&*self.http, &ids).await?;
+                json!({ "text": r.summary(), "failed": r.error.is_some(), "links": to_json(r.links)? })
+            }
+            Op::CheckRetractions => to_json(lib.check_retractions(&*self.http).await?)?,
 
             Op::Form { id } => {
                 let paper = lib.repository().paper(id).await?;

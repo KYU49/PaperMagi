@@ -58,6 +58,19 @@ export function Modals() {
       return <References list={m.list} />;
     case "identifiers":
       return <Identifiers />;
+    case "links":
+      return (
+        <Dialog title={tr("pdf.links_title")} close={close}>
+          <div>{tr("pdf.links_body")}</div>
+          <div class="open-links">
+            {m.links.map((l) => (
+              <a key={l.url} class="truncate" href={l.url} target="_blank" rel="noreferrer">
+                {l.title}
+              </a>
+            ))}
+          </div>
+        </Dialog>
+      );
     case "cite":
       return <Cite ids={m.ids} />;
     case "edit":

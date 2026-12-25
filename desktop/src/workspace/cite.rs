@@ -448,6 +448,7 @@ impl Workspace {
                     .child(self.selectable(&p.entries, &p.text.entries, cx))
             }
         };
+        let retracted = d.papers.iter().any(|p| p.biblio.retraction.is_some());
         #[cfg(windows)]
         let word = Some(self.render_word(cx));
         #[cfg(not(windows))]
@@ -464,6 +465,14 @@ impl Workspace {
                         .flex_1()
                         .min_w_0()
                         .overflow_y_scroll()
+                        .when(retracted, |d| {
+                            d.child(
+                                div()
+                                    .pb_2()
+                                    .text_color(danger)
+                                    .child(tr!("retraction.cite")),
+                            )
+                        })
                         .child(preview),
                 ),
             )

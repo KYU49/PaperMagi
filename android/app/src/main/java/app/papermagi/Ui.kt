@@ -314,13 +314,13 @@ fun Ask(
     ok: String,
     run: () -> Unit,
     enabled: Boolean = true,
-    cancel: String = tr("common.cancel"),
+    cancel: String? = tr("common.cancel"),
     onCancel: () -> Unit = close,
     content: @Composable ColumnScope.() -> Unit = {},
 ) = AlertDialog(
     onDismissRequest = close,
     confirmButton = { TextButton(run, enabled = enabled) { Text(ok, fontWeight = FontWeight.Bold) } },
-    dismissButton = { TextButton(onCancel) { Text(cancel, color = Muted) } },
+    dismissButton = cancel?.let { { TextButton(onCancel) { Text(it, color = Muted) } } },
     title = { Text(title) },
     text = {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp), content = content)

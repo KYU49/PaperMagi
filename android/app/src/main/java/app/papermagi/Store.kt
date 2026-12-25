@@ -28,6 +28,8 @@ import java.io.File
 
 /** 成功の知らせを出しておく時間（ミリ秒）。 */
 private const val STATUS_TIME = 5_000L
+/** 撤回の確認を続けて行うときに空ける時間（ミリ秒）。 */
+private const val RETRACTION_INTERVAL = 1_500L
 
 sealed interface Screen {
     data object Home : Screen
@@ -52,6 +54,8 @@ sealed interface Popup {
     data class Duplicates(val list: List<Duplicate>, val fillable: List<Fillable>) : Popup
     data class References(val list: List<Fillable>) : Popup
     data class Identifiers(val text: String = "") : Popup
+    /** 取得できなかったPDFの、題名とURL。 */
+    data class Links(val list: List<Pair<String, String>>) : Popup
     data class MarksOf(val ids: List<String>) : Popup
     data class AddLabel(val ids: List<String>) : Popup
     /** `label` は名前を変えるラベル。なければ `parent` の下に作る。 */
@@ -213,6 +217,7 @@ object Store {
         reload()
         sync()
         importWaiting()
+        scope.launch { checkRetractions() }
     }
 
     /** 今の保存先を閉じて、最初の画面に戻る。 */
@@ -442,6 +447,42 @@ object Store {
         launch {
             val r = run("add_identifiers", "text" to text) as JSONObject
             report(r.getInt("added"), r.getInt("known"), r.texts("problems"))
+            reload()
+        }
+    }
+
+    /** 撤回された論文がないかを、裏で調べる。通信できなければ、次に開いたときに調べる。 */
+    private suspend fun checkRetractions() {
+        val opened = core
+        var found = 0
+        try {
+            while (true) {
+                val r = run("check_retractions") as JSONObject
+                if (core !== opened) return
+                found += r.getInt("found")
+                if (!r.getBoolean("more")) break
+                delay(RETRACTION_INTERVAL)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // 急ぐものではないので、知らせない
+        }
+        if (found == 0 || core !== opened) return
+        say(tr("retraction.found", "n" to found))
+        reload()
+    }
+
+    /** 無料で公開されているPDFを探して追加する。 */
+    fun findPdfs(ids: List<String>) {
+        hiding?.cancel()
+        status = Status(tr("pdf.finding"), false)
+        launch {
+            val r = run("find_pdfs", "ids" to ids) as JSONObject
+            val text = r.getString("text")
+            if (r.getBoolean("failed")) fail(text) else if (text.isNotEmpty()) say(text) else status = null
+            val links = r.getJSONArray("links").map { it.getString("title") to it.getString("url") }
+            if (links.isNotEmpty() && popup == null) popup = Popup.Links(links)
             reload()
         }
     }

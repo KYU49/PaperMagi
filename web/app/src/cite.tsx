@@ -37,11 +37,16 @@ async function saveAs(ids: Id[], format: string) {
 
 export function Cite({ ids }: { ids: Id[] }) {
   const [styles, setStyles] = useState<Style[]>([]);
+  const [retracted, setRetracted] = useState(false);
   const [result, setResult] = useState<Citation | { error: string } | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const style = citationStyle.value;
 
   useEffect(() => void run("styles", {}).then(setStyles, fail), []);
+  useEffect(() => {
+    const read = ids.map((id) => run("paper", { id }));
+    Promise.all(read).then((all) => setRetracted(all.some((p) => p.paper.biblio.retraction)), fail);
+  }, [ids]);
   useEffect(() => {
     // 待つ間に別の書式を選んだときは、古い結果を捨てる
     let current = true;
@@ -91,6 +96,7 @@ export function Cite({ ids }: { ids: Id[] }) {
           </div>
         </div>
         <div class="grow scroll cite-preview">
+          {retracted && <div class="danger">{tr("retraction.cite")}</div>}
           {!result && <div class="muted">{tr("common.working")}</div>}
           {result && "error" in result && <div class="danger">{result.error}</div>}
           {ready && (

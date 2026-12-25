@@ -81,6 +81,7 @@ recently_added = "Recently added"
 recently_read = "Recently read"
 unsorted = "No labels"
 metadata_only = "No PDF"
+retracted = "Retracted"
 trash = "Trash"
 
 [label]
@@ -185,6 +186,23 @@ memo = "Notes"
 keywords = "Keywords"
 main = "Main text"
 supporting = "SI"
+
+[pdf]
+find = "Find PDF"
+finding = "Looking for PDFs…"
+added = "Added %{n} PDF(s)"
+preprints = "%{n} of them are preprints"
+none = "No freely available PDF was found"
+missing = "No freely available PDF was found for %{n} paper(s)"
+links_title = "The PDF could not be downloaded automatically"
+links_body = "Open it in your browser, save it, and add it to the paper list."
+
+[retraction]
+tag = "Retracted"
+note = "This paper has been retracted"
+note_date = "This paper was retracted on %{date}"
+found = "Found %{n} retracted paper(s)"
+cite = "This includes a retracted paper"
 
 [reader]
 ai = "AI"

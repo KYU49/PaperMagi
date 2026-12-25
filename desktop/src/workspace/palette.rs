@@ -136,8 +136,12 @@ impl Workspace {
                 r.title.into()
             };
             let year = r.year.map(|y| y.to_string()).unwrap_or_default();
+            let mut hint = format!("{} {year}", r.authors).trim().to_owned();
+            if r.is_retracted {
+                hint = format!("{}  {hint}", t!("retraction.tag"));
+            }
             Item {
-                hint: format!("{} {year}", r.authors).trim().to_owned().into(),
+                hint: hint.into(),
                 ..Item::new("file-text", name, move |this, _, cx| {
                     if has_pdf {
                         this.open_paper(id, None, cx);
@@ -295,8 +299,12 @@ impl Workspace {
             (tr!("scope.recently_read"), Scope::RecentlyRead),
             (tr!("scope.unsorted"), Scope::Unsorted),
             (tr!("scope.metadata_only"), Scope::MetadataOnly),
+            (tr!("scope.retracted"), Scope::Retracted),
             (tr!("scope.trash"), Scope::Trash),
         ] {
+            if scope == Scope::Retracted && self.counts.retracted == 0 {
+                continue;
+            }
             go("folder", name, scope);
         }
         for m in self.marks.active() {

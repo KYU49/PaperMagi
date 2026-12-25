@@ -125,6 +125,20 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Ki
     }
 }
 
+/// 題名の前などに付ける、注意の札（「撤回」など）。
+pub fn tag(text: impl Into<SharedString>, cx: &App) -> Div {
+    let danger = cx.theme().danger;
+    div()
+        .flex_none()
+        .px(px(5.))
+        .rounded(px(3.))
+        .border_1()
+        .border_color(danger)
+        .text_color(danger)
+        .text_xs()
+        .child(text.into())
+}
+
 /// 押すとブラウザで開く文字。
 pub fn link(
     id: impl Into<ElementId>,

@@ -245,6 +245,10 @@ export function Sidebar({ width }: { width: number }) {
     [tr("scope.recently_read"), c.recently_read, "recently_read"],
     [tr("scope.unsorted"), c.unsorted, "unsorted"],
     [tr("scope.metadata_only"), c.metadata_only, "metadata_only"],
+    // ほとんどのライブラリには1件もない
+    ...(c.retracted > 0 || scope.value.type === "retracted"
+      ? ([[tr("scope.retracted"), c.retracted, "retracted"]] as const)
+      : []),
     [tr("scope.trash"), c.trash, "trash"],
   ] as const;
   return (

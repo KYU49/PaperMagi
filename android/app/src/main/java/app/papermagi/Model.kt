@@ -34,6 +34,7 @@ data class Row(
     val marks: List<String>,
     val later: Boolean,
     val hasPdf: Boolean,
+    val retracted: Boolean,
 ) {
     constructor(j: JSONObject) : this(
         j.getString("id"),
@@ -44,6 +45,7 @@ data class Row(
         j.texts("mark_ids"),
         j.getBoolean("is_read_later"),
         j.getBoolean("has_pdf"),
+        j.getBoolean("is_retracted"),
     )
 }
 
@@ -88,6 +90,7 @@ data class Paper(
     /** 「雑誌 巻(号), ページ」。 */
     val journal: String,
     val issued: String,
+    val retraction: Retraction?,
     val doi: String?,
     val pmid: String?,
     val abstract: String?,
@@ -99,6 +102,14 @@ data class Paper(
     val files: List<PaperFile>,
     val notes: List<Note>,
 )
+
+/** 撤回の知らせ。 */
+data class Retraction(val doi: String?, val date: String?)
+
+private fun date(d: JSONObject): String {
+    val rest = listOfNotNull(d.int("month"), d.int("day")).map { "%02d".format(it) }
+    return (listOf(d.getInt("year").toString()) + rest).joinToString("-")
+}
 
 fun paper(j: JSONObject): Paper {
     val p = j.getJSONObject("paper")
@@ -112,17 +123,14 @@ fun paper(j: JSONObject): Paper {
         b.text("issue")?.let { append("($it)") }
         b.text("page")?.let { append(", $it") }
     }
-    val issued = b.optJSONObject("issued")?.let { d ->
-        val rest = listOfNotNull(d.int("month"), d.int("day")).map { "%02d".format(it) }
-        (listOf(d.getInt("year").toString()) + rest).joinToString("-")
-    }
     val files = p.getJSONArray("files").map { it }.filter { it.isNull("deleted_at") }
     return Paper(
         id = p.getString("id"),
         title = b.getString("title"),
         authors = authors.joinToString(", "),
         journal = journal,
-        issued = issued.orEmpty(),
+        issued = b.optJSONObject("issued")?.let(::date).orEmpty(),
+        retraction = b.optJSONObject("retraction")?.let { Retraction(it.text("doi"), it.optJSONObject("date")?.let(::date)) },
         doi = b.text("doi"),
         pmid = b.text("pmid"),
         abstract = b.text("abstract"),

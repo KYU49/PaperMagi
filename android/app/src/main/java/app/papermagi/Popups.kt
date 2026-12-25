@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -42,6 +43,7 @@ fun Popups() {
         is Popup.Duplicates -> Duplicates(p)
         is Popup.References -> References(p.list)
         is Popup.Identifiers -> Identifiers(p.text)
+        is Popup.Links -> Links(p.list)
         is Popup.MarksOf -> MarksOf(p.ids)
         is Popup.AddLabel -> AddLabel(p.ids)
         is Popup.NameLabel -> NameLabel(p)
@@ -129,6 +131,16 @@ private fun Identifiers(given: String) {
         Store.addIdentifiers(text)
     }, text.isNotBlank()) {
         Field(text, { text = it }, Modifier.focusRequester(focus), tr("import.example"), lines = 4, ascii = true)
+    }
+}
+
+/** 取得できなかったPDFを、ブラウザで開いてもらう。 */
+@Composable
+private fun Links(list: List<Pair<String, String>>) {
+    val context = LocalContext.current
+    Ask(tr("pdf.links_title"), ::close, tr("reader.close"), ::close, cancel = null) {
+        Text(tr("pdf.links_body"))
+        for ((title, url) in list) Link(title) { context.show(url) }
     }
 }
 

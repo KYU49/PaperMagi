@@ -149,6 +149,22 @@ pub struct Biblio {
     pub abstract_text: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<String>,
+    /// 撤回されていれば、その知らせ。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retraction: Option<Retraction>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// 論文の撤回の知らせ。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Retraction {
+    /// 撤回を知らせる記事のDOI。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doi: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<IssuedDate>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -181,6 +197,7 @@ impl Biblio {
         fill(&mut self.doi, &other.doi);
         fill(&mut self.pmid, &other.pmid);
         fill(&mut self.abstract_text, &other.abstract_text);
+        fill(&mut self.retraction, &other.retraction);
         if self.keywords.is_empty() {
             self.keywords.clone_from(&other.keywords);
         }

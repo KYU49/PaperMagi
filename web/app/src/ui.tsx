@@ -256,6 +256,11 @@ export function Dialog({
 }
 
 /** 実行する前の確認。 */
+/** 題名の前などに付ける、注意の札（「撤回」など）。 */
+export const Tag = ({ children }: { children: ComponentChildren }) => (
+  <span class="tag">{children}</span>
+);
+
 export function Confirm({
   title,
   body,

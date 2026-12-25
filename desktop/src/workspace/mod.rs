@@ -41,7 +41,9 @@ use models::Download;
 use papermagi_core::{
     cache::{Counts, ListQuery, PaperRow, Scope, SortKey},
     identifiers,
-    library::{ImportAction, ImportCandidate, KnownReference, LinkedPdf},
+    library::{
+        ImportAction, ImportCandidate, KnownReference, LinkedPdf, OpenLink, RETRACTION_INTERVAL,
+    },
     model::{AnnotationSet, LabelSet, MarkSet, Paper, PaperFile},
     references,
 };
@@ -148,6 +150,8 @@ enum Modal {
     /// 登録済みの論文に、文献ファイルにあった情報を書き足すか選ぶ。
     KnownReferences(Vec<KnownReference>),
     AddIdentifiers,
+    /// 取得できなかったPDFを、ブラウザで開いてもらう。
+    OpenLinks(Vec<OpenLink>),
     ConfirmPurge(Vec<Uuid>),
     RemoveLabel {
         paper: Uuid,
@@ -566,6 +570,80 @@ impl Workspace {
         self.selected.clear();
         self.detail = None;
         self.reload(cx);
+        self.check_retractions(cx);
+    }
+
+    /// 撤回された論文がないかを、裏で調べる。通信できなければ、次に開いたときに調べる。
+    fn check_retractions(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        let library = s.clone();
+        let task = self.runtime.spawn(async move {
+            let mut found = 0;
+            while let Some(http) = &s.http {
+                let Ok(r) = s.library.check_retractions(http).await else {
+                    break;
+                };
+                found += r.found;
+                if !r.more {
+                    break;
+                }
+                tokio::time::sleep(RETRACTION_INTERVAL).await;
+            }
+            found
+        });
+        cx.spawn(async move |this, cx| {
+            let found = task.await.unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                // 調べている間に、別のライブラリを開いたとき
+                let same = this
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| Arc::ptr_eq(s, &library));
+                if found > 0 && same {
+                    this.say(tr!("retraction.found", n = found), cx);
+                    this.reload(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 無料で公開されているPDFを探して追加する。
+    fn find_pdfs(&mut self, ids: Vec<Uuid>, cx: &mut Context<Self>) {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        self.say(tr!("pdf.finding"), cx);
+        self.run(
+            async move {
+                match &s.http {
+                    Some(http) => s.library.find_open_pdfs(http, &ids).await,
+                    None => Err(papermagi_core::Error::Http(
+                        t!("import.offline").into_owned(),
+                    )),
+                }
+            },
+            |this, result, cx| match result {
+                Ok(r) => {
+                    let text = r.summary();
+                    if r.error.is_some() {
+                        this.fail(text, cx);
+                    } else if text.is_empty() {
+                        this.status = None;
+                    } else {
+                        this.say(text, cx);
+                    }
+                    if !r.links.is_empty() && this.modal.is_none() {
+                        this.modal = Some(Modal::OpenLinks(r.links));
+                    }
+                    this.reload(cx);
+                }
+                Err(e) => this.fail(e, cx),
+            },
+            cx,
+        );
     }
 
     fn choose_folder(&mut self, cx: &mut Context<Self>) {

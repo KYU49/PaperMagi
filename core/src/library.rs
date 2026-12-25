@@ -19,6 +19,7 @@ use crate::{
 };
 use futures_util::{StreamExt, stream};
 use rust_i18n::t;
+use serde::Serialize;
 use serde_json::Map;
 use std::{
     collections::{BTreeSet, HashMap},
@@ -62,6 +63,58 @@ pub struct ImportCandidate {
     pub duplicates: Vec<Duplicate>,
     /// 書誌情報を取得できなかった理由。取り込み自体はできる。
     pub metadata_error: Option<Error>,
+}
+
+/// 続けて [`Library::check_retractions`] を呼ぶときに空ける時間。Crossrefは、続けて問い合わせると断る。
+pub const RETRACTION_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// [`Library::check_retractions`] の結果。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct RetractionCheck {
+    /// 新しく、撤回されていると分かった論文の数。
+    pub found: usize,
+    /// まだ調べていない論文がある。
+    pub more: bool,
+}
+
+/// [`Library::find_open_pdfs`] の結果。
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct OpenPdfs {
+    pub added: usize,
+    /// `added` のうち、査読前の原稿の数。
+    pub preprints: usize,
+    /// 公開されているPDFが見つからなかった論文の数。
+    pub missing: usize,
+    /// 公開されているが、取得できなかった論文。ブラウザで開けば見られることが多い。
+    pub links: Vec<OpenLink>,
+    /// 途中でやめた理由。
+    pub error: Option<String>,
+}
+
+impl OpenPdfs {
+    /// 画面に出す知らせ。何もしていなければ空。
+    pub fn summary(&self) -> String {
+        let mut parts = vec![];
+        if self.added > 0 {
+            parts.push(t!("pdf.added", n = self.added));
+        }
+        if self.preprints > 0 {
+            parts.push(t!("pdf.preprints", n = self.preprints));
+        }
+        if self.missing == 1 && self.added == 0 && self.links.is_empty() {
+            parts.push(t!("pdf.none"));
+        } else if self.missing > 0 {
+            parts.push(t!("pdf.missing", n = self.missing));
+        }
+        parts.extend(self.error.as_deref().map(Into::into));
+        parts.join(" / ")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OpenLink {
+    pub title: String,
+    pub url: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -964,6 +1017,107 @@ impl Library {
         let mut paper = Paper::new(biblio);
         self.save_paper(&mut paper).await?;
         Ok(Ok(paper))
+    }
+
+    /// 撤回されていないかを、しばらく調べていない論文について調べる。
+    ///
+    /// 1回に [`metadata::crossref::MAX_CHECKED`] 件まで。残りがあれば、1秒ほど空けてもう一度呼ぶ。
+    pub async fn check_retractions(&self, http: &dyn HttpClient) -> Result<RetractionCheck> {
+        const N: usize = metadata::crossref::MAX_CHECKED;
+        let mut dois = self.cache().unchecked_dois(N + 1)?;
+        let more = dois.len() > N;
+        dois.truncate(N);
+        let mut out = RetractionCheck { found: 0, more };
+        if dois.is_empty() {
+            return Ok(out);
+        }
+        for (doi, retraction) in metadata::crossref::retractions(http, &dois).await? {
+            let papers = self.cache().papers_with_doi(&doi)?;
+            for (id, known) in papers {
+                if known == retraction.is_some() {
+                    continue;
+                }
+                let changed = self
+                    .update_paper(id, |p| p.biblio.retraction = retraction.clone())
+                    .await;
+                match changed {
+                    Ok(_) => out.found += usize::from(retraction.is_some()),
+                    // 他の端末で削除された
+                    Err(Error::NotFound(_)) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        self.cache().mark_checked(&dois)?;
+        Ok(out)
+    }
+
+    /// PDFのない論文に、無料で公開されているPDFを探して追加する。
+    pub async fn find_open_pdfs(&self, http: &dyn HttpClient, ids: &[Uuid]) -> Result<OpenPdfs> {
+        let mut out = OpenPdfs::default();
+        for id in ids {
+            let paper = self.repo.paper(*id).await?;
+            if paper.active_files().any(|f| f.role == FileRole::Main) {
+                continue;
+            }
+            let Some(doi) = &paper.biblio.doi else {
+                out.missing += 1;
+                continue;
+            };
+            let found = match metadata::open_access::find(http, doi).await {
+                Ok(f) => f,
+                Err(e) => {
+                    out.error = Some(e.to_string());
+                    break;
+                }
+            };
+            let mut added = None;
+            for pdf in &found.pdfs {
+                if self.attach_open_pdf(http, &paper, &pdf.url).await? {
+                    added = Some(pdf.preprint);
+                    break;
+                }
+            }
+            let page = found.page.or(found.pdfs.into_iter().next().map(|p| p.url));
+            match (added, page) {
+                (Some(preprint), _) => {
+                    out.added += 1;
+                    out.preprints += usize::from(preprint);
+                }
+                (None, Some(url)) => out.links.push(OpenLink {
+                    title: paper.biblio.title,
+                    url,
+                }),
+                (None, None) => out.missing += 1,
+            }
+        }
+        Ok(out)
+    }
+
+    /// 取得できないか、別の資料なら `false`。
+    async fn attach_open_pdf(
+        &self,
+        http: &dyn HttpClient,
+        paper: &Paper,
+        url: &str,
+    ) -> Result<bool> {
+        let Ok(data) = http.get_file(url).await else {
+            return Ok(false);
+        };
+        let name = url.split(['?', '#']).next().unwrap_or_default();
+        let name = name.rsplit('/').next().unwrap_or_default();
+        let Ok(c) = self.prepare_import(data, name, None).await else {
+            return Ok(false);
+        };
+        if !metadata::open_access::matches_title(&paper.biblio.title, &c.analysis.pages) {
+            return Ok(false);
+        }
+        let action = ImportAction::AttachTo {
+            paper_id: paper.id,
+            role: FileRole::Main,
+        };
+        self.commit_import(c, action).await?;
+        Ok(true)
     }
 
     fn known_papers(&self) -> Result<KnownPapers> {

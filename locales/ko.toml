@@ -81,6 +81,7 @@ recently_added = "최근 추가"
 recently_read = "최근 읽음"
 unsorted = "라벨 없음"
 metadata_only = "PDF 없음"
+retracted = "철회된 논문"
 trash = "휴지통"
 
 [label]
@@ -185,6 +186,23 @@ memo = "메모"
 keywords = "키워드"
 main = "본문"
 supporting = "보충"
+
+[pdf]
+find = "PDF 찾기"
+finding = "PDF를 찾는 중…"
+added = "PDF %{n}개를 추가했습니다"
+preprints = "그중 %{n}개는 심사 전 원고입니다"
+none = "공개된 PDF를 찾지 못했습니다"
+missing = "논문 %{n}편은 공개된 PDF를 찾지 못했습니다"
+links_title = "PDF를 자동으로 가져오지 못했습니다"
+links_body = "브라우저에서 열어 저장한 다음 논문 목록에 추가하세요."
+
+[retraction]
+tag = "철회"
+note = "철회된 논문입니다"
+note_date = "%{date}에 철회된 논문입니다"
+found = "철회된 논문 %{n}편을 찾았습니다"
+cite = "철회된 논문이 포함되어 있습니다"
 
 [reader]
 spread = "두 쪽 보기"
