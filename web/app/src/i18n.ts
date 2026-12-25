@@ -22,7 +22,12 @@ export const chosenLanguage = signal<string | null>(stored.language ?? null);
 export const language = computed(() => {
   const chosen = chosenLanguage.value;
   if (chosen && messages[chosen]) return chosen;
-  return navigator.language.toLowerCase().startsWith("ja") ? "ja" : "en";
+  const own = navigator.language.toLowerCase();
+  if (own.startsWith("ja")) return "ja";
+  if (own.startsWith("ko")) return "ko";
+  // 繁体字の地域では、簡体字より英語のほうが読みやすいことが多い
+  if (own.startsWith("zh") && !/hant|tw|hk|mo/.test(own)) return "zh-CN";
+  return "en";
 });
 
 /** 画面に出す文言。`key` は「区分.名前」。 */

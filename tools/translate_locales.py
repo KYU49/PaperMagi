@@ -76,7 +76,7 @@ def translate(server, text, english, lang):
 
 
 def save(name, messages, order):
-    out = [f"# {TARGETS[name][1]}。tools/translate_locales.py で作った。手で直してよい。"]
+    out = [f"# {TARGETS[name][1]}。訳のない項目は tools/translate_locales.py で足せる。手で直してよい。"]
     section = None
     for key in order:
         if key not in messages:

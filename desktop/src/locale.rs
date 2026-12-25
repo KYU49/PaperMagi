@@ -13,7 +13,7 @@ macro_rules! tr {
     };
 }
 
-/// 設定に合う言語。設定がなければ、OSが日本語のときだけ日本語、それ以外は英語。
+/// 設定に合う言語。設定がなければOSの言語、その訳がなければ英語。
 pub fn resolve(setting: Option<&str>) -> String {
     match setting.filter(|s| locales().iter().any(|l| l == s)) {
         Some(s) => s.to_owned(),
@@ -22,8 +22,12 @@ pub fn resolve(setting: Option<&str>) -> String {
 }
 
 fn default_for(os: &str) -> &'static str {
-    match os.split(['-', '_']).next() {
-        Some(l) if l.eq_ignore_ascii_case("ja") => "ja",
+    let os = os.to_lowercase().replace('_', "-");
+    match os.split(['-', '.']).next() {
+        Some("ja") => "ja",
+        Some("ko") => "ko",
+        // 繁体字の地域では、簡体字より英語のほうが読みやすいことが多い
+        Some("zh") if !["hant", "tw", "hk", "mo"].iter().any(|t| os.contains(t)) => "zh-CN",
         _ => "en",
     }
 }
@@ -69,8 +73,11 @@ mod tests {
             ("ja-JP", "ja"),
             ("ja_JP.UTF-8", "ja"),
             ("en-US", "en"),
-            ("ko-KR", "en"),
-            ("zh-Hans-CN", "en"),
+            ("ko-KR", "ko"),
+            ("zh-Hans-CN", "zh-CN"),
+            ("zh_CN.UTF-8", "zh-CN"),
+            ("zh-Hant-TW", "en"),
+            ("zh-HK", "en"),
             ("", "en"),
         ] {
             assert_eq!(default_for(os), expected, "{os}");

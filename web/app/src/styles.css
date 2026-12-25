@@ -33,6 +33,15 @@ body {
   font: 400 13px/1.55 "Zen Kaku Gothic New", system-ui, sans-serif;
 }
 
+/* 日本語の漢字の字形で出ないように、言語に合う書体にする */
+html:lang(zh-CN) body {
+  font-family: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+}
+
+html:lang(ko) body {
+  font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", system-ui, sans-serif;
+}
+
 ::selection {
   background: #f0c4c6;
 }
