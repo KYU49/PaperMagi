@@ -58,6 +58,7 @@ fn every_key_in_code_exists() {
         "core/src",
         "pdf/src",
         "desktop/src",
+        "app/src",
         "web/src",
         "web/app/src",
     ]

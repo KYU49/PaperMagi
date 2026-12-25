@@ -1,14 +1,13 @@
-//! TypeScriptから動かすpdfium（`web/app/src/worker/pdfium.ts`）と、開いているPDF。
+//! TypeScriptから動かすpdfium（`web/app/src/worker/pdfium.ts`）。
 //!
 //! 描画はTypeScriptだけで行う。文字の選択と検索は、デスクトップ版と同じ処理を使う。
 
 use crate::fs::message;
 use async_trait::async_trait;
 use js_sys::{Array, Float32Array, Uint32Array};
+use papermagi_app::{PageValues, PdfReader};
 use papermagi_core::{Error, Result, pdf::TextExtractor};
-use papermagi_pdf::{PageSize, PdfError, TextChar, ViewRect, plain_text, search::SearchText};
-use std::{collections::HashMap, rc::Rc};
-use uuid::Uuid;
+use papermagi_pdf::{PdfError, TextChar, ViewRect, plain_text};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -20,7 +19,7 @@ extern "C" {
     #[wasm_bindgen(method, catch)]
     fn open(this: &Pdfium, data: &[u8]) -> std::result::Result<u32, JsValue>;
     #[wasm_bindgen(method)]
-    pub fn close(this: &Pdfium, doc: u32);
+    fn close(this: &Pdfium, doc: u32);
     /// ページごとに、幅、高さ、表示用の座標への変換（6つ）。
     #[wasm_bindgen(method)]
     fn sizes(this: &Pdfium, doc: u32) -> Float32Array;
@@ -54,41 +53,22 @@ impl TextExtractor for Extractor {
     }
 }
 
-/// 開いているPDF。
-pub struct Doc {
-    /// pdfium側の番号。
-    pub handle: u32,
-    pub paper: Uuid,
-    pub file: Uuid,
-    pub pages: Vec<PageSize>,
-    /// [`Pdfium::sizes`] の値。画面でも、注釈の位置を計算するのに使う。
-    pub sizes: Vec<f32>,
-    chars: HashMap<usize, Rc<Vec<TextChar>>>,
-    texts: HashMap<usize, Rc<SearchText>>,
-}
+pub struct Reader(pub Pdfium);
 
-impl Doc {
-    pub fn open(pdfium: &Pdfium, paper: Uuid, file: Uuid, data: &[u8]) -> Result<Self> {
-        let handle = pdfium.open(data).map_err(error)?;
-        let sizes = pdfium.sizes(handle).to_vec();
-        let pages = sizes.as_chunks::<8>().0.iter();
-        let pages = pages.map(|p| PageSize::new(p[0], p[1], [p[2], p[3], p[4], p[5], p[6], p[7]]));
-        Ok(Self {
-            handle,
-            paper,
-            file,
-            pages: pages.collect(),
-            sizes,
-            chars: HashMap::new(),
-            texts: HashMap::new(),
-        })
+#[async_trait(?Send)]
+impl PdfReader for Reader {
+    async fn open(&self, data: &[u8]) -> Result<(u32, Vec<PageValues>)> {
+        let handle = self.0.open(data).map_err(error)?;
+        let sizes = self.0.sizes(handle).to_vec();
+        Ok((handle, sizes.as_chunks::<8>().0.to_vec()))
     }
 
-    pub fn chars(&mut self, pdfium: &Pdfium, page: usize) -> Result<Rc<Vec<TextChar>>> {
-        if let Some(c) = self.chars.get(&page) {
-            return Ok(c.clone());
-        }
-        let result = pdfium.chars(self.handle, page as u32).map_err(error)?;
+    fn close(&self, handle: u32) {
+        self.0.close(handle);
+    }
+
+    async fn chars(&self, handle: u32, page: usize) -> Result<Vec<TextChar>> {
+        let result = self.0.chars(handle, page as u32).map_err(error)?;
         let codes = Uint32Array::new(&result.get(0)).to_vec();
         let rects = Float32Array::new(&result.get(1)).to_vec();
         let chars = codes.iter().zip(rects.as_chunks::<4>().0);
@@ -103,17 +83,6 @@ impl Doc {
             });
             Some(TextChar { ch, rect })
         });
-        let chars = Rc::new(chars.collect::<Vec<_>>());
-        self.chars.insert(page, chars.clone());
-        Ok(chars)
-    }
-
-    pub fn text(&mut self, pdfium: &Pdfium, page: usize) -> Result<Rc<SearchText>> {
-        if let Some(t) = self.texts.get(&page) {
-            return Ok(t.clone());
-        }
-        let text = Rc::new(SearchText::new(&self.chars(pdfium, page)?));
-        self.texts.insert(page, text.clone());
-        Ok(text)
+        Ok(chars.collect())
     }
 }

@@ -21,6 +21,12 @@ impl PageSize {
         }
     }
 
+    /// [`Self::new`] に渡す値を並べたもの。
+    pub fn values(&self) -> [f32; 8] {
+        let [a, b, c, d, e, f] = self.to_view;
+        [self.width, self.height, a, b, c, d, e, f]
+    }
+
     /// 回転も切り取りもないページ。
     #[cfg(test)]
     pub(crate) fn upright(width: f32, height: f32) -> Self {

@@ -1,11 +1,9 @@
 //! Google Driveに接続する手順と、ログイン。
 
 use super::*;
-use crate::{
-    config::{DriveDraft, DriveLibrary},
-    drive::{self, DesktopDrive},
-};
+use crate::config::{DriveDraft, DriveLibrary};
 use gpui_component::{Disableable, Sizable, checkbox::Checkbox, input::Input};
+use papermagi_app::drive::{self, NativeDrive};
 use papermagi_core::{
     drive::{DriveSettings, check_client_id},
     storage::drive::{DriveFolder, FOLDER_NAME, default_folder, find_libraries},
@@ -108,7 +106,7 @@ impl Workspace {
         let abort = task.abort_handle();
         let _task = cx.spawn(async move |this, cx| {
             if let Ok(url) = rx.await {
-                let _ = this.update(cx, |this, cx| drive::open_browser(url, &this.runtime, cx));
+                let _ = this.update(cx, |this, cx| open_browser(url, &this.runtime, cx));
             }
             let Ok(result) = task.await else { return };
             let _ = this.update(cx, |this, cx| {
@@ -171,7 +169,7 @@ impl Workspace {
         let id = client_id.clone();
         self.run(
             async move {
-                let client = DesktopDrive::new(&id)?;
+                let client = NativeDrive::new(&id)?;
                 let mut found = vec![];
                 if !create {
                     found = find_libraries(client.clone()).await?;
@@ -205,7 +203,7 @@ impl Workspace {
 
     /// `ask` なら、ログインが切れているときにログインする。
     pub(super) fn open_drive(&mut self, library: DriveLibrary, ask: bool, cx: &mut Context<Self>) {
-        let client = match DesktopDrive::new(&library.client_id) {
+        let client = match NativeDrive::new(&library.client_id) {
             Ok(c) => c,
             Err(e) => return self.fail(e, cx),
         };
@@ -651,5 +649,14 @@ impl Workspace {
                 .child(text)
                 .child(action),
         )
+    }
+}
+
+/// ログインの画面を既定のブラウザで開く。模擬のGoogleで試すときは、画面を出さずに済ませる。
+fn open_browser(url: String, runtime: &tokio::runtime::Handle, cx: &gpui::App) {
+    if drive::fake_google().is_some() {
+        runtime.spawn(reqwest::get(url));
+    } else {
+        cx.open_url(&url);
     }
 }

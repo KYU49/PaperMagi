@@ -8,6 +8,7 @@ name = "papermagi-desktop"
 path = "src/main.rs"
 
 [dependencies]
+papermagi-app = { path = "../app" }
 papermagi-core = { path = "../core" }
 papermagi-pdf = { path = "../pdf" }
 async-trait = "0.1"

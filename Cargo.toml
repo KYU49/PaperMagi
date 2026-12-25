@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["core", "pdf", "cli", "mcp", "desktop", "web"]
+members = ["core", "pdf", "app", "cli", "mcp", "desktop", "web", "android/core"]
 # Rust 1.99以前やGUIのない環境でも、coreとcliだけを普通にビルドできるようにする
-default-members = ["core", "pdf", "cli", "mcp"]
+default-members = ["core", "pdf", "app", "cli", "mcp"]
 
 [workspace.package]
 version = "0.1.0"

@@ -1,6 +1,6 @@
 // Workerとの通信と、受け渡しするデータの形。
 //
-// 操作の名前と引数は、`web/src/ops.rs` の `Op` に合わせる。
+// 操作の名前と引数は、`app/src/ops.rs` の `Op` に合わせる。
 
 import type { DriveFolder, DriveSettings } from "./config";
 

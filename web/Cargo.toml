@@ -9,6 +9,7 @@ crate-type = ["cdylib"]
 
 # ブラウザ（wasm32）専用。他の環境では空のクレートになる
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+papermagi-app = { path = "../app", default-features = false }
 papermagi-core = { path = "../core", default-features = false, features = ["library"] }
 papermagi-pdf = { path = "../pdf", default-features = false }
 async-trait = "0.1"

@@ -1,6 +1,6 @@
 //! Google Driveとの通信とログイン。
 //!
-//! クライアントシークレットとリフレッシュトークンは、OSの保管庫にだけ置く。
+//! クライアントシークレットとリフレッシュトークンは、端末の保管庫にだけ置く。
 
 use crate::secrets;
 use async_trait::async_trait;
@@ -89,7 +89,7 @@ fn target(url: &str) -> Cow<'_, str> {
     url.into()
 }
 
-fn fake_google() -> Option<String> {
+pub fn fake_google() -> Option<String> {
     cfg!(debug_assertions)
         .then(|| std::env::var("PAPERMAGI_GOOGLE").ok())
         .flatten()
@@ -116,7 +116,7 @@ async fn ask(client: &reqwest::Client, form: String) -> Result<(u16, Vec<u8>)> {
     Ok((status, body.to_vec()))
 }
 
-pub struct DesktopDrive {
+pub struct NativeDrive {
     http: SharedClient,
     client_id: String,
     access: Mutex<Option<Access>>,
@@ -129,7 +129,7 @@ struct Access {
     lasts: Duration,
 }
 
-impl DesktopDrive {
+impl NativeDrive {
     pub fn new(client_id: &str) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             http: http()?,
@@ -151,7 +151,7 @@ impl DesktopDrive {
 }
 
 #[async_trait]
-impl DriveClient for DesktopDrive {
+impl DriveClient for NativeDrive {
     async fn token(&self, renew: bool) -> Result<String> {
         let mut access = self.access.lock().await;
         if let Some(a) = &*access {
@@ -282,14 +282,5 @@ async fn answer(mut stream: TcpStream, login: Arc<Login>, tx: mpsc::Sender<Resul
     let _ = stream.shutdown().await;
     if let Some(code) = code {
         let _ = tx.send(code).await;
-    }
-}
-
-/// ログインの画面を既定のブラウザで開く。模擬のGoogleで試すときは、画面を出さずに済ませる。
-pub fn open_browser(url: String, runtime: &tokio::runtime::Handle, cx: &gpui::App) {
-    if fake_google().is_some() {
-        runtime.spawn(reqwest::get(url));
-    } else {
-        cx.open_url(&url);
     }
 }

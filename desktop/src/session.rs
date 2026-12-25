@@ -1,9 +1,7 @@
 //! 開いている同期フォルダと、裏で処理を動かす仕組み。
 
-use crate::{
-    config::{self, DriveLibrary},
-    drive::DesktopDrive,
-};
+use crate::config::{self, DriveLibrary};
+use papermagi_app::drive::NativeDrive;
 use papermagi_core::{
     cache::Cache,
     library::Library,
@@ -30,7 +28,7 @@ use uuid::Uuid;
 pub struct Session {
     /// 同期フォルダの場所。Google Driveなら `None`。
     folder: Option<PathBuf>,
-    pub drive: Option<Arc<DesktopDrive>>,
+    pub drive: Option<Arc<NativeDrive>>,
     /// 同期フォルダのID。
     pub id: Uuid,
     pub library: Library,
@@ -55,7 +53,7 @@ impl Session {
 
     pub async fn open_drive(
         library: &DriveLibrary,
-        client: Arc<DesktopDrive>,
+        client: Arc<NativeDrive>,
         pdf: Option<PdfEngine>,
         runtime: Handle,
     ) -> papermagi_core::Result<Self> {

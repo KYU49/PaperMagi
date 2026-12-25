@@ -586,12 +586,19 @@ pub async fn default_folder(client: Arc<dyn DriveClient>) -> Result<DriveFolder>
 
 // ---- 読み書き ----
 
+/// 取得したPDFを、アプリを終了しても残しておく場所。いつ消えてもよい。
+pub trait BlobStore: MaybeSendSync {
+    fn get(&self, revision: &str) -> Option<Vec<u8>>;
+    fn put(&self, revision: &str, data: &[u8]);
+}
+
 pub struct DriveBackend {
     api: Api,
     root: String,
     index: async_lock::Mutex<Index>,
     /// 使ったばかりのPDF。`revision` で引く。
     blobs: Mutex<VecDeque<(String, Arc<Vec<u8>>)>>,
+    store: Option<Box<dyn BlobStore>>,
 }
 
 impl DriveBackend {
@@ -602,7 +609,14 @@ impl DriveBackend {
             root,
             index: Default::default(),
             blobs: Default::default(),
+            store: None,
         }
+    }
+
+    /// 使ったPDFを `store` にも残す。
+    pub fn with_store(mut self, store: impl BlobStore + 'static) -> Self {
+        self.store = Some(Box::new(store));
+        self
     }
 
     async fn list(&self, id: &str) -> Result<Dir> {
@@ -758,6 +772,9 @@ impl DriveBackend {
         if self.blob(revision).is_some() {
             return;
         }
+        if let Some(s) = &self.store {
+            s.put(revision, data);
+        }
         let mut blobs = self.blobs.lock().unwrap_or_else(|e| e.into_inner());
         blobs.push_back((revision.to_owned(), Arc::new(data.to_vec())));
         // いちばん新しいものは、大きくても残す
@@ -794,10 +811,14 @@ impl StorageBackend for DriveBackend {
             let Some(e) = self.find(path, fresh).await? else {
                 continue;
             };
-            if is_pdf(path)
-                && let Some(data) = self.blob(&e.revision)
-            {
-                return Ok(data.to_vec());
+            if is_pdf(path) {
+                if let Some(data) = self.blob(&e.revision) {
+                    return Ok(data.to_vec());
+                }
+                if let Some(data) = self.store.as_ref().and_then(|s| s.get(&e.revision)) {
+                    self.keep(&e.revision, &data);
+                    return Ok(data);
+                }
             }
             if let Some(data) = self.api.download(&e.id).await? {
                 if is_pdf(path) {

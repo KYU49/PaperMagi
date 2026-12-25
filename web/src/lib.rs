@@ -2,7 +2,7 @@
 //!
 //! Web Workerの中で動かす。ファイルの読み書き、通信、pdfiumはブラウザのAPIなので、
 //! TypeScript側の部品を受け取り、coreのTraitにつなぐ（[`fs`]、[`http`]、[`pdf`]）。
-//! 画面からの操作は、すべて [`ops`] を通す。
+//! 画面からの操作は、すべて `papermagi_app::ops` を通す。
 #![cfg(target_arch = "wasm32")]
 // coreの `Arc` は、スレッドを使うデスクトップ版と型をそろえるため
 #![allow(clippy::arc_with_non_send_sync)]
@@ -10,23 +10,21 @@
 mod drive;
 mod fs;
 mod http;
-mod ops;
 mod pdf;
 
 use drive::{Drive, FetchDrive};
 use fs::{Folder, WasmFsBackend};
 use http::{FetchClient, Http};
-use ops::Op;
 use papermagi_core::{
     cache::Cache,
-    library::{ImportCandidate, KnownReference, Library},
+    library::Library,
     repository::Repository,
     storage::{StorageBackend, drive::DriveBackend},
     sync::FolderSyncCoordinator,
 };
-use pdf::{Doc, Extractor, Pdfium};
+use pdf::{Extractor, Pdfium, Reader};
 use sqlite_wasm_vfs::sahpool::{OpfsSAHPoolCfg, install};
-use std::{cell::RefCell, collections::HashMap, sync::Arc};
+use std::sync::Arc;
 use uuid::Uuid;
 use wasm_bindgen::prelude::*;
 
@@ -61,28 +59,7 @@ fn js_error(e: impl ToString) -> JsValue {
 
 /// 開いている同期フォルダ。
 #[wasm_bindgen]
-pub struct App {
-    library: Library,
-    http: FetchClient,
-    pdfium: Pdfium,
-    state: RefCell<State>,
-}
-
-/// 開いているPDFと、利用者の返事を待っている取り込み。番号で指定する。
-#[derive(Default)]
-struct State {
-    next: u32,
-    docs: HashMap<u32, Doc>,
-    duplicates: HashMap<u32, ImportCandidate>,
-    fillable: HashMap<u32, Vec<KnownReference>>,
-}
-
-impl State {
-    fn number(&mut self) -> u32 {
-        self.next += 1;
-        self.next
-    }
-}
+pub struct App(papermagi_app::App);
 
 /// 検索用のデータベースを、ブラウザの保存領域に開く。
 ///
@@ -140,31 +117,26 @@ impl App {
         let (library, _) = Library::open(storage, sync, cache, device)
             .await
             .map_err(js_error)?;
-        Ok(App {
-            library: library.with_text_extractor(Arc::new(Extractor(pdfium.clone()))),
-            http: FetchClient(http),
-            pdfium,
-            state: RefCell::default(),
-        })
+        let library = library.with_text_extractor(Arc::new(Extractor(pdfium.clone())));
+        Ok(App(papermagi_app::App::new(
+            library,
+            Arc::new(FetchClient(http)),
+            Arc::new(Reader(pdfium)),
+        )))
     }
 
-    /// 画面からの操作。引数も結果もJSON。形は [`ops::Op`] を参照。
+    /// 画面からの操作。引数も結果もJSON。形は `papermagi_app::ops::Op` を参照。
     pub async fn run(&self, op: String) -> Result<String, JsValue> {
-        let op: Op = serde_json::from_str(&op).map_err(js_error)?;
-        let result = self.perform(op).await.map_err(js_error)?;
-        Ok(result.to_string())
+        self.0.run(&op).await.map_err(js_error)
     }
 
     /// PDFか文献ファイルを1つ取り込む。結果はJSON。
     pub async fn import(&self, name: String, data: Vec<u8>) -> Result<String, JsValue> {
-        let result = self.import_file(&name, data).await.map_err(js_error)?;
-        Ok(result.to_string())
+        self.0.import(&name, data).await.map_err(js_error)
     }
 
     /// 引用の書式（`.csl`）を追加する。結果はJSON。
     pub async fn add_style(&self, csl: Vec<u8>) -> Result<String, JsValue> {
-        let added = self.library.add_style(&csl, Some(&self.http)).await;
-        let added = added.map_err(js_error)?;
-        serde_json::to_string(&added).map_err(js_error)
+        self.0.add_style(&csl).await.map_err(js_error)
     }
 }

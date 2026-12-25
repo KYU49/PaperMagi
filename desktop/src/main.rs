@@ -3,7 +3,6 @@
 mod ai;
 mod assets;
 mod config;
-mod drive;
 mod ime;
 mod llama;
 #[macro_use]
@@ -43,6 +42,7 @@ fn main() {
         Ok(p) => (Some(p), None),
         Err(e) => (None, Some(e.to_string())),
     };
+    papermagi_app::secrets::use_vault(secrets::OsVault);
     // 最初の通信から使えるように、画面を出す前に決める
     let proxy_error = match runtime.block_on(proxy::resolve(&config.proxy, None)) {
         Ok(p) => {

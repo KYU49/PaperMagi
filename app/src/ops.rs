@@ -1,9 +1,9 @@
 //! 画面からの操作。
 //!
 //! 引数の形は [`Op`]、結果の形は `web/app/src/api.ts` の `Ops` に書いてある。片方を変えたら、
-//! もう片方も変える。
+//! もう片方も変える。Android版は `android/app/src/main/java/app/papermagi/Core.kt` から呼ぶ。
 
-use crate::{App, pdf::Doc};
+use crate::{App, Doc, page_size};
 use papermagi_core::{
     Error, Result,
     annotations::{self, Reconciled},
@@ -388,7 +388,7 @@ impl App {
 
             Op::ResolveDuplicate { token, choice } => self.resolve(token, choice).await?,
             Op::FillReferences { token, fill } => {
-                let list = self.state.borrow_mut().fillable.remove(&token);
+                let list = self.state().fillable.remove(&token);
                 match list.filter(|_| fill) {
                     Some(list) => json!(lib.fill_references(list).await?),
                     None => json!(0),
@@ -415,7 +415,7 @@ impl App {
                 };
                 let id =
                     identifiers::parse(text).ok_or_else(|| Error::Invalid(invalid.into_owned()))?;
-                let mut found = metadata::fetch(&self.http, &id).await?;
+                let mut found = metadata::fetch(&*self.http, &id).await?;
                 // 取得できなかった項目は、今の入力を残す
                 let mut current = Default::default();
                 if form.apply(&mut current).is_ok() {
@@ -530,11 +530,11 @@ impl App {
             }
 
             Op::Lines { doc, page } => {
-                let chars = self.with_doc(doc, |d| d.chars(&self.pdfium, page))?;
+                let chars = self.chars(doc, page).await?;
                 rect_list(&select::select(&chars, 0..chars.len()).rects)
             }
             Op::Caret { doc, page, x, y } => {
-                let chars = self.with_doc(doc, |d| d.chars(&self.pdfium, page))?;
+                let chars = self.chars(doc, page).await?;
                 json!(select::caret(&chars, x, y))
             }
             Op::Select {
@@ -544,14 +544,14 @@ impl App {
                 x,
                 y,
             } => {
-                let chars = self.with_doc(doc, |d| d.chars(&self.pdfium, page))?;
+                let chars = self.chars(doc, page).await?;
                 match select::caret(&chars, x, y) {
                     Some(at) => selection(&chars, anchor.min(at)..anchor.max(at)),
                     None => Value::Null,
                 }
             }
             Op::Word { doc, page, x, y } => {
-                let chars = self.with_doc(doc, |d| d.chars(&self.pdfium, page))?;
+                let chars = self.chars(doc, page).await?;
                 let word = select::word(&chars, x, y).filter(|_| select::over_text(&chars, x, y));
                 word.map_or(Value::Null, |range| selection(&chars, range))
             }
@@ -567,7 +567,7 @@ impl App {
                     regex,
                 };
                 let pattern = compile(&query, options).map_err(Error::Invalid)?;
-                let text = self.with_doc(doc, |d| d.text(&self.pdfium, page))?;
+                let text = self.text(doc, page).await?;
                 text.find(&pattern).iter().map(|r| rect_list(r)).collect()
             }
             Op::Translation { paper } => {
@@ -594,7 +594,7 @@ impl App {
             };
             let items: Vec<_> = r.fillable.iter().map(item).collect();
             let fillable = (!items.is_empty()).then(|| {
-                let mut state = self.state.borrow_mut();
+                let mut state = self.state();
                 let token = state.number();
                 state.fillable.insert(token, r.fillable);
                 json!({ "token": token, "items": items })
@@ -608,7 +608,7 @@ impl App {
         }
         let c = self
             .library
-            .prepare_import(data, name, Some(&self.http))
+            .prepare_import(data, name, Some(&*self.http))
             .await?;
         let problem = c
             .metadata_error
@@ -628,7 +628,7 @@ impl App {
             "in_trash": d.in_trash,
             "has_main": d.has_main,
         });
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state();
         let token = state.number();
         duplicate["token"] = json!(token);
         state.duplicates.insert(token, c);
@@ -637,7 +637,7 @@ impl App {
 
     /// PDFを追加したら `true`。中身が同じPDFは、二重に保存しない。
     async fn resolve(&self, token: u32, choice: DuplicateChoice) -> Result<Value> {
-        let c = self.state.borrow_mut().duplicates.remove(&token);
+        let c = self.state().duplicates.remove(&token);
         let c = c.ok_or_else(|| Error::NotFound(token.to_string()))?;
         let (action, before) = match choice {
             DuplicateChoice::Skip => return Ok(json!(true)),
@@ -658,7 +658,7 @@ impl App {
                 problems.push(t!("import.not_identifier", text = line).into_owned());
                 continue;
             };
-            match self.library.add_by_identifier(&self.http, &id).await {
+            match self.library.add_by_identifier(&*self.http, &id).await {
                 Ok(Ok(_)) => added += 1,
                 Ok(Err(_)) => known += 1,
                 Err(e) => problems.push(format!("{line}: {e}")),
@@ -668,18 +668,6 @@ impl App {
     }
 
     // ---- PDF ----
-
-    fn with_doc<T>(&self, doc: u32, f: impl FnOnce(&mut Doc) -> Result<T>) -> Result<T> {
-        let mut state = self.state.borrow_mut();
-        let d = state.docs.get_mut(&doc);
-        f(d.ok_or_else(|| Error::NotFound(doc.to_string()))?)
-    }
-
-    fn close(&self, doc: u32) {
-        if let Some(d) = self.state.borrow_mut().docs.remove(&doc) {
-            self.pdfium.close(d.handle);
-        }
-    }
 
     async fn open_pdf(&self, paper: Uuid, file: Uuid) -> Result<Value> {
         let entry = self.library.repository().paper(paper).await?;
@@ -700,14 +688,25 @@ impl App {
 
     /// PDFを開き、注釈をJSONと突き合わせた結果。
     async fn opened(&self, paper: Uuid, file: Uuid, data: &[u8]) -> Result<Value> {
-        let mut doc = Doc::open(&self.pdfium, paper, file, data)?;
-        let (set, result) = self.notes(&mut doc, data).await?;
+        let (handle, pages) = self.reader.open(data).await?;
+        let number = {
+            let mut state = self.state();
+            let number = state.number();
+            let doc = Doc {
+                handle,
+                paper,
+                file,
+                pages: pages.clone(),
+                chars: HashMap::new(),
+                texts: HashMap::new(),
+            };
+            state.docs.insert(number, doc);
+            number
+        };
+        let notes = self.notes(number, data).await;
+        let (set, result) = notes.inspect_err(|_| self.close(number))?;
         let drawn = drawn(&set, &result);
         let pending = result.pending_since;
-        let (handle, pages) = (doc.handle, json!(doc.sizes.as_chunks::<8>().0));
-        let mut state = self.state.borrow_mut();
-        let number = state.number();
-        state.docs.insert(number, doc);
         Ok(json!({
             "doc": number,
             "handle": handle,
@@ -719,8 +718,8 @@ impl App {
         }))
     }
 
-    async fn notes(&self, doc: &mut Doc, data: &[u8]) -> Result<(AnnotationSet, Reconciled)> {
-        let (paper, file) = (doc.paper, doc.file);
+    async fn notes(&self, doc: u32, data: &[u8]) -> Result<(AnnotationSet, Reconciled)> {
+        let (paper, file, pages) = self.doc(doc, |d| (d.paper, d.file, d.pages.clone()))?;
         let (mut set, result) = match self.library.open_annotations(paper, file, data).await {
             Ok(r) => r,
             // 解析できないPDFでは、JSONの注釈だけを出す
@@ -736,8 +735,8 @@ impl App {
             if let AnnotationKind::Highlight { quads, text } = &a.kind
                 && text.is_empty()
                 && a.deleted_at.is_none()
-                && let Some(size) = doc.pages.get(page).copied()
-                && let Ok(chars) = doc.chars(&self.pdfium, page)
+                && let Some(size) = pages.get(page).map(page_size)
+                && let Ok(chars) = self.chars(doc, page).await
             {
                 let rects: Vec<_> = quads.iter().map(|q| size.rect_to_view(q)).collect();
                 texts.insert(a.id.clone(), select::text_in(&chars, &rects));
@@ -761,7 +760,7 @@ impl App {
     }
 
     async fn check_pdf(&self, doc: u32, digest: &str, checked: Option<String>) -> Result<Value> {
-        let (paper, file) = self.with_doc(doc, |d| Ok((d.paper, d.file)))?;
+        let (paper, file) = self.doc(doc, |d| (d.paper, d.file))?;
         let entry = self.library.repository().paper(paper).await?;
         let Some(entry) = entry.active_files().find(|f| f.id == file) else {
             return Ok(Value::Null);

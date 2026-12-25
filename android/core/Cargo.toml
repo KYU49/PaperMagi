@@ -1,0 +1,25 @@
+[package]
+name = "papermagi-android"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+# Kotlinの呼び出し口を作る道具。`tools/build_android.py` が使う
+[[bin]]
+name = "uniffi-bindgen"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+papermagi-app = { path = "../../app" }
+papermagi-core = { path = "../../core" }
+papermagi-pdf = { path = "../../pdf" }
+async-trait = "0.1"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+uniffi = { version = "0.33", features = ["tokio"] }
