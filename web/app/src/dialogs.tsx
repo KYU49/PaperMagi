@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { run, type Duplicate, type Fillable, type Form, type Id, type MarkRow } from "./api";
+import { inArtifact } from "./artifact";
 import { Cite } from "./cite";
 import { save } from "./config";
 import { chosenLanguage, languages, tr } from "./i18n";
@@ -17,6 +18,7 @@ import {
   folder,
   marks,
   modal,
+  readFolder,
   reason,
   reload,
   reportAdded,
@@ -25,6 +27,8 @@ import {
   signOutDrive,
   tabs,
   trashFile,
+  writeZip,
+  type Library,
   type SettingsForm,
 } from "./state";
 import { fileName } from "./detail";
@@ -282,7 +286,8 @@ function Editor({ id }: { id: Id }) {
         value={form[key]}
         onText={set(key)}
         suffix={
-          form[key].trim() && (
+          // Artifactの中では、書誌情報を取りに行けない
+          !inArtifact && form[key].trim() && (
             <IconButton
               icon="search"
               small
@@ -491,6 +496,23 @@ export function Languages() {
   );
 }
 
+const DriveSettingsField = ({ library }: { library: Library | null }) => (
+  <>
+    <FieldTitle>{tr("drive.title")}</FieldTitle>
+    <div class="wrap">
+      {library?.type === "drive" && (
+        <>
+          <Button onClick={() => void exportDriveSettings(library.settings)}>
+            {tr("drive.export")}
+          </Button>
+          <Button onClick={() => void signOutDrive()}>{tr("drive.sign_out")}</Button>
+        </>
+      )}
+      <Button onClick={() => (modal.value = { type: "drive" })}>{tr("drive.connect")}</Button>
+    </div>
+  </>
+);
+
 function Settings({ form }: { form: SettingsForm }) {
   const library = folder.value;
   const [template, setTemplate] = useState(form.template);
@@ -516,18 +538,18 @@ function Settings({ form }: { form: SettingsForm }) {
     <Dialog title={tr("settings.title")} close={close}>
       <FieldTitle>{tr("settings.language")}</FieldTitle>
       <Languages />
-      <FieldTitle>{tr("drive.title")}</FieldTitle>
-      <div class="wrap">
-        {library?.type === "drive" && (
-          <>
-            <Button onClick={() => void exportDriveSettings(library.settings)}>
-              {tr("drive.export")}
-            </Button>
-            <Button onClick={() => void signOutDrive()}>{tr("drive.sign_out")}</Button>
-          </>
-        )}
-        <Button onClick={() => (modal.value = { type: "drive" })}>{tr("drive.connect")}</Button>
-      </div>
+      {inArtifact ? (
+        <>
+          <FieldTitle>{tr("artifact.library")}</FieldTitle>
+          <div class="small muted">{tr("artifact.about")}</div>
+          <div class="wrap">
+            <Button onClick={() => void readFolder()}>{tr("artifact.read_folder")}</Button>
+            <Button onClick={() => void writeZip()}>{tr("artifact.write_zip")}</Button>
+          </div>
+        </>
+      ) : (
+        <DriveSettingsField library={library} />
+      )}
       <FieldTitle>{tr("settings.pdf_name")}</FieldTitle>
       <div>
         {form.presets.map((p) => (

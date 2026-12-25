@@ -1,6 +1,7 @@
 // 押した位置に開くメニュー。
 
 import type { Id } from "./api";
+import { inArtifact } from "./artifact";
 import { tr } from "./i18n";
 import {
   change,
@@ -12,8 +13,10 @@ import {
   modal,
   openLibrary,
   otherDrive,
+  readFolder,
   rows,
   supported,
+  writeZip,
   type Menu,
 } from "./state";
 import { renameLabel } from "./sidebar";
@@ -48,7 +51,9 @@ function items(m: Menu) {
     case "marks":
       return <MarkItems ids={m.ids} />;
     case "import":
-      return (
+      return inArtifact ? (
+        <Item text={tr("artifact.read_folder")} run={() => void readFolder()} />
+      ) : (
         <Item
           text={tr("import.identifier")}
           run={() => (modal.value = { type: "identifiers" })}
@@ -65,6 +70,14 @@ function items(m: Menu) {
         </>
       );
     case "library": {
+      if (inArtifact) {
+        return (
+          <>
+            <Item text={tr("artifact.read_folder")} run={() => void readFolder()} />
+            <Item text={tr("artifact.write_zip")} run={() => void writeZip()} />
+          </>
+        );
+      }
       const drive = otherDrive();
       return (
         <>

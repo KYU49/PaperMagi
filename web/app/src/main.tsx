@@ -7,6 +7,7 @@ import "./pixels";
 import "./styles.css";
 import { signal } from "@preact/signals";
 import { render } from "preact";
+import { inArtifact } from "./artifact";
 import { Languages, Modals } from "./dialogs";
 import { finishLogin } from "./drive";
 import { tr } from "./i18n";
@@ -44,6 +45,11 @@ import { Button, composing, Icon, IconButton, Splitter, Switch } from "./ui";
 
 const sidebarWidth = signal(212);
 
+const welcome = () => {
+  if (inArtifact) return tr("artifact.about");
+  return supported ? tr("folder.welcome") : tr("web.unsupported");
+};
+
 function Welcome() {
   const last = previous.value;
   if (!ready.value) return <div class="welcome" />;
@@ -59,7 +65,7 @@ function Welcome() {
       }}
     >
       <div class="logo">PaperMagi</div>
-      <div class="welcome-text">{supported ? tr("folder.welcome") : tr("web.unsupported")}</div>
+      <div class="welcome-text">{welcome()}</div>
       {last && (
         <Button kind="primary" onClick={() => void openLibrary(last)}>
           {tr("web.reopen", { name: libraryName(last) })}
@@ -70,12 +76,14 @@ function Welcome() {
           {tr("folder.choose")}
         </Button>
       )}
-      <Button
-        kind={last || supported ? "quiet" : "primary"}
-        onClick={() => (modal.value = { type: "drive" })}
-      >
-        {tr("drive.connect")}
-      </Button>
+      {!inArtifact && (
+        <Button
+          kind={last || supported ? "quiet" : "primary"}
+          onClick={() => (modal.value = { type: "drive" })}
+        >
+          {tr("drive.connect")}
+        </Button>
+      )}
       <Languages />
     </div>
   );

@@ -353,6 +353,16 @@ reopen = "前回の「%{name}」を開く"
 trash_days = "%{n}日後に自動で削除されます。"
 unsupported = "このブラウザではフォルダを開けません。Google Driveに接続して使用してください。"
 
+[artifact]
+library = "ライブラリ"
+about = "論文はこのブラウザの中に保存されます。ほかの端末とは同期されません。"
+read_folder = "手元のライブラリを読み込む"
+write_zip = "ライブラリをZIPで保存"
+reading = "読み込み中… %{done} / %{all}"
+read = "%{n}個のファイルを読み込みました"
+writing = "ZIPを作成中…"
+not_library = "PaperMagiのライブラリではありません。library.jsonのあるフォルダを選択してください。"
+
 [drive]
 title = "Google Drive"
 connect = "Google Driveに接続"

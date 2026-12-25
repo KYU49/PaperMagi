@@ -3,6 +3,7 @@
     python tools/build_web.py              # 配布用（web/app/dist）
     python tools/build_web.py --dev        # Rustの部分だけ、開発用に作る
     python tools/build_web.py --out DIR    # 配布用を作り、起動用のファイルと一緒に DIR に置く
+    python tools/build_web.py --artifact   # ClaudeのArtifact用（web/app/dist-artifact）
 
 SQLiteはCで書かれているので、wasm32に対応したclangを使う。次の順に探す。
 環境変数 PAPERMAGI_CLANG、Android NDK、PATHのclang。
@@ -101,12 +102,16 @@ def npm(*args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dev", action="store_true")
+    parser.add_argument("--artifact", action="store_true")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     build_rust(release=not args.dev)
     if not (APP / "node_modules").exists():
         npm("ci")
     if args.dev:
+        return
+    if args.artifact:
+        npm("run", "build:artifact")
         return
     npm("run", "build")
     if args.out:

@@ -30,6 +30,13 @@ import {
   type DriveLibrary,
   type DriveSettings,
 } from "./config";
+import {
+  browserLibrary,
+  exportLibrary,
+  importLibrary,
+  inArtifact,
+  saveFromArtifact,
+} from "./artifact";
 import { HERE, signIn } from "./drive";
 import { language, tr } from "./i18n";
 import { Reader } from "./reader/reader";
@@ -167,7 +174,7 @@ export async function attempt(f: () => Promise<unknown>): Promise<boolean> {
 // ---- フォルダ ----
 
 /** このブラウザで、手元のフォルダを読み書きできるか。 */
-export const supported = "showDirectoryPicker" in window;
+export const supported = !inArtifact && "showDirectoryPicker" in window;
 
 export async function chooseFolder() {
   let handle: FileSystemDirectoryHandle;
@@ -302,7 +309,30 @@ export async function start() {
   ready.value = true;
 }
 
+/** Artifactの中のライブラリに、手元のフォルダの内容を読み込む。 */
+export async function readFolder() {
+  await attempt(async () => {
+    const handle = await browserLibrary();
+    const n = await importLibrary(handle, (done, all) => say(tr("artifact.reading", { done, all })));
+    if (n === null) return;
+    if (n === false) throw new Error(tr("artifact.not_library"));
+    await load({ type: "folder", handle });
+    say(tr("artifact.read", { n }));
+  });
+}
+
+/** Artifactの中のライブラリを、ZIPで保存する。 */
+export async function writeZip() {
+  await attempt(async () => {
+    say(tr("artifact.writing"));
+    const path = await saveFromArtifact("PaperLibrary.zip", await exportLibrary(await browserLibrary()));
+    if (path) say(tr("cite.exported", { path }));
+    else status.value = null;
+  });
+}
+
 async function reopen() {
+  if (inArtifact) return load({ type: "folder", handle: await browserLibrary() });
   if (import.meta.env.DEV && location.search.includes("opfs")) {
     // 画面の確認用。ブラウザの中の領域を、同期フォルダの代わりにする
     const root = await navigator.storage.getDirectory();
@@ -630,6 +660,7 @@ export async function copy(plain: string, html?: string) {
 
 /** 文字をファイルに保存する。やめたら `null`、保存したら名前。 */
 export async function saveText(name: string, text: string): Promise<string | null> {
+  if (inArtifact) return saveFromArtifact(name, text);
   if (!("showSaveFilePicker" in window)) {
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([text]));

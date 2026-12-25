@@ -33,7 +33,8 @@ const policy = [
 
 const csp: Plugin = {
   name: "csp",
-  apply: "build",
+  // Artifactでは、Claudeの側が別に制限をかける
+  apply: (_, { command, mode }) => command === "build" && mode !== "artifact",
   transformIndexHtml: () => [
     {
       tag: "meta",
@@ -43,10 +44,35 @@ const csp: Plugin = {
   ],
 };
 
+/** Artifactの一覧や検索で使われる説明。 */
+const about =
+  "論文のPDFを整理して読むアプリ。PDFやBibTeXを追加し、ラベルやマークで分け、検索し、" +
+  "本文にハイライトとメモを付け、引用文献の一覧を作る。左に分類、中央に論文の一覧、右に詳細を置いた、" +
+  "白い画面の文献管理ソフト。論文はブラウザの中に保存される。";
+
+const artifact: Plugin = {
+  name: "artifact",
+  apply: (_, { command, mode }) => command === "build" && mode === "artifact",
+  enforce: "pre",
+  // フォントは300個以上に分かれているので、同じものをGoogle Fontsから読む
+  transform: (_, id) => (/@fontsource.*\.css/.test(id) ? { code: "", map: null } : undefined),
+  transformIndexHtml: () => [
+    { tag: "meta", attrs: { name: "claude:search", content: about }, injectTo: "head" },
+    {
+      tag: "link",
+      attrs: {
+        rel: "stylesheet",
+        href: "https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap",
+      },
+      injectTo: "head",
+    },
+  ],
+};
+
 export default defineConfig({
   // どの場所に置いても動くようにする
   base: "./",
-  plugins: [toml, fonts, csp],
+  plugins: [toml, fonts, csp, artifact],
   worker: { format: "es" },
   build: { target: "es2023", chunkSizeWarningLimit: 1500 },
   server: { host: "127.0.0.1", port: 5180, strictPort: true, fs: { allow: ["../.."] } },

@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { run, type Row } from "./api";
+import { inArtifact } from "./artifact";
 import { tr } from "./i18n";
 import type { IconName } from "./icons";
 import { LIST_SEARCH } from "./list";
@@ -20,12 +21,14 @@ import {
   openPaper,
   openSettings,
   palette,
+  readFolder,
   selectScope,
   showInList,
   side,
   supported,
   sync,
   toggleSpread,
+  writeZip,
 } from "./state";
 import { Choice, composing, focusAll, Icon, TextField, useDismiss } from "./ui";
 import type { Scope } from "./api";
@@ -95,10 +98,17 @@ function commands(): Item[] {
   const go = (icon: IconName, name: string, to: Scope) => item(icon, name, () => selectScope(to));
   out.push(
     item("filePlus", tr("import.files"), chooseFiles),
-    item("link", tr("import.identifier"), () => (modal.value = { type: "identifiers" })),
     item("refresh", tr("folder.check"), sync),
     ...(supported ? [item("folder", tr("folder.other"), chooseFolder)] : []),
-    item("cloud", tr("drive.connect"), () => (modal.value = { type: "drive" })),
+    ...(inArtifact
+      ? [
+          item("folder", tr("artifact.read_folder"), readFolder),
+          item("folder", tr("artifact.write_zip"), writeZip),
+        ]
+      : [
+          item("link", tr("import.identifier"), () => (modal.value = { type: "identifiers" })),
+          item("cloud", tr("drive.connect"), () => (modal.value = { type: "drive" })),
+        ]),
     item("settings", tr("settings.title"), openSettings),
     go("scope", tr("scope.all"), { type: "all" }),
     go("scope", tr("scope.read_later"), { type: "read_later" }),

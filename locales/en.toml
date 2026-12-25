@@ -352,6 +352,16 @@ reopen = "Reopen “%{name}”"
 trash_days = "It will be deleted automatically after %{n} days."
 unsupported = "This browser cannot open folders. Connect to Google Drive instead."
 
+[artifact]
+library = "Library"
+about = "Papers are saved in this browser. They are not synced to your other devices."
+read_folder = "Load a library from this device"
+write_zip = "Save the library as a ZIP"
+reading = "Loading… %{done} / %{all}"
+read = "Loaded %{n} files"
+writing = "Creating the ZIP…"
+not_library = "This is not a PaperMagi library. Choose the folder that contains library.json."
+
 [drive]
 title = "Google Drive"
 connect = "Connect to Google Drive"
