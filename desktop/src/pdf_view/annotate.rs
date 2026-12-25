@@ -447,6 +447,7 @@ impl PdfView {
             color: color.into(),
             note: String::new(),
             storage: AnnotationStorage::Pdf,
+            waiting_for: None,
             created_at: t,
             updated_at: t,
             deleted_at: None,

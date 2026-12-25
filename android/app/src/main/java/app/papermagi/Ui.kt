@@ -238,10 +238,18 @@ fun Scroll(content: @Composable ColumnScope.() -> Unit) = Column(
 )
 
 @Composable
-fun FieldTitle(text: String) = Text(
-    text, Modifier.padding(top = 18.dp, bottom = 5.dp),
+fun FieldTitle(text: String, modifier: Modifier = Modifier.padding(top = 18.dp, bottom = 5.dp)) = Text(
+    text, modifier,
     color = Muted, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
 )
+
+/** 右端に操作を置いた見出し。 */
+@Composable
+fun FieldTitle(text: String, action: @Composable () -> Unit) =
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        FieldTitle(text, Modifier)
+        action()
+    }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

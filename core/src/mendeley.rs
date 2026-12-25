@@ -55,21 +55,27 @@ pub struct Document {
     pub unread: bool,
     pub folders: Vec<i64>,
     pub tags: Vec<String>,
+    /// 実際にあるPDF。
     pub files: Vec<File>,
-    /// 付いていたPDFが見つからないコメント（ページ、文）。
-    pub orphans: Vec<(u32, String)>,
-    /// PDFが見つからず、文もないので移せないハイライトの数。
-    pub lost_highlights: usize,
-    /// 見つからないPDFの数。
+    /// PDFではないファイル。
+    pub attachments: Vec<File>,
+    /// 付いていたPDFがない注釈。
+    pub waiting: Vec<Waiting>,
+    /// 見つからないファイルの数。
     pub missing_files: usize,
-    /// PDFではない添付ファイルの数。
-    pub other_files: usize,
 }
 
-/// 実際にあるPDF。
+/// Mendeleyから外されたか、場所の分からないPDFの注釈。
+#[derive(Debug)]
+pub struct Waiting {
+    /// PDFのSHA-1。
+    pub hash: String,
+    pub notes: Vec<Note>,
+}
+
 #[derive(Clone, Debug)]
 pub struct File {
-    /// Mendeleyが記録しているSHA-1。同じファイルかどうかを見分けるのに使う。
+    /// Mendeleyが記録しているSHA-1。
     pub hash: String,
     pub path: PathBuf,
     pub size: u64,
@@ -102,7 +108,7 @@ pub struct Summary {
     pub folders: usize,
     pub unread: usize,
     pub missing_files: usize,
-    pub other_files: usize,
+    pub attachments: usize,
 }
 
 impl Contents {
@@ -116,16 +122,14 @@ impl Contents {
             s.pdfs += d.files.len();
             s.memos += usize::from(!d.memo.is_empty());
             s.unread += usize::from(d.unread);
-            s.comments += d.orphans.len();
             s.missing_files += d.missing_files;
-            s.other_files += d.other_files;
-            for f in &d.files {
-                s.bytes += f.size;
-                for n in &f.notes {
-                    let highlight = matches!(n.kind, AnnotationKind::Highlight { .. });
-                    s.highlights += usize::from(highlight);
-                    s.comments += usize::from(!n.text.is_empty());
-                }
+            s.attachments += d.attachments.len();
+            s.bytes += d.files.iter().map(|f| f.size).sum::<u64>();
+            let placed = d.files.iter().flat_map(|f| &f.notes);
+            for n in placed.chain(d.waiting.iter().flat_map(|w| &w.notes)) {
+                let highlight = matches!(n.kind, AnnotationKind::Highlight { .. });
+                s.highlights += usize::from(highlight);
+                s.comments += usize::from(!n.text.is_empty());
             }
         }
         s
@@ -663,43 +667,47 @@ fn read(db: &Connection) -> Result<Contents> {
             folders: inside.remove(&id).unwrap_or_default(),
             tags: take(&mut tags),
             files: vec![],
-            orphans: vec![],
-            lost_highlights: 0,
+            attachments: vec![],
+            waiting: vec![],
             missing_files: 0,
-            other_files: 0,
         };
         let states = reading.remove(&id).unwrap_or_default();
         for (hash, url) in files.remove(&id).unwrap_or_default() {
-            if d.files.iter().any(|f| f.hash == hash) {
+            if d.files.iter().chain(&d.attachments).any(|f| f.hash == hash) {
                 continue;
             }
-            match references::find_pdf(Path::new(""), &vec![url]) {
-                None => d.missing_files += 1,
-                Some(path) if !is_pdf(&path) => d.other_files += 1,
-                Some(path) => {
-                    let state = states.iter().find(|s| s.0 == hash);
-                    d.files.push(File {
-                        size: std::fs::metadata(&path).map_or(0, |m| m.len()),
-                        last_read: state.and_then(|s| Some((s.1, s.2?))),
-                        hash,
-                        path,
-                        notes: vec![],
-                    });
-                }
-            }
+            let Some(path) = references::find_pdf(Path::new(""), &vec![url]) else {
+                d.missing_files += 1;
+                continue;
+            };
+            let state = states.iter().find(|s| s.0 == hash);
+            let list = if is_pdf(&path) {
+                &mut d.files
+            } else {
+                &mut d.attachments
+            };
+            list.push(File {
+                size: std::fs::metadata(&path).map_or(0, |m| m.len()),
+                last_read: state.and_then(|s| Some((s.1, s.2?))),
+                hash,
+                path,
+                notes: vec![],
+            });
         }
         let notes = join(
             lines.remove(&id).unwrap_or_default(),
             pins.remove(&id).unwrap_or_default(),
         );
         for Placed { hash, note } in notes {
-            match d.files.iter_mut().find(|f| f.hash == hash) {
-                Some(f) => f.notes.push(note),
-                None if note.text.is_empty() => d.lost_highlights += 1,
-                None => d.orphans.push((note.page, note.text)),
+            if let Some(f) = d.files.iter_mut().find(|f| f.hash == hash) {
+                f.notes.push(note);
+            } else if let Some(w) = d.waiting.iter_mut().find(|w| w.hash == hash) {
+                w.notes.push(note);
+            } else {
+                let notes = vec![note];
+                d.waiting.push(Waiting { hash, notes });
             }
         }
-        d.orphans.sort_by_key(|o| o.0);
         documents.push(d);
     }
     Ok(Contents { documents, folders })

@@ -9,6 +9,7 @@ mod cite;
 mod dialogs;
 mod drive;
 mod edit;
+mod files;
 mod info;
 mod list;
 mod marks;
@@ -167,10 +168,12 @@ enum Modal {
     DeleteLabel(Uuid),
     TrashFile {
         paper: Uuid,
-        file: PaperFile,
+        file: files::Item,
     },
     /// PDFの注釈の削除。
     DeleteNote(Entity<PdfView>, String),
+    /// PDFを待っている注釈の削除。
+    DeleteWaiting(Uuid, String),
     ClearChat(Uuid),
     Settings {
         tab: SettingsTab,
@@ -253,16 +256,16 @@ pub struct Workspace {
     downloads: HashMap<usize, Download>,
     /// マークを選ぶメニューの対象と、出す位置。
     mark_menu: Option<(Vec<Uuid>, Point<Pixels>)>,
-    /// 追加の方法を選ぶメニューを出す位置。
     /// Mendeley Desktopから取り込んでいる間だけ `Some`。
     mendeley: Option<mendeley::Importing>,
+    /// 追加の方法を選ぶメニューを出す位置。
     import_menu: Option<Point<Pixels>>,
     /// 保存先を選ぶメニューを出す位置。
     library_menu: Option<Point<Pixels>>,
     /// 手順の画面のほかで、ブラウザでのログインを待っている。
     signing_in: Option<Running>,
-    /// PDFを右クリックしたときのメニューの対象と、出す位置。
-    file_menu: Option<(Uuid, PaperFile, Point<Pixels>)>,
+    /// ファイルを右クリックしたときのメニューの対象と、出す位置。
+    file_menu: Option<(Uuid, files::Item, Point<Pixels>)>,
     modal: Option<Modal>,
     palette: Option<palette::Palette>,
     /// 書式付きのコピーに使う。Linuxでは、これを捨てるとコピーした内容も消える。

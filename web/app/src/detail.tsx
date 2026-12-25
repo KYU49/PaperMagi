@@ -1,15 +1,19 @@
 // 1つの論文の書誌情報、ラベル、メモ。一覧の右の欄と、PDFの右側の両方で使う。
 
 import { useState } from "preact/hooks";
-import type { Author, Paper, PartialDate } from "./api";
+import type { Annotation, Author, Paper, PartialDate } from "./api";
 import { tr } from "./i18n";
 import { Marks } from "./list";
 import { Memo } from "./memo";
 import {
   active,
+  activeAttachments,
   activeFiles,
+  attachWaiting,
   change,
+  chooseAttachments,
   detail,
+  downloadAttachment,
   findPdfs,
   labels,
   menu,
@@ -65,6 +69,9 @@ const Link = ({ name, value, base }: { name: string; value?: string; base: strin
     </div>
   ) : null;
 
+const byPlace = (x: Annotation, y: Annotation) =>
+  x.page - y.page || x.created_at.localeCompare(y.created_at);
+
 export function Detail() {
   const d = detail.value;
   const [label, setLabel] = useState("");
@@ -79,7 +86,8 @@ export function Detail() {
     ? []
     : d.notes
         .filter((a) => !a.deleted_at && a.note?.trim() && files.some((f) => f.id === a.file_id))
-        .sort((x, y) => x.page - y.page || x.created_at.localeCompare(y.created_at));
+        .sort(byPlace);
+  const waiting = d.notes.filter((a) => !a.deleted_at && a.waiting_for).sort(byPlace);
   return (
     <div class="detail" key={id}>
       <div class="detail-actions">
@@ -150,7 +158,44 @@ export function Detail() {
         </div>
       ))}
 
-      <FieldTitle>{tr("paper.files")}</FieldTitle>
+      {waiting.length > 0 && (
+        <FieldTitle
+          action={
+            files.some((f) => f.role === "main") && (
+              <Button onClick={() => void attachWaiting(id)}>{tr("note.place")}</Button>
+            )
+          }
+        >
+          {tr("note.waiting")}
+        </FieldTitle>
+      )}
+      {waiting.map((a) => (
+        <div key={a.id} class="note-line">
+          <span style={{ background: a.color }} />
+          <div class="muted nowrap">p. {a.page}</div>
+          <div class={a.note?.trim() ? "grow" : "grow muted"}>
+            {a.note?.trim() ? a.note : tr("note.highlight")}
+          </div>
+          <IconButton
+            icon="x"
+            small
+            tip={tr("note.delete")}
+            onClick={() => (modal.value = { type: "delete_waiting", paper: id, note: a.id })}
+          />
+        </div>
+      ))}
+
+      <FieldTitle
+        action={
+          <IconButton
+            icon="plus"
+            tip={tr("paper.add_file")}
+            onClick={() => chooseAttachments(id)}
+          />
+        }
+      >
+        {tr("paper.files")}
+      </FieldTitle>
       {files.length === 0 && (
         <div class="no-pdf">
           <span class="muted">{tr("paper.no_pdf")}</span>
@@ -171,6 +216,21 @@ export function Detail() {
             onContextMenu={(e) => {
               e.preventDefault();
               menu.value = { type: "file", paper: id, file: f, x: e.clientX, y: e.clientY };
+            }}
+          >
+            {fileName(f.path)}
+          </button>
+        </div>
+      ))}
+      {activeAttachments(paper).map((f) => (
+        <div key={f.id} class="file-line">
+          <button
+            type="button"
+            class="file"
+            onClick={() => void downloadAttachment(id, f)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              menu.value = { type: "attachment", paper: id, file: f, x: e.clientX, y: e.clientY };
             }}
           >
             {fileName(f.path)}

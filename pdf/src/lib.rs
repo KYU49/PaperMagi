@@ -16,6 +16,7 @@ pub mod select;
 pub use engine::{Bitmap, DocumentInfo, OpenDocument, PdfEngine};
 pub use page::{OutlineItem, PageSize, plain_text};
 
+use papermagi_core::model::Rect;
 use rust_i18n::t;
 use thiserror::Error;
 
@@ -69,4 +70,10 @@ pub struct TextChar {
     pub ch: char,
     /// 改行など、位置のない文字では `None`。
     pub rect: Option<ViewRect>,
+}
+
+/// 1文字ずつの枠を、PDFの座標にしたもの。
+pub fn letters(size: &PageSize, chars: &[TextChar]) -> Vec<Rect> {
+    let rects = chars.iter().filter_map(|c| c.rect);
+    rects.map(|r| size.rect_to_pdf(&r)).collect()
 }

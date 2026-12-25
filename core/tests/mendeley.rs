@@ -150,7 +150,7 @@ async fn import(lib: &Library, folder: &Path) -> (MendeleyImport, usize) {
     let contents = mendeley::open(folder).unwrap();
     let r = lib.import_mendeley(contents, true).await.unwrap();
     let mut notes = 0;
-    for p in &r.pdfs {
+    for p in &r.files {
         let (n, problems) = lib.attach_mendeley(p).await.unwrap();
         assert_eq!(problems, Vec::<String>::new());
         notes += n;
@@ -163,7 +163,7 @@ async fn everything_comes_over() {
     let dir = tempfile::tempdir().unwrap();
     drop(mendeley(dir.path()));
     let s = mendeley::open(dir.path()).unwrap().summary();
-    assert_eq!((s.papers, s.pdfs, s.highlights, s.comments), (3, 2, 3, 3));
+    assert_eq!((s.papers, s.pdfs, s.highlights, s.comments), (3, 2, 4, 3));
     assert_eq!(
         (s.memos, s.folders, s.unread, s.missing_files),
         (1, 3, 2, 1)
@@ -171,7 +171,7 @@ async fn everything_comes_over() {
 
     let lib = library().await;
     let (r, notes) = import(&lib, dir.path()).await;
-    assert_eq!((r.added, r.known, r.moved, notes), (3, 0, 1, 4));
+    assert_eq!((r.added, r.known, r.waiting, notes), (3, 0, 2, 4));
 
     let p = lib.repository().paper(uuid(1)).await.unwrap();
     let b = &p.biblio;
@@ -257,11 +257,11 @@ async fn everything_comes_over() {
     );
 
     let alone = lib.repository().paper(uuid(2)).await.unwrap();
-    assert!(
-        alone.memo().ends_with("p. 4: 行き先なし"),
-        "{}",
-        alone.memo()
-    );
+    // PDFがない注釈は、PDFが追加されるまで待つ
+    let set = lib.repository().annotations(alone.id).await.unwrap();
+    assert_eq!(alone.memo(), "");
+    assert_eq!(set.annotations.len(), 2);
+    assert!(set.annotations.iter().all(|a| a.is_waiting()));
     assert!(alone.is_read_later);
     // Mendeleyの中での重複は、統合を選べる
     assert_eq!(lib.duplicate_groups().unwrap().len(), 1);
@@ -357,4 +357,185 @@ async fn known_papers_are_completed() {
     let again = lib.repository().paper(p.id).await.unwrap();
     assert_eq!(again.memo(), p.memo());
     assert_eq!(again.active_files().count(), 2);
+}
+
+/// 「行き先なし」のハイライトとコメントのPDFを、`lines` の内容で作り直す。
+fn waiting_for(db: &Connection, data: &[u8]) {
+    let hash = papermagi_core::pdf::sha1_hex(data);
+    for (table, column) in [
+        ("Files", "hash"),
+        ("DocumentFiles", "hash"),
+        ("FileHighlights", "fileHash"),
+        ("FileNotes", "fileHash"),
+    ] {
+        let sql = format!("UPDATE {table} SET {column} = ?1 WHERE {column} = 'gone'");
+        db.execute(&sql, [&hash]).unwrap();
+    }
+}
+
+async fn waiting(lib: &Library, paper: Uuid) -> usize {
+    let set = lib.repository().annotations(paper).await.unwrap();
+    set.annotations.iter().filter(|a| a.is_waiting()).count()
+}
+
+#[tokio::test]
+async fn comments_wait_for_their_pdf() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = mendeley(dir.path());
+    let data = pdf(&["One", "Two", "Three", "Four"]);
+    waiting_for(&db, &data);
+    let lib = library().await;
+    import(&lib, dir.path()).await;
+    let id = uuid(2);
+    assert_eq!(waiting(&lib, id).await, 2);
+
+    // ページの足りないPDFには付けない
+    assert!(lib.add_file(id, "short.pdf", pdf(&["One"])).await.unwrap());
+    assert_eq!(waiting(&lib, id).await, 2);
+
+    // 同じPDFなら、補足資料として追加しても、元の位置に付いてPDFにも書き込まれる
+    assert!(lib.add_file(id, "paper.pdf", data.clone()).await.unwrap());
+    assert_eq!(waiting(&lib, id).await, 0);
+    let p = lib.repository().paper(id).await.unwrap();
+    let file = &p.files[1];
+    let set = lib.repository().annotations(id).await.unwrap();
+    assert!(set.annotations.iter().all(|a| a.file_id == file.id));
+    let pin = set
+        .annotations
+        .iter()
+        .find(|a| a.note == "行き先なし")
+        .unwrap();
+    assert_eq!(
+        (pin.page, &pin.kind),
+        (4, &AnnotationKind::Pin { x: 10.0, y: 10.0 })
+    );
+    let (written, _) = lib.read_pdf(file).await.unwrap();
+    assert!(written.starts_with(&data));
+    assert_eq!(annotations::read(&written).unwrap().items.len(), 2);
+
+    // PDFを削除して追加し直しても、注釈は戻る
+    lib.trash_file(id, file.id).await.unwrap();
+    assert!(lib.add_file(id, "paper.pdf", data).await.unwrap());
+    let p = lib.repository().paper(id).await.unwrap();
+    let again = p.active_files().last().unwrap().id;
+    let set = lib.repository().annotations(id).await.unwrap();
+    let count = set
+        .annotations
+        .iter()
+        .filter(|a| a.file_id == again)
+        .count();
+    assert_eq!(count, 2);
+}
+
+#[tokio::test]
+async fn comments_find_their_pdf_when_mendeley_has_it_again() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(mendeley(dir.path()));
+    let lib = library().await;
+    import(&lib, dir.path()).await;
+    // 消した注釈は、PDFが見つかっても戻さない
+    let gone = "bbbb0000-0000-4000-8000-000000000003";
+    lib.delete_waiting(uuid(2), gone).await.unwrap();
+    assert_eq!(waiting(&lib, uuid(2)).await, 1);
+
+    let data = pdf(&["One", "Two", "Three", "Four"]);
+    std::fs::write(dir.path().join("gone.pdf"), data).unwrap();
+    import(&lib, dir.path()).await;
+    assert_eq!(waiting(&lib, uuid(2)).await, 0);
+    let p = lib.repository().paper(uuid(2)).await.unwrap();
+    let (written, _) = lib.read_pdf(&p.files[0]).await.unwrap();
+    assert_eq!(annotations::read(&written).unwrap().items.len(), 1);
+}
+
+/// どのページにも、同じ位置に文字が並んでいることにする。
+struct Letters(f32);
+
+#[async_trait::async_trait]
+impl papermagi_core::pdf::TextExtractor for Letters {
+    async fn extract(&self, _: &[u8]) -> Option<Vec<String>> {
+        None
+    }
+
+    async fn letters(&self, _: &[u8], pages: &[u32]) -> Option<Vec<Vec<Rect>>> {
+        let row = |i: i32| Rect {
+            x0: self.0 + (i % 50) as f32 * 7.0,
+            y0: 1.0 + (i / 50) as f32 * 12.0,
+            x1: self.0 + 5.0 + (i % 50) as f32 * 7.0,
+            y1: 2.0 + (i / 50) as f32 * 12.0,
+        };
+        Some(pages.iter().map(|_| (0..300).map(row).collect()).collect())
+    }
+}
+
+#[tokio::test]
+async fn similar_pdfs_are_told_apart_by_the_letters() {
+    // ハイライトは x = 1 から始まる
+    for (left, expected) in [(1.0, 0), (3.5, 2)] {
+        let dir = tempfile::tempdir().unwrap();
+        drop(mendeley(dir.path()));
+        let lib = library().await.with_text_extractor(Arc::new(Letters(left)));
+        import(&lib, dir.path()).await;
+        let data = pdf(&["One", "Two", "Three", "Four"]);
+        assert!(lib.add_file(uuid(2), "paper.pdf", data).await.unwrap());
+        assert_eq!(waiting(&lib, uuid(2)).await, expected);
+        // 違うPDFだと分かっていても、利用者が選べば付ける
+        assert_eq!(lib.attach_waiting(uuid(2)).await.unwrap(), 0);
+        let p = lib.repository().paper(uuid(2)).await.unwrap();
+        let (written, _) = lib.read_pdf(&p.files[0]).await.unwrap();
+        assert_eq!(annotations::read(&written).unwrap().items.len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn other_files_come_over_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = mendeley(dir.path());
+    std::fs::write(dir.path().join("data.xlsx"), b"PK\x03\x04 sheet").unwrap();
+    let folder = dir.path().to_string_lossy().replace('\\', "/");
+    db.execute(
+        "INSERT INTO Files VALUES ('sheet', ?1)",
+        [format!(
+            "file:///{}/data.xlsx",
+            folder.trim_start_matches('/')
+        )],
+    )
+    .unwrap();
+    db.execute("INSERT INTO DocumentFiles VALUES (1, 'sheet', 'false')", [])
+        .unwrap();
+    let s = mendeley::open(dir.path()).unwrap().summary();
+    assert_eq!((s.pdfs, s.attachments), (2, 1));
+
+    let lib = library().await;
+    import(&lib, dir.path()).await;
+    import(&lib, dir.path()).await;
+    let p = lib.repository().paper(uuid(1)).await.unwrap();
+    assert_eq!(p.active_files().count(), 2);
+    let [sheet] = &p.attachments[..] else {
+        panic!("{:?}", p.attachments)
+    };
+    assert_eq!(sheet.original_name, "data.xlsx");
+    let data = lib.read_attachment(sheet).await.unwrap();
+    assert_eq!(data, b"PK\x03\x04 sheet");
+
+    // 削除したファイルは、取り込み直しても戻さない
+    lib.trash_attachment(p.id, sheet.id).await.unwrap();
+    import(&lib, dir.path()).await;
+    let p = lib.repository().paper(p.id).await.unwrap();
+    assert_eq!(p.active_attachments().count(), 0);
+}
+
+#[tokio::test]
+async fn only_comments_without_a_page_are_left() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(mendeley(dir.path()));
+    let lib = library().await;
+    import(&lib, dir.path()).await;
+    let id = uuid(2);
+    assert!(lib.add_file(id, "short.pdf", pdf(&["One"])).await.unwrap());
+    assert_eq!(waiting(&lib, id).await, 2);
+    // ハイライトは1ページ目、コメントは4ページ目
+    assert_eq!(lib.attach_waiting(id).await.unwrap(), 1);
+    let p = lib.repository().paper(id).await.unwrap();
+    let (written, _) = lib.read_pdf(&p.files[0]).await.unwrap();
+    assert_eq!(annotations::read(&written).unwrap().items.len(), 1);
 }

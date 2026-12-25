@@ -30,12 +30,15 @@ use std::{
 use uuid::Uuid;
 
 mod duplicates;
+mod files;
 #[cfg(feature = "native")]
 mod mendeley;
 
+use files::Place;
+
 pub use duplicates::{DuplicateChoices, DuplicateDetail, Merged};
 #[cfg(feature = "native")]
-pub use mendeley::{MendeleyImport, MendeleyPdfs};
+pub use mendeley::{MendeleyFiles, MendeleyImport};
 
 pub struct Library {
     repo: Repository,
@@ -883,22 +886,15 @@ impl Library {
     }
 
     pub async fn commit_import(&self, c: ImportCandidate, action: ImportAction) -> Result<Paper> {
-        let _editing = self.editing.lock().await;
+        let editing = self.editing.lock().await;
         let (mut paper, role) = match action {
             ImportAction::CreateNew => (Paper::new(c.biblio), FileRole::Main),
             ImportAction::AttachTo { paper_id, role } => (self.repo.paper(paper_id).await?, role),
             ImportAction::MergeInto { paper_id } => {
                 let mut p = self.repo.paper(paper_id).await?;
                 p.biblio.fill_from(&c.biblio);
-                let has_main = p.active_files().any(|f| f.role == FileRole::Main);
-                (
-                    p,
-                    if has_main {
-                        FileRole::Supporting
-                    } else {
-                        FileRole::Main
-                    },
-                )
+                let role = files::next_role(&p);
+                (p, role)
             }
         };
         let a = &c.analysis;
@@ -908,8 +904,8 @@ impl Library {
                     && f.content_fingerprint == a.content_fingerprint)
         });
         let mut written = vec![];
+        let id = Uuid::now_v7();
         if !already {
-            let id = Uuid::now_v7();
             written.extend(
                 self.store_pdf(&mut paper, role, id, c.file_name, &c.data, a)
                     .await?,
@@ -917,6 +913,27 @@ impl Library {
         }
         self.save_paper(&mut paper).await?;
         self.reflect(written, vec![]).await?;
+        drop(editing);
+        if !already
+            && !self
+                .repo
+                .annotations(paper.id)
+                .await?
+                .annotations
+                .is_empty()
+        {
+            let guard = self.annotating.lock().await;
+            let place = match role {
+                FileRole::Main => Place::Added,
+                FileRole::Supporting => Place::Sure,
+            };
+            // 読めないPDFでも、追加はできている
+            let placed = self.reconcile(paper.id, id, &c.data, place).await;
+            drop(guard);
+            if placed.is_ok() {
+                let _ = self.write_annotations(paper.id, id).await;
+            }
+        }
         Ok(paper)
     }
 
@@ -1284,13 +1301,7 @@ impl Library {
         })?;
         let c = self.prepare_import(data, &name, None).await?;
         let paper_id = pdf.paper_id;
-        let paper = self.repo.paper(paper_id).await?;
-        let has_main = paper.active_files().any(|f| f.role == FileRole::Main);
-        let role = if has_main {
-            FileRole::Supporting
-        } else {
-            FileRole::Main
-        };
+        let role = files::next_role(&self.repo.paper(paper_id).await?);
         self.commit_import(c, ImportAction::AttachTo { paper_id, role })
             .await
             .map(drop)
@@ -1532,6 +1543,7 @@ impl Library {
         {
             paths.push(dir.join(&format!("{id}.json"))?);
         }
+        paths.extend(Self::attachment_paths(&paper));
         // JSONは最後に消す。途中で失敗しても、もう一度実行できる
         paths.push(layout::paper(id));
         for p in &paths {
@@ -1561,7 +1573,7 @@ impl Library {
         data: &[u8],
     ) -> Result<(AnnotationSet, annotations::Reconciled)> {
         let _guard = self.annotating.lock().await;
-        self.reconcile(paper_id, file, data).await
+        self.reconcile(paper_id, file, data, Place::Sure).await
     }
 
     async fn reconcile(
@@ -1569,11 +1581,13 @@ impl Library {
         paper_id: Uuid,
         file: Uuid,
         data: &[u8],
+        place: Place,
     ) -> Result<(AnnotationSet, annotations::Reconciled)> {
         let mut set = self.repo.annotations(paper_id).await?;
         let pdf = annotations::read(data)?;
+        let placed = self.place_waiting(&mut set, file, data, place).await;
         let result = annotations::reconcile(&mut set, file, &pdf);
-        if result.json_changed {
+        if placed || result.json_changed {
             self.save_annotations(&set).await?;
         }
         Ok((set, result))
@@ -1620,7 +1634,7 @@ impl Library {
         if change == PdfChange::ContentChanged {
             return Err(Error::Pdf(t!("error.pdf_replaced").into_owned()));
         }
-        let (set, result) = self.reconcile(paper_id, file, &data).await?;
+        let (set, result) = self.reconcile(paper_id, file, &data, Place::Sure).await?;
         if result.pending_since.is_none() {
             return Ok(None);
         }

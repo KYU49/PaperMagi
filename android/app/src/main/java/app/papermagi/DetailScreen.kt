@@ -2,6 +2,8 @@
 
 package app.papermagi
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -107,12 +109,42 @@ private fun Body(p: Paper) {
         }
     }
 
-    FieldTitle(tr("paper.files"))
+    val waiting = p.notes.filter { it.waiting }
+    if (waiting.isNotEmpty()) FieldTitle(tr("note.waiting")) {
+        if (p.files.any { it.main }) Sub(tr("note.place")) { Store.attachWaiting(p.id) }
+    }
+    for (a in waiting.sortedWith(compareBy({ it.page }, { it.created }))) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { NoteLine(a) }
+            PicButton(R.drawable.ic_x, tr("note.delete"), tint = Muted) {
+                Store.popup = Popup.Confirm(tr("note.delete_title"), null, tr("note.delete")) {
+                    Store.change("delete_waiting", "id" to p.id, "note" to a.id)
+                }
+            }
+        }
+    }
+
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        Store.addFiles(p.id, it)
+    }
+    FieldTitle(tr("paper.files")) {
+        PicButton(R.drawable.ic_plus, tr("paper.add_file"), tint = Muted) { pick.launch(arrayOf("*/*")) }
+    }
     if (p.files.isEmpty()) Row(Modifier, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Text(tr("paper.no_pdf"), color = Muted)
         if (p.doi != null) Sub(tr("pdf.find")) { Store.findPdfs(listOf(p.id)) }
     }
-    for (f in p.files) FileLine(p, f, named)
+    for (f in p.files) {
+        val role = tr(if (f.main) "paper.main" else "paper.supporting").takeIf { named }
+        FileLine(f.name, role, { Store.openPdf(p, f) }) {
+            askTrash(tr("paper.trash_title"), f.name) { Store.change("delete_file", "id" to p.id, "file" to f.id) }
+        }
+    }
+    for (f in p.others) FileLine(f.name, null, { Store.openAttachment(p.id, f) }) {
+        askTrash(tr("paper.trash_other_title"), f.name) {
+            Store.change("delete_attachment", "id" to p.id, "file" to f.id)
+        }
+    }
 
     FieldTitle(tr("label.title"))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -157,36 +189,38 @@ fun Link(text: String, color: Color = Accent, onClick: () -> Unit) =
     Text(text, Modifier.clickable(onClick = onClick).padding(vertical = 4.dp), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
 @Composable
-fun NoteLine(a: Note, onClick: () -> Unit) = Row(
-    Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).clickable(onClick = onClick).padding(vertical = 7.dp).height(IntrinsicSize.Min),
+fun NoteLine(a: Note, onClick: (() -> Unit)? = null) = Row(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).clickable(onClick != null) { onClick?.invoke() }.padding(vertical = 7.dp).height(IntrinsicSize.Min),
     Arrangement.spacedBy(10.dp),
 ) {
     Box(Modifier.width(4.dp).fillMaxHeight().background(hex(a.color), RoundedCornerShape(2.dp)))
-    val quoted = a.kind.text("text").orEmpty()
+    val quoted = a.kind.text("text")?.ifBlank { null } ?: if (a.waiting) tr("note.highlight") else ""
     Text(a.text.ifBlank { quoted }, Modifier.weight(1f), color = if (a.text.isBlank()) Muted else Ink, maxLines = 6, overflow = TextOverflow.Ellipsis)
     Text(a.page.toString(), color = Muted, style = MaterialTheme.typography.bodySmall)
 }
 
+private fun askTrash(title: String, name: String, run: () -> Unit) {
+    val body = "$name\n${tr("web.trash_days", "n" to trashDays())}"
+    Store.popup = Popup.Confirm(title, body, tr("paper.trash_file"), run)
+}
+
 @Composable
-private fun FileLine(p: Paper, f: PaperFile, named: Boolean) = Box {
+private fun FileLine(name: String, role: String?, onClick: () -> Unit, onTrash: () -> Unit) = Box(Modifier.padding(bottom = 6.dp)) {
     var menu by remember { mutableStateOf(false) }
     Choice(
         Modifier.background(Hover, RoundedCornerShape(8.dp)),
         padding = PaddingValues(14.dp, 13.dp),
         onLongClick = { menu = true },
-        onClick = { Store.openPdf(p, f) },
+        onClick = onClick,
     ) {
         Pic(R.drawable.ic_file, tint = Accent)
-        if (named) Text(tr(if (f.main) "paper.main" else "paper.supporting"), color = Muted, maxLines = 1)
-        Text(f.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        role?.let { Text(it, color = Muted, maxLines = 1) }
+        Text(name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
     DropdownMenu(menu, { menu = false }) {
         Item(tr("paper.trash_file")) {
             menu = false
-            val body = "${f.name}\n${tr("web.trash_days", "n" to trashDays())}"
-            Store.popup = Popup.Confirm(tr("paper.trash_title"), body, tr("paper.trash_file")) {
-                Store.change("delete_file", "id" to p.id, "file" to f.id)
-            }
+            onTrash()
         }
     }
 }

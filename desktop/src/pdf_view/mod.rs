@@ -537,6 +537,16 @@ impl PdfView {
         self.select_file(i, cx);
     }
 
+    /// 開いた後に追加されたPDFを、選べるようにする。
+    pub fn add_files(&mut self, paper: &Paper, cx: &mut Context<Self>) {
+        for f in paper.active_files() {
+            if !self.files.iter().any(|x| x.id == f.id) {
+                self.files.push(f.clone());
+            }
+        }
+        cx.notify();
+    }
+
     /// 削除したPDFを外す。表示していたら、残っている最初のPDFに切り替える。
     pub fn forget_file(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let Some(i) = self.files.iter().position(|f| f.id == id) else {

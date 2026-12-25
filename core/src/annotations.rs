@@ -365,6 +365,7 @@ pub fn reconcile(set: &mut AnnotationSet, file: Uuid, pdf: &PdfAnnotations) -> R
                 color: p.color.clone(),
                 note: p.note.clone(),
                 storage: AnnotationStorage::Pdf,
+                waiting_for: None,
                 created_at: p.created.unwrap_or(t),
                 updated_at: t,
                 deleted_at: None,

@@ -2,7 +2,7 @@
 
 自分のクラウド同期フォルダ（Google Drive / OneDrive / Dropboxなど）にデータを置く、論文管理ソフトです。開発者のサーバーにはデータを保存しません。
 
-画面での整理、PDFの表示と検索、ハイライトとメモができます。論文の内容について、手元のAI（llama-server、LM Studio、Ollamaなど）に質問できます。本文を日本語に翻訳して、PDF上で原文と切り替えられます。引用のコピー、Wordへの引用と文献一覧の挿入（Windows）、BibTeX・RIS・CSL-JSONの取り込みと書き出し、Mendeley Desktopからのハイライトとコメントごとの引っ越しもできます。ハイライトとメモはPDF自体に書き込むので、他のアプリでも見られます。進み具合は [docs/roadmap.md](docs/roadmap.md)、仕様は [docs/spec.md](docs/spec.md) にあります。
+画面での整理、PDFの表示と検索、ハイライトとメモができます。論文の内容について、手元のAI（llama-server、LM Studio、Ollamaなど）に質問できます。本文を日本語に翻訳して、PDF上で原文と切り替えられます。引用のコピー、Wordへの引用と文献一覧の挿入（Windows）、BibTeX・RIS・CSL-JSONの取り込みと書き出し、Mendeley Desktopからのハイライトとコメントごとの引っ越しもできます。Excelなど、PDF以外のファイルも論文に付けられます。ハイライトとメモはPDF自体に書き込むので、他のアプリでも見られます。進み具合は [docs/roadmap.md](docs/roadmap.md)、仕様は [docs/spec.md](docs/spec.md) にあります。
 
 ## デスクトップ版を動かす
 

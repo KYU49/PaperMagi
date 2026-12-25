@@ -386,10 +386,10 @@ async fn run(cli: Cli) -> Result<()> {
             println!("{:#?}", contents.summary());
             if apply {
                 let r = lib.import_mendeley(contents, unread).await?;
-                let (added, known, moved) = (r.added, r.known, r.moved);
-                println!("追加 {added} / 登録済み {known} / PDFのないコメント {moved}");
+                let (added, known, waiting) = (r.added, r.known, r.waiting);
+                println!("追加 {added} / 登録済み {known} / PDFのない注釈 {waiting}");
                 let mut notes = 0;
-                for p in &r.pdfs {
+                for p in &r.files {
                     match lib.attach_mendeley(p).await {
                         Ok((n, problems)) => {
                             notes += n;
@@ -398,7 +398,7 @@ async fn run(cli: Cli) -> Result<()> {
                         Err(e) => eprintln!("警告: {e}"),
                     }
                 }
-                println!("PDFのある論文 {} / 追加した注釈 {notes}", r.pdfs.len());
+                println!("ファイルのある論文 {} / 付けた注釈 {notes}", r.files.len());
             }
         }
         Command::CheckRetractions => {

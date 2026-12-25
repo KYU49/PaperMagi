@@ -2,7 +2,10 @@
 //!
 //! 表示と、より正確なテキスト抽出は `papermagi-pdf`（pdfium）が受け持つ。
 
-use crate::{model::Protection, storage::MaybeSendSync};
+use crate::{
+    model::{Protection, Rect},
+    storage::MaybeSendSync,
+};
 use async_trait::async_trait;
 use lopdf::{Dictionary, Document, Object};
 use sha2::{Digest, Sha256};
@@ -32,6 +35,11 @@ pub fn sha256_hex(data: &[u8]) -> String {
     hex(Sha256::digest(data).as_slice())
 }
 
+/// ほかのソフトの記録と比べるためのもの。PaperMagiの記録には使わない。
+pub fn sha1_hex(data: &[u8]) -> String {
+    hex(sha1::Sha1::digest(data).as_slice())
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -44,6 +52,11 @@ fn hex(bytes: &[u8]) -> String {
 pub trait TextExtractor: MaybeSendSync {
     /// 取り出せなければ `None`。
     async fn extract(&self, data: &[u8]) -> Option<Vec<String>>;
+
+    /// 指定したページ（1から）の、1文字ずつの枠。PDFの座標。調べられなければ `None`。
+    async fn letters(&self, _data: &[u8], _pages: &[u32]) -> Option<Vec<Vec<Rect>>> {
+        None
+    }
 }
 
 /// 壊れたPDFでもエラーにせず、分かった範囲を返す。取り込み自体は止めない。

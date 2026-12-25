@@ -92,6 +92,13 @@ function items(m: Menu) {
         </>
       );
     }
+    case "attachment":
+      return (
+        <Item
+          text={tr("paper.trash_file")}
+          run={() => (modal.value = { type: "trash_attachment", paper: m.paper, file: m.file })}
+        />
+      );
     case "file":
       return (
         <Item

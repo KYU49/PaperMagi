@@ -338,12 +338,26 @@ impl Workspace {
                 ))
             }
             Modal::TrashFile { paper, file } => {
-                let (paper, id) = (*paper, file.id);
+                let (paper, item) = (*paper, file.clone());
+                let title = match file {
+                    files::Item::Pdf(_) => tr!("paper.trash_title"),
+                    files::Item::Other(_) => tr!("paper.trash_other_title"),
+                };
                 card.child(self.confirm(
-                    tr!("paper.trash_title"),
-                    Some(info::file_name(file)),
+                    title,
+                    Some(file.name()),
                     button("ok", tr!("paper.trash_file"), Kind::Danger),
-                    move |this, cx| this.trash_file(paper, id, cx),
+                    move |this, cx| this.trash_item(paper, &item, cx),
+                    cx,
+                ))
+            }
+            Modal::DeleteWaiting(paper, id) => {
+                let (paper, id) = (*paper, id.clone());
+                card.child(self.confirm(
+                    tr!("note.delete_title"),
+                    None,
+                    button("ok", tr!("note.delete"), Kind::Danger),
+                    move |this, cx| this.delete_waiting(paper, id.clone(), cx),
                     cx,
                 ))
             }

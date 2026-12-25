@@ -96,6 +96,7 @@ async fn japanese_notes_are_searchable() {
         color: "#ffee00".into(),
         note: "肝臓への送達効率が重要".into(),
         storage: AnnotationStorage::Pdf,
+        waiting_for: None,
         created_at: t,
         updated_at: t,
         deleted_at: None,
@@ -914,4 +915,50 @@ fn rebuilds_an_old_cache_while_it_is_shared() {
     let cache = Cache::open(&path).unwrap();
     assert!(cache.known_files().unwrap().is_empty());
     assert!(Cache::open_shared(&path).is_ok());
+}
+
+#[tokio::test]
+async fn attachments_follow_the_paper() {
+    let storage = memory();
+    let lib = device(&storage).await;
+    let p = import(&lib, "annotated_mupdf.pdf").await;
+    let q = Paper::new(Biblio::default());
+    let path = layout::paper(q.id);
+    lib.repository().write_json(&path, &q).await.unwrap();
+    lib.sync().await.unwrap();
+
+    let names = |p: &Paper| -> Vec<String> {
+        let paths = p.active_attachments().map(|a| a.path.clone());
+        paths
+            .map(|p| p.rsplit('/').next().unwrap().to_owned())
+            .collect()
+    };
+    let add =
+        async |id, name: &str, data: &[u8]| lib.add_file(id, name, data.to_vec()).await.unwrap();
+    assert!(add(p.id, "測定.xlsx", b"1").await);
+    assert!(!add(p.id, "写し.xlsx", b"1").await, "同じ中身は増やさない");
+    assert!(add(p.id, "測定.xlsx", b"2").await);
+    let now = lib.repository().paper(p.id).await.unwrap();
+    let list = names(&now);
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0], "測定.xlsx");
+    assert!(list[1].ends_with(".xlsx") && list[1] != list[0], "{list:?}");
+    assert_eq!(now.files.len(), 1, "PDFとしては数えない");
+
+    // 統合した後に、元の論文を完全に削除しても残る
+    let kept = lib.merge_papers(q.id, p.id).await.unwrap();
+    assert_eq!(names(&kept).len(), 2);
+    lib.trash(p.id).await.unwrap();
+    lib.purge(p.id).await.unwrap();
+    for a in kept.active_attachments() {
+        assert!(a.path.contains(&q.id.to_string()));
+        lib.read_attachment(a).await.unwrap();
+    }
+    let left = storage
+        .list_files(&RelPath::new(format!("attachments/{}", p.id)).unwrap())
+        .await;
+    assert!(
+        left.unwrap_or_default().is_empty(),
+        "完全に削除したら残さない"
+    );
 }

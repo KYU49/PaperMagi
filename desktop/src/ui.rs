@@ -344,3 +344,33 @@ pub fn field_title(text: impl Into<SharedString>) -> Div {
         .font_weight(FontWeight::BOLD)
         .child(text.into())
 }
+
+/// 右端に操作を置いた見出し。
+pub fn section(text: impl Into<SharedString>, action: impl IntoElement) -> Div {
+    div()
+        .pt_4()
+        .pb_1()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(field_title(text).p_0())
+        // 操作の有無で、見出しの高さを変えない
+        .child(div().flex_none().my(px(-4.)).child(action))
+}
+
+/// 注釈の1行。先頭に色の印を付ける。
+pub fn note_line(color: &str) -> Div {
+    let mark = div().size_2().mt(px(6.)).flex_none();
+    div().flex().gap_2().child(mark.bg(theme::parse(color)))
+}
+
+/// 行の右端に置く、外すための小さなボタン。
+pub fn remove_button(
+    id: impl Into<ElementId>,
+    tooltip: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
+    icon_button(id, "x", None, tooltip, cx)
+        .size(px(20.))
+        .min_w(px(20.))
+}

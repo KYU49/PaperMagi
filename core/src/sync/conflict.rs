@@ -120,6 +120,12 @@ fn union<T: serde::Serialize, K: Ord>(
 pub fn merge_papers(a: Paper, b: Paper) -> Paper {
     let (mut win, lose) = newer(a, b, |p| p.updated_at);
     let at = |f: &PaperFile| f.deleted_at.unwrap_or(f.added_at);
+    win.attachments = union(
+        win.attachments,
+        lose.attachments,
+        |f| f.id,
+        |f| f.deleted_at.unwrap_or(f.added_at),
+    );
     for f in lose.files {
         match win.files.iter_mut().find(|w| w.id == f.id) {
             Some(w) if at(w) < at(&f) => *w = f,

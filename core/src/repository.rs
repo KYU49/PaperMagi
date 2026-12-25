@@ -21,6 +21,8 @@ pub mod layout {
     pub const TEXTS: &str = "texts";
     pub const TRANSLATIONS: &str = "translations";
     pub const PDFS: &str = "pdfs";
+    /// PDF以外のファイル。
+    pub const ATTACHMENTS: &str = "attachments";
     pub const STYLES: &str = "styles";
     pub const STATE: &str = "state";
     pub const CONFLICTS: &str = "conflicts";
@@ -70,6 +72,10 @@ pub mod layout {
     }
     pub fn pdf(stem: &str) -> crate::Result<RelPath> {
         RelPath::new(format!("{PDFS}/{stem}.pdf"))
+    }
+    /// 同じ名前のファイルはよくある（`table1.xlsx` など）ので、論文ごとにフォルダを分ける。
+    pub fn attachment(paper: Uuid, name: &str) -> crate::Result<RelPath> {
+        RelPath::new(format!("{ATTACHMENTS}/{paper}/{name}"))
     }
     /// 利用者が追加した引用の書式。`id` は `citation::StyleHeader::id`。
     pub fn style(id: &str) -> crate::Result<RelPath> {

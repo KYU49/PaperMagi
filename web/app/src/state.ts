@@ -7,6 +7,7 @@ import {
   whenChanged,
   whenCrashed,
   whenSignedOut,
+  type Attachment,
   type Annotation,
   type Counts,
   type Duplicate,
@@ -71,6 +72,8 @@ export type Modal =
   | { type: "remove_label"; paper: Id; label: Label }
   | { type: "delete_label"; label: Label }
   | { type: "trash_file"; paper: Id; file: PaperFile }
+  | { type: "trash_attachment"; paper: Id; file: Attachment }
+  | { type: "delete_waiting"; paper: Id; note: string }
   | { type: "delete_note"; reader: Reader; id: string }
   | { type: "cite"; ids: Id[] }
   | { type: "edit"; id: Id }
@@ -83,6 +86,7 @@ export type Menu = { x: number; y: number } & (
   | { type: "marks"; ids: Id[] }
   | { type: "label"; label: Label }
   | { type: "file"; paper: Id; file: PaperFile }
+  | { type: "attachment"; paper: Id; file: Attachment }
   | { type: "import" }
   | { type: "library" }
 );
@@ -573,14 +577,16 @@ export async function findPdfs(ids: Id[]) {
 
 // ---- 取り込み ----
 
-export function chooseFiles() {
+function pickFiles(accept: string, then: (files: File[]) => Promise<void>) {
   const input = document.createElement("input");
   input.type = "file";
   input.multiple = true;
-  input.accept = ".pdf,.bib,.bibtex,.ris,.json,.txt";
-  input.onchange = () => void importFiles([...(input.files ?? [])]);
+  input.accept = accept;
+  input.onchange = () => void then([...(input.files ?? [])]);
   input.click();
 }
+
+export const chooseFiles = () => pickFiles(".pdf,.bib,.bibtex,.ris,.json,.txt", importFiles);
 
 export async function importFiles(files: File[]) {
   if (!folder.value || files.length === 0) return;
@@ -627,6 +633,7 @@ export function reportAdded({ added, known, problems }: Imported) {
 // ---- タブ ----
 
 export const activeFiles = (p: Paper) => p.files.filter((f) => !f.deleted_at);
+export const activeAttachments = (p: Paper) => (p.attachments ?? []).filter((f) => !f.deleted_at);
 
 export function activate(reader: Reader | null) {
   menu.value = null;
@@ -691,6 +698,48 @@ export async function trashFile(paper: Id, file: Id) {
   await change("delete_file", { id: paper, file });
 }
 
+/** 論文に付けるファイルを選ぶ。 */
+export const chooseAttachments = (paper: Id) => pickFiles("", (files) => addFiles(paper, files));
+
+async function addFiles(id: Id, files: File[]) {
+  if (files.length === 0) return;
+  say(tr("import.running", { n: files.length }));
+  const problems: string[] = [];
+  for (const f of files) {
+    try {
+      const added = await api.addFile(id, f.name, await f.arrayBuffer());
+      if (!added) problems.push(tr("paper.same_file"));
+    } catch (e) {
+      problems.push(`${f.name}: ${reason(e)}`);
+    }
+  }
+  if (problems.length) fail(problems.join(" / "));
+  else status.value = null;
+  const reader = tabs.value.find((t) => t.paper === id);
+  if (reader) {
+    await attempt(async () => reader.addFiles(activeFiles((await run("paper", { id })).paper)));
+  }
+  await reload();
+}
+
+export const downloadAttachment = (paper: Id, file: Attachment) =>
+  attempt(async () => {
+    const name = file.path.split("/").pop()!;
+    const data = new Blob([await api.attachment(paper, file.id)]);
+    if (inArtifact) await saveFromArtifact(name, data);
+    else download(name, data);
+  });
+
+/** PDFを待っている注釈を、今のPDFに付ける。 */
+export async function attachWaiting(id: Id) {
+  await attempt(async () => {
+    const left = await run("attach_waiting", { id });
+    if (left > 0) fail(tr("note.place_left", { n: left }));
+  });
+  await tabs.value.find((t) => t.paper === id)?.checkFile();
+  await reload();
+}
+
 // ---- コピー ----
 
 /** `html` があれば、Wordなどに貼り付けたときに斜体や太字が残る。 */
@@ -707,15 +756,19 @@ export async function copy(plain: string, html?: string) {
   });
 }
 
+function download(name: string, data: Blob) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(data);
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+}
+
 /** 文字をファイルに保存する。やめたら `null`、保存したら名前。 */
 export async function saveText(name: string, text: string): Promise<string | null> {
   if (inArtifact) return saveFromArtifact(name, text);
   if (!("showSaveFilePicker" in window)) {
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([text]));
-    link.download = name;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    download(name, new Blob([text]));
     return name;
   }
   let handle: FileSystemFileHandle;

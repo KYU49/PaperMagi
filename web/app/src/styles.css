@@ -353,8 +353,17 @@ textarea {
 }
 
 .field-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   padding: 16px 0 4px;
   font-weight: 700;
+}
+
+/* ボタンの有無で、見出しの高さを変えない */
+.field-title > button {
+  margin: -6px 0;
+  font-weight: 400;
 }
 
 .popup {

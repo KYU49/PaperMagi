@@ -1,5 +1,6 @@
 use crate::{OutlineItem, PageSize, PdfError, TextChar, ViewRect, page::plain_text};
 use futures_channel::oneshot;
+use papermagi_core::model::Rect;
 use pdfium_render::prelude::*;
 use std::{
     collections::HashMap,
@@ -143,6 +144,17 @@ impl PdfEngine {
 impl papermagi_core::pdf::TextExtractor for PdfEngine {
     async fn extract(&self, data: &[u8]) -> Option<Vec<String>> {
         self.extract_text(data.to_vec()).await.ok()
+    }
+
+    async fn letters(&self, data: &[u8], pages: &[u32]) -> Option<Vec<Vec<Rect>>> {
+        let doc = self.open(data.to_vec()).await.ok()?;
+        let mut out = vec![];
+        for page in pages {
+            let i = page.checked_sub(1)? as usize;
+            let size = doc.info.pages.get(i)?;
+            out.push(crate::letters(size, &doc.text(i).await.ok()?));
+        }
+        Some(out)
     }
 }
 

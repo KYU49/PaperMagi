@@ -27,6 +27,7 @@ use papermagi_pdf::PdfEngine;
 use serde_json::json;
 use std::{path::Path, sync::Arc};
 use tokio::sync::oneshot;
+use uuid::Uuid;
 
 uniffi::setup_scaffolding!("papermagi");
 
@@ -56,6 +57,10 @@ impl From<Error> for Failure {
 }
 
 type Result<T> = std::result::Result<T, Failure>;
+
+fn uuid(s: &str) -> Result<Uuid> {
+    Uuid::parse_str(s).map_err(|e| Error::Invalid(e.to_string()).into())
+}
 
 /// Kotlin側で用意する、端末の保管庫（Keystore）。
 #[uniffi::export(with_foreign)]
@@ -180,6 +185,16 @@ impl Core {
     /// PDFか文献ファイルを1つ取り込む。
     pub async fn import_file(&self, name: String, data: Vec<u8>) -> Result<String> {
         Ok(self.app.import(&name, data).await?)
+    }
+
+    /// 論文にファイルを追加する。同じものがすでにあれば `false`。
+    pub async fn add_file(&self, paper: String, name: String, data: Vec<u8>) -> Result<bool> {
+        Ok(self.app.add_file(uuid(&paper)?, &name, data).await?)
+    }
+
+    /// PDF以外のファイルの中身。
+    pub async fn attachment(&self, paper: String, file: String) -> Result<Vec<u8>> {
+        Ok(self.app.attachment(uuid(&paper)?, uuid(&file)?).await?)
     }
 
     pub async fn add_style(&self, csl: Vec<u8>) -> Result<String> {

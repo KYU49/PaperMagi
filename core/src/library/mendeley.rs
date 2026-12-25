@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::{
-    mendeley::{Contents, Document, File, Note},
+    mendeley::{Contents, File, Note},
     sync::KnownFiles,
 };
 
@@ -15,19 +15,20 @@ pub struct MendeleyImport {
     pub added: usize,
     /// すでに登録されていた数。
     pub known: usize,
-    /// PDFがないため、論文全体へのコメントに入れたコメントの数。
-    pub moved: usize,
-    /// 論文ごとのPDF。[`Library::attach_mendeley`] に渡す。
-    pub pdfs: Vec<MendeleyPdfs>,
+    /// PDFがないため、PDFが追加されるまで待つことにした注釈の数。
+    pub waiting: usize,
+    /// 論文ごとのファイル。[`Library::attach_mendeley`] に渡す。
+    pub files: Vec<MendeleyFiles>,
 }
 
-/// 1つの論文のPDFと、その注釈。
+/// 1つの論文のPDFとその注釈、PDF以外のファイル。
 #[derive(Clone, Debug)]
-pub struct MendeleyPdfs {
+pub struct MendeleyFiles {
     pub paper_id: Uuid,
     /// Mendeleyでの文献のID。
     source: Uuid,
-    files: Vec<File>,
+    pdfs: Vec<File>,
+    others: Vec<File>,
 }
 
 /// PDFのID。文献とファイルから決まるので、取り込み直しても同じになる。
@@ -43,6 +44,13 @@ fn file_id(document: Uuid, hash: &str) -> Uuid {
     Uuid::from_bytes(bytes)
 }
 
+fn read_file(path: &Path) -> Result<Vec<u8>> {
+    std::fs::read(path).map_err(|e| Error::Io {
+        path: path.display().to_string(),
+        message: e.to_string(),
+    })
+}
+
 fn annotation(n: &Note, file: Uuid) -> Annotation {
     Annotation {
         id: n.id.clone(),
@@ -52,6 +60,7 @@ fn annotation(n: &Note, file: Uuid) -> Annotation {
         color: n.color.clone(),
         note: n.text.clone(),
         storage: AnnotationStorage::Pdf,
+        waiting_for: None,
         created_at: n.created_at,
         updated_at: n.updated_at,
         deleted_at: None,
@@ -68,6 +77,12 @@ fn add_notes(set: &mut AnnotationSet, notes: &[Note], file: Uuid) -> usize {
                 set.annotations.push(annotation(n, file));
                 added += 1;
             }
+            // 前に取り込んだときは、PDFがなかった
+            Some(a) if a.waiting_for.is_some() => {
+                a.file_id = file;
+                a.waiting_for = None;
+                added += 1;
+            }
             // 取り込んだ後に、Mendeleyでハイライトにコメントが付いた
             Some(a) if a.note.is_empty() && a.deleted_at.is_none() && !n.text.is_empty() => {
                 a.note.clone_from(&n.text);
@@ -78,21 +93,6 @@ fn add_notes(set: &mut AnnotationSet, notes: &[Note], file: Uuid) -> usize {
         }
     }
     added
-}
-
-/// 論文全体へのコメント。PDFが見つからないコメントも、失わないように続けて書く。
-fn whole_memo(d: &Document) -> String {
-    let mut out = d.memo.clone();
-    if !d.orphans.is_empty() {
-        if !out.is_empty() {
-            out.push_str("\n\n");
-        }
-        out.push_str(&t!("mendeley.orphans"));
-        for (page, text) in &d.orphans {
-            out.push_str(&format!("\np. {page}: {text}"));
-        }
-    }
-    out
 }
 
 /// 本文ではなく補足資料とみられるPDF。
@@ -129,6 +129,7 @@ impl Library {
     ) -> Result<MendeleyImport> {
         /// まとめて反映する数。
         const CHUNK: usize = 64;
+        let _annotating = self.annotating.lock().await;
         let _editing = self.editing.lock().await;
         let stored: KnownFiles = self.cache().known_files()?;
         let imported = |id| stored.contains_key(&layout::paper(id));
@@ -200,8 +201,7 @@ impl Library {
                 let tags = d.tags.iter().filter_map(|t| labels.ensure_path(&plain(t)));
                 let label_ids: Vec<Uuid> = ids.chain(tags).collect();
                 let mark = star.filter(|_| d.favourite);
-                let memo = whole_memo(&d);
-                out.moved += d.orphans.len();
+                let memo = d.memo;
                 let organize = |p: &mut Paper| {
                     for id in label_ids {
                         if !p.label_ids.contains(&id) {
@@ -239,11 +239,33 @@ impl Library {
                     }
                 }
             };
-            if !d.files.is_empty() {
-                out.pdfs.push(MendeleyPdfs {
+            if !d.waiting.is_empty() {
+                let mut set = self.repo.annotations(paper_id).await?;
+                let count = set.annotations.len();
+                for w in &d.waiting {
+                    let group = file_id(d.id, &w.hash);
+                    for n in &w.notes {
+                        if !set.annotations.iter().any(|a| a.id == n.id) {
+                            set.annotations.push(Annotation {
+                                waiting_for: Some(w.hash.clone()),
+                                ..annotation(n, group)
+                            });
+                        }
+                    }
+                }
+                let added = set.annotations.len() - count;
+                if added > 0 {
+                    let path = layout::annotations(paper_id);
+                    written.push(self.repo.write_json(&path, &set).await?);
+                    out.waiting += added;
+                }
+            }
+            if !(d.files.is_empty() && d.attachments.is_empty() && d.waiting.is_empty()) {
+                out.files.push(MendeleyFiles {
                     paper_id,
                     source: d.id,
-                    files: d.files,
+                    pdfs: d.files,
+                    others: d.attachments,
                 });
             }
             if written.len() >= CHUNK {
@@ -254,15 +276,15 @@ impl Library {
         Ok(out)
     }
 
-    /// 1つの論文のPDFを、ハイライトとコメントを付けて追加する。増えた注釈の数と、追加できなかった
-    /// PDFの説明を返す。
-    pub async fn attach_mendeley(&self, pdfs: &MendeleyPdfs) -> Result<(usize, Vec<String>)> {
+    /// 1つの論文のファイルを追加する。PDFには、ハイライトとコメントを付ける。付けた注釈の数と、
+    /// 追加できなかったファイルの説明を返す。
+    pub async fn attach_mendeley(&self, files: &MendeleyFiles) -> Result<(usize, Vec<String>)> {
         let mut problems = vec![];
         let mut added = 0;
-        let paper = self.repo.paper(pdfs.paper_id).await?;
+        let paper = self.repo.paper(files.paper_id).await?;
         let mut new = vec![];
-        for f in &pdfs.files {
-            let id = file_id(pdfs.source, &f.hash);
+        for f in &files.pdfs {
+            let id = file_id(files.source, &f.hash);
             match paper.files.iter().find(|x| x.id == id) {
                 // 削除したPDFは戻さない
                 Some(x) if x.deleted_at.is_some() => {}
@@ -277,18 +299,48 @@ impl Library {
         new.sort_by_key(|(_, _, _, a)| is_supporting(a));
         for (id, f, data, analysis) in new {
             added += self
-                .add_mendeley_pdf(pdfs.paper_id, id, f, &data, &analysis)
+                .add_mendeley_pdf(files.paper_id, id, f, &data, &analysis)
                 .await?;
         }
+        for f in &files.others {
+            let id = file_id(files.source, &f.hash);
+            // 削除したファイルは戻さない
+            if !paper.attachments.iter().any(|a| a.id == id)
+                && let Err(e) = self.add_mendeley_file(paper.id, id, f).await
+            {
+                problems.push(format!("{}: {e}", f.path.display()));
+            }
+        }
+        added += self.settle(paper.id).await?;
         Ok((added, problems))
+    }
+
+    /// PDFを待っている注釈が、今あるPDFのものなら付ける。付けた数を返す。
+    async fn settle(&self, paper: Uuid) -> Result<usize> {
+        let count = |set: &AnnotationSet| {
+            let waiting = set.annotations.iter().filter(|a| a.is_waiting());
+            waiting.count()
+        };
+        let before = count(&self.repo.annotations(paper).await?);
+        if before == 0 {
+            return Ok(0);
+        }
+        for f in self.repo.paper(paper).await?.active_files() {
+            // 書き込めなくても、JSONに残っていて、次に開いたときに書き込まれる
+            let _ = self.write_annotations(paper, f.id).await;
+        }
+        Ok(before - count(&self.repo.annotations(paper).await?))
+    }
+
+    async fn add_mendeley_file(&self, paper: Uuid, id: Uuid, f: &File) -> Result<()> {
+        let data = read_file(&f.path)?;
+        let name = f.path.file_name().unwrap_or_default().to_string_lossy();
+        self.add_attachment(paper, id, &name, &data).await.map(drop)
     }
 
     async fn read_mendeley_pdf(&self, f: &File) -> Result<(Vec<u8>, PdfAnalysis)> {
         let name = f.path.file_name().unwrap_or_default().to_string_lossy();
-        let data = std::fs::read(&f.path).map_err(|e| Error::Io {
-            path: f.path.display().to_string(),
-            message: e.to_string(),
-        })?;
+        let data = read_file(&f.path)?;
         if !pdf::looks_like_pdf(&data) {
             return Err(Error::Pdf(t!("error.not_pdf", file = name).into_owned()));
         }
@@ -334,11 +386,7 @@ impl Library {
             Ok(Some(out)) => out,
             _ => data.to_vec(),
         };
-        let role = if paper.active_files().any(|x| x.role == FileRole::Main) {
-            FileRole::Supporting
-        } else {
-            FileRole::Main
-        };
+        let role = files::next_role(&paper);
         let name = f.path.file_name().unwrap_or_default().to_string_lossy();
         let mut written = vec![];
         let stored = self.store_pdf(&mut paper, role, id, name.into_owned(), &marked, a);

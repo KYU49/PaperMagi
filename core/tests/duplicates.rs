@@ -109,6 +109,7 @@ fn note(p: &Paper, page: u32, y: f32, text: &str) -> Annotation {
         color: "#FFE45C".into(),
         note: text.into(),
         storage: AnnotationStorage::Pdf,
+        waiting_for: None,
         created_at: t,
         updated_at: t,
         deleted_at: None,

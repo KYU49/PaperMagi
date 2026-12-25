@@ -135,6 +135,25 @@ impl App {
         self.0.import(&name, data).await.map_err(js_error)
     }
 
+    /// 論文にファイルを追加する。同じものがすでにあれば `false`。
+    pub async fn add_file(
+        &self,
+        paper: String,
+        name: String,
+        data: Vec<u8>,
+    ) -> Result<bool, JsValue> {
+        let paper = Uuid::parse_str(&paper).map_err(js_error)?;
+        let added = self.0.add_file(paper, &name, data).await;
+        added.map_err(js_error)
+    }
+
+    /// PDF以外のファイルの中身。
+    pub async fn attachment(&self, paper: String, file: String) -> Result<Vec<u8>, JsValue> {
+        let id = |s: &str| Uuid::parse_str(s).map_err(js_error);
+        let data = self.0.attachment(id(&paper)?, id(&file)?).await;
+        data.map_err(js_error)
+    }
+
     /// 引用の書式（`.csl`）を追加する。結果はJSON。
     pub async fn add_style(&self, csl: Vec<u8>) -> Result<String, JsValue> {
         self.0.add_style(&csl).await.map_err(js_error)

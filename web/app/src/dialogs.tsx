@@ -121,9 +121,10 @@ export function Modals() {
       );
     }
     case "trash_file":
+    case "trash_attachment":
       return (
         <Confirm
-          title={tr("paper.trash_title")}
+          title={tr(m.type === "trash_file" ? "paper.trash_title" : "paper.trash_other_title")}
           body={
             <>
               {fileName(m.file.path)}
@@ -134,7 +135,21 @@ export function Modals() {
           ok={tr("paper.trash_file")}
           danger
           close={close}
-          run={() => void trashFile(m.paper, m.file.id)}
+          run={() =>
+            m.type === "trash_file"
+              ? void trashFile(m.paper, m.file.id)
+              : void change("delete_attachment", { id: m.paper, file: m.file.id })
+          }
+        />
+      );
+    case "delete_waiting":
+      return (
+        <Confirm
+          title={tr("note.delete_title")}
+          ok={tr("note.delete")}
+          danger
+          close={close}
+          run={() => void change("delete_waiting", { id: m.paper, note: m.note })}
         />
       );
     case "delete_note":

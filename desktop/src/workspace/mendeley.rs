@@ -100,10 +100,10 @@ impl Workspace {
         self.run(
             async move {
                 let r = s.library.import_mendeley(contents, d.unread_later).await?;
-                let (n, total) = (r.added + r.known, r.pdfs.len());
+                let (n, total) = (r.added + r.known, r.files.len());
                 let _ = tx.send((0, total));
                 let mut problems = vec![];
-                for (i, p) in r.pdfs.iter().enumerate() {
+                for (i, p) in r.files.iter().enumerate() {
                     if stop.load(Ordering::Relaxed) {
                         return Ok((None, problems));
                     }
@@ -201,7 +201,7 @@ impl Workspace {
         ];
         for (name, n) in [
             (tr!("mendeley.missing"), s.missing_files),
-            (tr!("mendeley.other_files"), s.other_files),
+            (tr!("mendeley.attachments"), s.attachments),
         ] {
             if n > 0 {
                 rows.push(row(name, n.to_string()));

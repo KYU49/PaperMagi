@@ -4,7 +4,7 @@ use papermagi_core::{
     Error,
     cache::{ListQuery, PaperRow, Scope, SortKey},
     library::Library,
-    model::{AnnotationKind, FileRole, LabelSet, Paper},
+    model::{Annotation, AnnotationKind, FileRole, LabelSet, Paper},
     repository::layout,
     text_index,
 };
@@ -258,12 +258,11 @@ impl Server {
                 "readable": text.is_some_and(|t| !t.trim().is_empty()),
             }));
         }
-        let exists = |id| paper.active_files().any(|f| f.id == id);
-        let mut notes: Vec<_> = notes
-            .annotations
-            .iter()
-            .filter(|a| a.deleted_at.is_none() && exists(a.file_id))
-            .collect();
+        let shown = |a: &&Annotation| {
+            let exists = || paper.active_files().any(|f| f.id == a.file_id);
+            a.is_waiting() || (a.deleted_at.is_none() && exists())
+        };
+        let mut notes: Vec<_> = notes.annotations.iter().filter(shown).collect();
         notes.sort_by_key(|a| (a.page, a.created_at));
         let notes = notes.into_iter().map(|a| {
             let highlight = match &a.kind {
@@ -285,6 +284,7 @@ impl Server {
             "memo": Some(paper.memo()).filter(|m| !m.is_empty()),
             "notes": notes.collect::<Vec<_>>(),
             "files": files,
+            "attachments": paper.active_attachments().map(|a| &a.path).collect::<Vec<_>>(),
             "has_translation": translated,
         })))
     }

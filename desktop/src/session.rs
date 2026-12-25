@@ -6,7 +6,7 @@ use papermagi_core::{
     cache::Cache,
     library::Library,
     metadata::ReqwestClient,
-    model::PaperFile,
+    model::{Attachment, PaperFile},
     paths,
     repository::Repository,
     storage::{
@@ -110,6 +110,30 @@ impl Session {
         Ok(out)
     }
 
+    /// PDF以外のファイルを、他のアプリで開くための場所。
+    ///
+    /// Google Driveのファイルは、この端末に写したもの。変更しても戻らないので、読み取り専用にする。
+    pub async fn attachment_path(&self, file: &Attachment) -> papermagi_core::Result<PathBuf> {
+        if let Some(folder) = &self.folder {
+            let path = self.library.locate_attachment(file).await?;
+            let mut out = folder.clone();
+            out.extend(path.as_str().split('/'));
+            return Ok(out);
+        }
+        let data = self.library.read_attachment(file).await?;
+        let name = file.path.rsplit('/').next().unwrap_or_default();
+        let folder = config::data_dir().join("opened").join(file.id.to_string());
+        let path = folder.join(name);
+        if std::fs::read(&path).is_ok_and(|old| old == data) {
+            return Ok(path);
+        }
+        write_read_only(&path, &data).map_err(|e| papermagi_core::Error::Io {
+            path: path.display().to_string(),
+            message: e.to_string(),
+        })?;
+        Ok(path)
+    }
+
     /// UIを止めないように、別のスレッドで動かす。
     pub fn spawn<T: Send + 'static>(
         &self,
@@ -121,4 +145,18 @@ impl Session {
     pub fn block_on(&self, f: impl Future<Output = ()>) {
         self.runtime.block_on(f);
     }
+}
+
+fn write_read_only(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    if let Some(folder) = path.parent() {
+        // 前に写したものは読み取り専用なので、上書きできない
+        if folder.exists() {
+            std::fs::remove_dir_all(folder)?;
+        }
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::write(path, data)?;
+    let mut permissions = std::fs::metadata(path)?.permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(path, permissions)
 }

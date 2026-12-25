@@ -111,6 +111,7 @@ fn highlights_land_on_the_selected_text() {
                     color: "#FFE45C".into(),
                     note: String::new(),
                     storage: AnnotationStorage::Pdf,
+                    waiting_for: None,
                     created_at: now(),
                     updated_at: now(),
                     deleted_at: None,

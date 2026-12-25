@@ -209,6 +209,7 @@ impl Library {
             }
             target.files.push(moved);
         }
+        self.copy_attachments(&source, &mut target).await?;
         let before = self.repo.annotations(keep).await?;
         let rest = AnnotationSet {
             annotations: source_notes
@@ -445,7 +446,7 @@ fn transfer(from: &AnnotationSet, to: &mut AnnotationSet, pdf: &SamePdf) {
 }
 
 /// ほとんど同じ場所か。アプリによって、ハイライトの大きさが少し違う。
-fn same_spot(a: &AnnotationKind, b: &AnnotationKind) -> bool {
+pub(super) fn same_spot(a: &AnnotationKind, b: &AnnotationKind) -> bool {
     fn area(r: &[Rect]) -> f32 {
         r.iter().map(|r| (r.x1 - r.x0) * (r.y1 - r.y0)).sum()
     }

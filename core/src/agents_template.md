@@ -22,6 +22,7 @@
 | `marks.json` | 論文に付けるマーク（星など）の種類。`papers` の `mark_ids` から参照する。種類を変えるまでファイルはない |
 | `labels.json` | ラベルの階層。`papers` の `label_ids` から参照する |
 | `pdfs/*.pdf` | PDF本体。名前は書誌情報から作るので変わる。`papers` の `files[].path` から参照する |
+| `attachments/<paper_id>/*` | 論文に付けた、PDF以外のファイル（表計算など）。`papers` の `attachments[].path` から参照する |
 | `styles/*.csl` | 利用者が追加した引用の書式 |
 | `state/<device_id>/<paper_id>.json` | 端末ごとの閲覧位置 |
 | `library.json` | ライブラリのID |
@@ -41,7 +42,8 @@
 - `merged_into`: 統合先の論文の `paper_id`。重複を統合してゴミ箱に入れた論文だけにある
 - `distinct_from[]`: 題名などが似ていても、重複ではないと利用者が決めた論文の `paper_id`（なければ省略）
 - `files[]`: `id`, `role`（`main` / `supporting`）, `path`, `original_name`, `page_count`
-- `deleted_at` がある論文はゴミ箱の中にあるので、特に求められない限り除く。`files[]` と `annotations[]` の各項目も同じ
+- `attachments[]`: PDF以外のファイル。`id`, `path`, `original_name`。なければ省略
+- `deleted_at` がある論文はゴミ箱の中にあるので、特に求められない限り除く。`files[]`、`attachments[]`、`annotations[]` の各項目も同じ
 
 `marks.json`
 
@@ -57,6 +59,7 @@
 `annotations/<paper_id>.json`
 
 - `annotations[]`: `file_id`, `page`（1から）, `kind.type`（`highlight` / `area` / `pin`）, `kind.text`（ハイライトした文）, `note`（メモ）, `color`
+- `waiting_for` がある注釈は、付いていたPDFがまだライブラリにない。`file_id` のPDFはない
 
 ## 検索用データベース
 

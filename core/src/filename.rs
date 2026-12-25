@@ -256,11 +256,16 @@ pub fn stem(template: &str, biblio: &Biblio, role: FileRole) -> Result<String> {
     while !fits(&name) {
         name.pop();
     }
-    // 書式に直接書かれた文字も含めて、もう一度確かめる。先頭の「.」は隠しファイルになる
+    // 書式に直接書かれた文字も含めて、もう一度確かめる
     let name = sanitize(&name);
     let name = name
         .trim_start_matches(['.', ' ', '_'])
         .trim_end_matches(['.', ' ', '_']);
+    Ok(format!("{}{suffix}", usable(name)))
+}
+
+/// OSが特別に扱う名前を避ける。
+fn usable(name: &str) -> String {
     let name = if name.is_empty() { "untitled" } else { name };
     let base = name
         .split('.')
@@ -272,7 +277,28 @@ pub fn stem(template: &str, biblio: &Biblio, role: FileRole) -> Result<String> {
         || (base.len() == 4
             && (base.starts_with("COM") || base.starts_with("LPT"))
             && base.ends_with(|c: char| c.is_ascii_digit()));
-    Ok(format!("{}{name}{suffix}", if reserved { "_" } else { "" }))
+    format!("{}{name}", if reserved { "_" } else { "" })
+}
+
+/// PDF以外のファイルの名前。元の名前をなるべく残す。`id` を渡すと、ほかと重ならない名前にする。
+pub fn attachment(original: &str, id: Option<Uuid>) -> String {
+    let name = sanitize(original);
+    // 先頭の「.」は隠しファイルになる。末尾の「.」と空白は、Windowsでは消える
+    let name = usable(
+        name.trim_start_matches(['.', ' '])
+            .trim_end_matches(['.', ' ']),
+    );
+    let (stem, extension) = match name.rsplit_once('.') {
+        // 長すぎるものは、拡張子ではない
+        Some((s, e)) if e.len() <= 10 => (s, format!(".{e}")),
+        _ => (&*name, String::new()),
+    };
+    let mut stem = cut(stem, MAX_CHARS);
+    while stem.len() + extension.len() > MAX_BYTES {
+        stem.pop();
+    }
+    let stem = id.map_or_else(|| stem.clone(), |id| disambiguated(&stem, id));
+    format!("{stem}{extension}")
 }
 
 /// 同じ名前のPDFがあるときの名前。連番だと端末ごとに違う結果になりうるので、IDの一部を付ける。

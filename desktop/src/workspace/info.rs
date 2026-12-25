@@ -5,7 +5,7 @@ use gpui_component::{
     Sizable,
     input::{Input, Textarea},
 };
-use papermagi_core::model::{Annotation, FileRole, IssuedDate};
+use papermagi_core::model::{Annotation, IssuedDate};
 
 /// 表示するメモ。書いてある順（ページ順）に並べる。
 fn visible_notes(d: &Detail) -> Vec<&Annotation> {
@@ -29,11 +29,6 @@ fn date_text(d: IssuedDate) -> String {
     s
 }
 
-pub(super) fn file_name(f: &PaperFile) -> SharedString {
-    let name = f.path.rsplit('/').next().unwrap_or_default();
-    name.to_owned().into()
-}
-
 impl Workspace {
     pub(super) fn render_detail(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let content = match &self.detail {
@@ -51,7 +46,7 @@ impl Workspace {
 
     fn render_info(&self, d: &Detail, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
-        let (muted, hover) = (theme.muted_foreground, theme.list_hover);
+        let muted = theme.muted_foreground;
         let p = &d.paper;
         let b = &p.biblio;
         let id = p.id;
@@ -160,15 +155,11 @@ impl Workspace {
                     .justify_between()
                     .child(div().min_w_0().truncate().child(name.clone()))
                     .child(
-                        icon_button(
+                        ui::remove_button(
                             SharedString::from(format!("remove-{l}")),
-                            "x",
-                            None,
                             tr!("label.remove"),
                             cx,
                         )
-                        .size(px(20.))
-                        .min_w(px(20.))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.modal = Some(Modal::RemoveLabel {
                                 paper: id,
@@ -196,77 +187,17 @@ impl Workspace {
         let notes = visible_notes(d);
         if !reading && !notes.is_empty() {
             out = out.child(ui::field_title(tr!("reader.notes"))).child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .children(notes.into_iter().map(|a| {
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .size_2()
-                                    .mt(px(6.))
-                                    .flex_none()
-                                    .bg(theme::parse(&a.color)),
-                            )
-                            .child(div().min_w_0().child(a.note.clone()))
-                    })),
+                div().flex().flex_col().gap(px(10.)).children(
+                    notes.into_iter().map(|a| {
+                        ui::note_line(&a.color).child(div().min_w_0().child(a.note.clone()))
+                    }),
+                ),
             );
         }
 
-        out = out.child(ui::field_title(tr!("paper.files")));
-        // 補足資料がなければ、本文であることは書かなくても分かる
-        let named = p.active_files().any(|f| f.role == FileRole::Supporting);
-        for f in p.active_files() {
-            let role = if f.role == FileRole::Main {
-                tr!("paper.main")
-            } else {
-                tr!("paper.supporting")
-            };
-            let (open, menu) = (f.clone(), f.clone());
-            out = out.child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .when(named, |d| {
-                        d.child(div().flex_none().text_color(muted).child(role))
-                    })
-                    .child(
-                        div()
-                            .id(SharedString::from(f.id.to_string()))
-                            .min_w_0()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .child(file_name(f))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_paper(id, Some(open.clone()), cx);
-                            }))
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                                    this.file_menu = Some((id, menu.clone(), e.position));
-                                    cx.notify();
-                                }),
-                            ),
-                    ),
-            );
-        }
-        if p.active_files().next().is_none() {
-            out = out.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().text_color(muted).child(tr!("paper.no_pdf")))
-                    .when(b.doi.is_some(), |d| {
-                        d.child(button("find-pdf", tr!("pdf.find"), Kind::Quiet).on_click(
-                            cx.listener(move |this, _, _, cx| this.find_pdfs(vec![id], cx)),
-                        ))
-                    }),
-            );
-        }
+        out = out
+            .children(self.render_waiting(d, cx))
+            .child(self.render_files(p, cx));
         if let Some(a) = &b.abstract_text {
             out = out
                 .child(ui::field_title(tr!("paper.abstract")))
@@ -278,50 +209,5 @@ impl Workspace {
                 .child(div().child(b.keywords.join(", ")));
         }
         out
-    }
-
-    /// PDFを右クリックしたときのメニュー。
-    pub(super) fn render_file_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (paper, file, at) = self.file_menu.clone()?;
-        let (open, reveal) = (file.clone(), file.clone());
-        // Google Driveのファイルは、この端末にはない
-        let local = self.session.as_ref().is_some_and(|s| s.drive.is_none());
-        let menu = ui::popup(cx).min_w(px(196.)).when(local, |menu| {
-            menu.child(
-                ui::menu_item("open-default", tr!("paper.open_default"), cx).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.file_menu = None;
-                        this.with_pdf_path(open.clone(), |p, cx| cx.open_with_system(p), cx);
-                    },
-                )),
-            )
-            .child(
-                ui::menu_item("reveal", tr!("paper.reveal"), cx).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.file_menu = None;
-                        this.with_pdf_path(reveal.clone(), |p, cx| cx.reveal_path(p), cx);
-                    },
-                )),
-            )
-            .child(ui::divider(cx))
-        });
-        let menu = menu
-            .child(
-                ui::menu_item("trash-file", tr!("paper.trash_file"), cx).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.file_menu = None;
-                        this.modal = Some(Modal::TrashFile {
-                            paper,
-                            file: file.clone(),
-                        });
-                        cx.notify();
-                    },
-                )),
-            )
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.file_menu = None;
-                cx.notify();
-            }));
-        Some(ui::menu_at(at, menu))
     }
 }

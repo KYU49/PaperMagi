@@ -80,7 +80,7 @@ struct Doc {
     texts: HashMap<usize, Arc<SearchText>>,
 }
 
-fn page_size(v: &PageValues) -> PageSize {
+pub fn page_size(v: &PageValues) -> PageSize {
     PageSize::new(v[0], v[1], [v[2], v[3], v[4], v[5], v[6], v[7]])
 }
 
@@ -103,6 +103,19 @@ impl App {
     /// PDFか文献ファイルを1つ取り込む。結果はJSON。
     pub async fn import(&self, name: &str, data: Vec<u8>) -> Result<String> {
         Ok(self.import_file(name, data).await?.to_string())
+    }
+
+    /// 論文にファイルを追加する。同じものがすでにあれば `false`。
+    pub async fn add_file(&self, paper: Uuid, name: &str, data: Vec<u8>) -> Result<bool> {
+        self.library.add_file(paper, name, data).await
+    }
+
+    /// PDF以外のファイルの中身。
+    pub async fn attachment(&self, paper: Uuid, file: Uuid) -> Result<Vec<u8>> {
+        let paper = self.library.repository().paper(paper).await?;
+        let found = paper.active_attachments().find(|a| a.id == file);
+        let found = found.ok_or_else(|| Error::NotFound(file.to_string()))?;
+        self.library.read_attachment(found).await
     }
 
     /// 引用の書式（`.csl`）を追加する。結果はJSON。

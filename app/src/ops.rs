@@ -82,6 +82,18 @@ pub enum Op {
         id: Uuid,
         file: Uuid,
     },
+    DeleteAttachment {
+        id: Uuid,
+        file: Uuid,
+    },
+    /// PDFを待っている注釈を、今のPDFに付ける。付けられなかった数を返す。
+    AttachWaiting {
+        id: Uuid,
+    },
+    DeleteWaiting {
+        id: Uuid,
+        note: String,
+    },
 
     CreateLabel {
         parent: Option<Uuid>,
@@ -388,6 +400,15 @@ impl App {
             }
             Op::DeleteFile { id, file } => {
                 lib.trash_file(id, file).await?;
+                Value::Null
+            }
+            Op::DeleteAttachment { id, file } => {
+                lib.trash_attachment(id, file).await?;
+                Value::Null
+            }
+            Op::AttachWaiting { id } => json!(lib.attach_waiting(id).await?),
+            Op::DeleteWaiting { id, note } => {
+                lib.delete_waiting(id, &note).await?;
                 Value::Null
             }
 

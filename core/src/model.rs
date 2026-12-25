@@ -48,6 +48,9 @@ pub struct Paper {
     pub memo: Option<Memo>,
     #[serde(default)]
     pub files: Vec<PaperFile>,
+    /// PDF以外のファイル。古い版が読めなくならないように、`files` とは分けている。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
     pub added_at: Timestamp,
     pub updated_at: Timestamp,
     /// ゴミ箱に入れた日時。
@@ -75,6 +78,7 @@ impl Paper {
             is_read_later: false,
             memo: None,
             files: vec![],
+            attachments: vec![],
             added_at: t,
             updated_at: t,
             deleted_at: None,
@@ -106,6 +110,10 @@ impl Paper {
     /// 削除されていない紐付きファイル。
     pub fn active_files(&self) -> impl Iterator<Item = &PaperFile> {
         self.files.iter().filter(|f| f.deleted_at.is_none())
+    }
+
+    pub fn active_attachments(&self) -> impl Iterator<Item = &Attachment> {
+        self.attachments.iter().filter(|f| f.deleted_at.is_none())
     }
 }
 
@@ -272,6 +280,24 @@ pub struct PaperFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_count: Option<u32>,
     pub protection: Protection,
+    pub added_at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<Timestamp>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// 論文に付けた、PDF以外のファイル（表計算など）。
+///
+/// 他のアプリで開いて編集できる。内容の変化は追わない。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub id: Uuid,
+    /// 同期フォルダ内のパス。追加した後は変わらない。
+    pub path: String,
+    pub original_name: String,
+    /// 追加した時点のSHA-256。同じファイルを二重に追加しないために使う。
+    pub original_sha256: String,
     pub added_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleted_at: Option<Timestamp>,
@@ -652,12 +678,23 @@ pub struct Annotation {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
     pub storage: AnnotationStorage,
+    /// 付いていたPDFがないまま取り込んだ注釈の、そのPDFのSHA-1。PDFが追加されたら、`file_id` を
+    /// そのPDFに変えて `None` にする。それまでの `file_id` は、同じPDFの注釈をまとめるためだけの値。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_for: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleted_at: Option<Timestamp>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Annotation {
+    /// 付ける先のPDFがまだない。
+    pub fn is_waiting(&self) -> bool {
+        self.waiting_for.is_some() && self.deleted_at.is_none()
+    }
 }
 
 /// 座標はすべてPDFの座標系（単位はpt、左下が原点）。

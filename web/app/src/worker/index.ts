@@ -136,6 +136,12 @@ const methods = {
   async import(name: string, data: ArrayBuffer) {
     return JSON.parse(await opened().import(name, new Uint8Array(data)));
   },
+  async addFile(paper: string, name: string, data: ArrayBuffer) {
+    return opened().add_file(paper, name, new Uint8Array(data));
+  },
+  async attachment(paper: string, file: string) {
+    return opened().attachment(paper, file);
+  },
   async addStyle(data: ArrayBuffer) {
     return JSON.parse(await opened().add_style(new Uint8Array(data)));
   },

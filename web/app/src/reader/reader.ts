@@ -304,6 +304,12 @@ export class Reader {
     if (i >= 0) void this.selectFile(i);
   }
 
+  /** 開いた後に追加されたPDFを、選べるようにする。 */
+  addFiles(files: PaperFile[]) {
+    const known = new Set(this.files.value.map((f) => f.id));
+    this.files.value = [...this.files.value, ...files.filter((f) => !known.has(f.id))];
+  }
+
   /** 削除するPDFの表示をやめる。書きかけの注釈は、書き込んでから。 */
   async forgetFile(id: Id) {
     const shown = this.fileId;

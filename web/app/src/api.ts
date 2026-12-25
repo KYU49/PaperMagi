@@ -114,6 +114,13 @@ export interface PaperFile {
   deleted_at?: string;
 }
 
+/** PDF以外のファイル。 */
+export interface Attachment {
+  id: Id;
+  path: string;
+  deleted_at?: string;
+}
+
 export interface Author {
   family?: string;
   given?: string;
@@ -153,6 +160,7 @@ export interface Paper {
   is_read_later?: boolean;
   memo?: { text: string };
   files: PaperFile[];
+  attachments?: Attachment[];
 }
 
 /** PDFの座標（左下が原点、pt）。 */
@@ -179,6 +187,8 @@ export interface Annotation {
   created_at: string;
   updated_at: string;
   deleted_at?: string;
+  /** 付いていたPDFが、まだない。 */
+  waiting_for?: string;
 }
 
 /** 表示用の座標（左上が原点、pt）の `[x, y, 幅, 高さ]`。 */
@@ -300,6 +310,10 @@ export interface Ops {
   restore: [{ ids: Id[] }, null];
   purge: [{ ids: Id[] }, null];
   delete_file: [{ id: Id; file: Id }, null];
+  delete_attachment: [{ id: Id; file: Id }, null];
+  /** 今のPDFに付けられなかった数を返す。 */
+  attach_waiting: [{ id: Id }, number];
+  delete_waiting: [{ id: Id; note: string }, null];
   create_label: [{ parent: Id | null; name: string }, unknown];
   rename_label: [{ id: Id; name: string }, null];
   delete_label: [{ id: Id }, null];
@@ -431,6 +445,10 @@ export const api = {
   importDriveSettings: (data: ArrayBuffer) => call<DriveSettings>("importDriveSettings", [data]),
   language: (name: string) => call<void>("language", [name]),
   import: (name: string, data: ArrayBuffer) => call<Imported>("import", [name, data], [data]),
+  /** 同じものがすでにあれば `false`。 */
+  addFile: (paper: Id, name: string, data: ArrayBuffer) =>
+    call<boolean>("addFile", [paper, name, data], [data]),
+  attachment: (paper: Id, file: Id) => call<Uint8Array<ArrayBuffer>>("attachment", [paper, file]),
   addStyle: (data: ArrayBuffer) => call<Style>("addStyle", [data], [data]),
   render: (handle: number, page: number, width: number) =>
     call<ImageBitmap>("render", [handle, page, width]),

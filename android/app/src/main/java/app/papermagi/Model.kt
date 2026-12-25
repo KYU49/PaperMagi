@@ -83,6 +83,11 @@ data class PaperFile(val id: String, val main: Boolean, val path: String) {
     val name get() = path.substringAfterLast('/')
 }
 
+/** PDF以外のファイル。 */
+data class Attachment(val id: String, val path: String) {
+    val name get() = path.substringAfterLast('/')
+}
+
 data class Paper(
     val id: String,
     val title: String,
@@ -100,6 +105,7 @@ data class Paper(
     val later: Boolean,
     val memo: String,
     val files: List<PaperFile>,
+    val others: List<Attachment>,
     val notes: List<Note>,
 )
 
@@ -147,6 +153,7 @@ fun paper(j: JSONObject): Paper {
         b.text("page")?.let { append(", $it") }
     }
     val files = p.getJSONArray("files").map { it }.filter { it.isNull("deleted_at") }
+    val others = p.optJSONArray("attachments")?.map { it }.orEmpty().filter { it.isNull("deleted_at") }
     return Paper(
         id = p.getString("id"),
         title = b.getString("title"),
@@ -163,6 +170,7 @@ fun paper(j: JSONObject): Paper {
         later = p.optBoolean("is_read_later"),
         memo = p.optJSONObject("memo")?.text("text").orEmpty(),
         files = files.map { PaperFile(it.getString("id"), it.getString("role") == "main", it.getString("path")) },
+        others = others.map { Attachment(it.getString("id"), it.getString("path")) },
         notes = j.getJSONArray("notes").map(::Note),
     )
 }
@@ -206,6 +214,8 @@ class Note(val json: JSONObject) {
     val updated: String = json.getString("updated_at")
     val created: String = json.getString("created_at")
     val deleted: Boolean = !json.isNull("deleted_at")
+    /** 付いていたPDFが、まだない。 */
+    val waiting: Boolean = !deleted && !json.isNull("waiting_for")
 
     fun with(vararg changes: Pair<String, Any?>): Note {
         val copy = JSONObject(json.toString())

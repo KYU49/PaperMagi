@@ -3,17 +3,20 @@
 package app.papermagi
 
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -446,6 +449,62 @@ object Store {
             else if (fillable.isNotEmpty()) popup = Popup.References(fillable)
             reload()
         }
+    }
+
+    /** 論文にファイルを付ける。 */
+    fun addFiles(id: String, files: List<Uri>) {
+        val core = core ?: return
+        if (files.isEmpty()) return
+        scope.launch {
+            hiding?.cancel()
+            status = Status(tr("import.running", "n" to files.size), false)
+            val problems = mutableListOf<String>()
+            for (uri in files) {
+                var name = uri.lastPathSegment.orEmpty()
+                try {
+                    name = withContext(Dispatchers.IO) { nameOf(uri) }
+                    if (!core.addFile(id, name, read(uri))) problems += tr("paper.same_file")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    problems += "$name: ${reason(e)}"
+                }
+            }
+            if (problems.isEmpty()) clearStatus() else fail(problems.joinToString(" / "))
+            reload()
+        }
+    }
+
+    /** PDF以外のファイルを、他のアプリで開く。元のファイルを変えられないように、写しを渡す。 */
+    fun openAttachment(paper: String, file: Attachment) {
+        val core = core ?: return
+        scope.launch {
+            attempt {
+                val data = core.attachment(paper, file.id)
+                val copy = withContext(Dispatchers.IO) {
+                    File(app.cacheDir, "opened/${file.id}/${file.name}").apply {
+                        parentFile!!.mkdirs()
+                        writeBytes(data)
+                    }
+                }
+                val uri = FileProvider.getUriForFile(app, "${app.packageName}.files", copy)
+                val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(copy.extension.lowercase())
+                val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type ?: "application/octet-stream")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                try {
+                    app.startActivity(intent)
+                } catch (_: ActivityNotFoundException) {
+                    fail(tr("android.no_app"))
+                }
+            }
+        }
+    }
+
+    /** PDFを待っている注釈を、今のPDFに付ける。 */
+    fun attachWaiting(id: String) = launch {
+        val left = run("attach_waiting", "id" to id) as Int
+        if (left > 0) fail(tr("note.place_left", "n" to left))
+        reload()
     }
 
     fun addIdentifiers(text: String) {

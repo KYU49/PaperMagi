@@ -35,6 +35,7 @@ fn annotation(file: Uuid, page: u32, kind: AnnotationKind, color: &str, note: &s
         color: color.into(),
         note: note.into(),
         storage: AnnotationStorage::Pdf,
+        waiting_for: None,
         created_at: t,
         updated_at: t,
         deleted_at: None,

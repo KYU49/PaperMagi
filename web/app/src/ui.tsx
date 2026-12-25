@@ -108,8 +108,18 @@ export const Choice = ({
   <div class={cx("choice", on && "on", extra as string)} role="button" {...rest} />
 );
 
-export const FieldTitle = ({ children }: { children: ComponentChildren }) => (
-  <div class="field-title">{children}</div>
+/** `action` は、見出しの右端に置く操作。 */
+export const FieldTitle = ({
+  children,
+  action,
+}: {
+  children: ComponentChildren;
+  action?: ComponentChildren;
+}) => (
+  <div class="field-title">
+    {children}
+    {action}
+  </div>
 );
 
 /** 外側を押すかEscで閉じる。 */
