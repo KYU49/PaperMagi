@@ -39,6 +39,8 @@ export interface Config {
   /** 最後に開いたのがGoogle Driveか。 */
   lastDrive?: boolean;
   driveDraft?: DriveDraft;
+  /** 開くたびにログインする。 */
+  signInEachTime?: boolean;
 }
 
 function load(): Config {

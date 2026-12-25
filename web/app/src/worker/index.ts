@@ -90,8 +90,8 @@ const methods = {
     app = await App.open_drive(driveFor(settings), root, http, pdfium, device);
   },
   /** ログインの画面のアドレスを作る。`secret` は、新しく入力したときだけ。 */
-  beginLogin: (settings: DriveSettings, redirect: string, secret?: string) =>
-    explain(() => driveFor(settings).begin(redirect, secret)),
+  beginLogin: (settings: DriveSettings, redirect: string, stay: boolean, secret?: string) =>
+    explain(() => driveFor(settings).begin(redirect, stay, secret)),
   /** ログインの窓から戻った後に呼ぶ。 */
   finishLogin: (settings: DriveSettings, query: string) =>
     explain(() => driveFor(settings).finish(query)),
@@ -99,7 +99,7 @@ const methods = {
     await ready;
     return JSON.parse(await drive_folders(driveFor(settings), create));
   },
-  isSignedIn: (settings: DriveSettings) => driveFor(settings).ready,
+  isSignedIn: (settings: DriveSettings) => driveFor(settings).ready(),
   hasSecret: async (clientId: string) => (await loadSecret(clientId)) !== null,
   logout: (settings: DriveSettings) => driveFor(settings).logout(),
   async checkClientId(text: string) {

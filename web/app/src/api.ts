@@ -355,8 +355,8 @@ export const api = {
   open: (root: FileSystemDirectoryHandle, device: string) => call<void>("open", [root, device]),
   openDrive: (settings: DriveSettings, root: string, device: string) =>
     call<void>("openDrive", [settings, root, device]),
-  beginLogin: (settings: DriveSettings, redirect: string, secret?: string) =>
-    call<string>("beginLogin", [settings, redirect, secret]),
+  beginLogin: (settings: DriveSettings, redirect: string, stay: boolean, secret?: string) =>
+    call<string>("beginLogin", [settings, redirect, stay, secret]),
   finishLogin: (settings: DriveSettings, query: string) =>
     call<void>("finishLogin", [settings, query]),
   isSignedIn: (settings: DriveSettings) => call<boolean>("isSignedIn", [settings]),

@@ -33,19 +33,26 @@ const close = () => {
   modal.value = null;
 };
 
+function Check(props: { on: boolean; onToggle: () => void; children: ComponentChildren }) {
+  return (
+    <label class="task">
+      <input type="checkbox" checked={props.on} onChange={props.onToggle} />
+      <span>{props.children}</span>
+    </label>
+  );
+}
+
 /** 終わったら印を付ける項目。 */
 function Task({ id, children }: { id: string; children: ComponentChildren }) {
   const { done } = draft.value;
   const on = done.includes(id);
   return (
-    <label class="task">
-      <input
-        type="checkbox"
-        checked={on}
-        onChange={() => edit({ done: on ? done.filter((d) => d !== id) : [...done, id] })}
-      />
-      <span>{children}</span>
-    </label>
+    <Check
+      on={on}
+      onToggle={() => edit({ done: on ? done.filter((d) => d !== id) : [...done, id] })}
+    >
+      {children}
+    </Check>
   );
 }
 
@@ -128,6 +135,7 @@ export function DriveWizard() {
   const [secret, setSecret] = useState("");
   const [settings, setSettings] = useState<DriveSettings>({ client_id });
   const saved = useSaved(client_id);
+  const [stay, setStay] = useState(!stored.signInEachTime);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [folders, setFolders] = useState<DriveFolder[] | null>(null);
@@ -215,6 +223,15 @@ export function DriveWizard() {
               placeholder={saved ? tr("ai.key_saved") : undefined}
               onText={setSecret}
             />
+            <Check
+              on={stay}
+              onToggle={() => {
+                setStay(!stay);
+                save({ signInEachTime: stay });
+              }}
+            >
+              {tr("drive.stay")}
+            </Check>
             <div class="notice">
               <p>{tr("drive.warning")}</p>
               <p>{tr("drive.mismatch")}</p>

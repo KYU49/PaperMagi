@@ -213,7 +213,7 @@ whenSignedOut(() => (signedOut.value = true));
  */
 export async function signInDrive(settings: DriveSettings, secret?: string): Promise<boolean> {
   signingIn.value?.();
-  const login = signIn(() => api.beginLogin(settings, HERE, secret));
+  const login = signIn(() => api.beginLogin(settings, HERE, !stored.signInEachTime, secret));
   signingIn.value = login.cancel;
   try {
     await api.finishLogin(settings, await login.done);
@@ -310,8 +310,10 @@ async function reopen() {
     return load({ type: "folder", handle });
   }
   if (stored.lastDrive && stored.drive) {
-    // ページを開いたときは、いつもログインがいる。窓は、ボタンを押さないと開けない
-    previous.value = { type: "drive", ...stored.drive };
+    const library: Library = { type: "drive", ...stored.drive };
+    if (await api.isSignedIn(library.settings)) return load(library);
+    // ログインの窓は、ボタンを押さないと開けない
+    previous.value = library;
     return;
   }
   const handle = supported ? await lastFolder() : undefined;
@@ -335,8 +337,9 @@ whenCrashed(async (detail) => {
     active.value = null;
     modal.value = null;
   });
-  // Google Driveのログインは、止まったWorkerと一緒に消えている
-  if (library?.type === "folder" && !again) {
+  // Google Driveのログインは、保存していなければ、止まったWorkerと一緒に消えている
+  const usable = library?.type !== "drive" || (await api.isSignedIn(library.settings));
+  if (library && usable && !again) {
     await load(library);
   } else {
     folder.value = null;

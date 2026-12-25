@@ -387,6 +387,7 @@ client_desktop = "Choose “Desktop app” as the application type and create th
 client_secret = "Client secret"
 warning = "If you see “Google hasn’t verified this app”, press “Advanced” and then “Go to (app name)”. This is safe because the app is your own."
 mismatch = "If you see “redirect_uri_mismatch”, check that the URL in step 3 is registered. It can take a few minutes to take effect."
+stay = "Stay signed in"
 google = "Sign in with Google"
 waiting = "Sign in using the window that opened."
 choose = "Choose the folder to use."

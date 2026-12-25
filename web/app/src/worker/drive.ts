@@ -1,9 +1,10 @@
 // Google Driveとの通信と、アクセストークンの管理。Rustの `web/src/drive.rs` から呼ばれる。
 //
-// トークンはWorkerのメモリだけに置き、保存しない。画面側にも渡さない。ページを閉じると消える。
+// アクセストークンはWorkerのメモリだけに置く。リフレッシュトークンは、「ログインしたままにする」
+// ときだけ、暗号化して保存する（`vault.ts`）。どちらも画面側には渡さない。
 
 import { read_tokens, refresh_form, WebLogin } from "./pkg/papermagi_web.js";
-import { loadSecret, saveSecret } from "./vault";
+import { forgetLogin, loadLogin, loadSecret, saveLogin, saveSecret } from "./vault";
 
 /** 1回の通信を待つ時間（ミリ秒）。大きなPDFのアップロードにも使う。 */
 const TIMEOUT = 300_000;
@@ -20,8 +21,8 @@ export class Drive {
   private access?: { token: string; until: number };
   private asking?: Promise<string>;
   /** 進めているログイン。 */
-  private login?: { web: WebLogin; secret: string };
-  /** 今回のログインでもらったもの。アクセストークンを取り直すのに使う。 */
+  private login?: { web: WebLogin; secret: string; stay: boolean };
+  /** アクセストークンを取り直すのに使うもの。 */
   private session?: { secret: string; refresh: string };
 
   constructor(
@@ -29,17 +30,27 @@ export class Drive {
     private signedOut: () => void,
   ) {}
 
-  /** ログインしてあるか。ページを開き直すと、いつもログインしていない状態から始まる。 */
-  get ready() {
+  /** ログインしてあるか。前のログインを保存してあれば、それを使う。 */
+  async ready(): Promise<boolean> {
+    if (!this.session) {
+      const [secret, refresh] = await Promise.all([
+        loadSecret(this.clientId),
+        loadLogin(this.clientId),
+      ]);
+      if (secret && refresh) this.session ??= { secret, refresh };
+    }
     return this.session !== undefined;
   }
 
-  /** ログインの画面のアドレス。`secret` がなければ、保存してあるものを使う。 */
-  async begin(redirect: string, secret?: string): Promise<string> {
+  /**
+   * ログインの画面のアドレス。`stay` なら、次に開いたときもログインしたままにする。
+   * `secret` がなければ、保存してあるものを使う。
+   */
+  async begin(redirect: string, stay: boolean, secret?: string): Promise<string> {
     const found = secret || (await loadSecret(this.clientId));
     if (!found) throw "no_secret";
     this.login?.web.free();
-    this.login = { web: new WebLogin(this.clientId, redirect), secret: found };
+    this.login = { web: new WebLogin(this.clientId, redirect), secret: found, stay };
     return target(this.login.web.url());
   }
 
@@ -59,6 +70,8 @@ export class Drive {
     }
     // 間違ったものを残さないように、使えると分かってから保存する
     await saveSecret(this.clientId, login.secret);
+    if (login.stay) await saveLogin(this.clientId, this.session.refresh);
+    else await forgetLogin(this.clientId);
   }
 
   private accept(token: string, seconds: number) {
@@ -85,6 +98,7 @@ export class Drive {
   }
 
   private async ask(): Promise<string> {
+    await this.ready();
     const { session } = this;
     if (!session) {
       this.signedOut();
@@ -98,13 +112,16 @@ export class Drive {
     }
     if (response.status === 400 || response.status === 401) {
       this.session = undefined;
+      // 別のタブでログインし直していれば、そちらは残す
+      if ((await loadLogin(this.clientId)) === session.refresh) await forgetLogin(this.clientId);
       this.signedOut();
     }
     throw body.error ?? `HTTP ${response.status}`;
   }
 
-  logout() {
+  async logout() {
     this.access = this.session = undefined;
+    await forgetLogin(this.clientId);
   }
 
   async send(
