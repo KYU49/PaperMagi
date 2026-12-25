@@ -67,8 +67,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -180,12 +178,6 @@ fun isDark() = when (chosenTheme) {
 
 fun hex(text: String): Color = runCatching { Color(text.toColorInt()) }.getOrDefault(Color(0xFF858B90))
 
-private val zen = FontFamily(
-    Font(R.font.zen_regular, FontWeight.Normal),
-    Font(R.font.zen_medium, FontWeight.Medium),
-    Font(R.font.zen_bold, FontWeight.Bold),
-)
-
 @Composable
 fun Theme(content: @Composable () -> Unit) =
     CompositionLocalProvider(LocalPalette provides if (isDark()) DARK else LIGHT) { Styled(content) }
@@ -215,21 +207,18 @@ private fun Styled(content: @Composable () -> Unit) {
         outlineVariant = Line,
         error = Danger,
     )
-    // 日本語の書体は、中国語や韓国語の文字を持っていない
-    val font = if (Texts.language in setOf("ja", "en")) zen else FontFamily.Default
-    fun TextStyle.own() = copy(fontFamily = font)
     val base = Typography()
     val type = Typography(
-        titleLarge = base.titleLarge.own().copy(fontSize = 19.sp, fontWeight = FontWeight.Bold),
-        titleMedium = base.titleMedium.own().copy(fontWeight = FontWeight.Bold),
-        titleSmall = base.titleSmall.own().copy(fontWeight = FontWeight.Bold),
-        headlineSmall = base.headlineSmall.own().copy(fontSize = 17.sp, fontWeight = FontWeight.Bold),
-        bodyLarge = base.bodyLarge.own().copy(fontSize = 15.sp, lineHeight = 23.sp, letterSpacing = 0.sp),
-        bodyMedium = base.bodyMedium.own().copy(letterSpacing = 0.sp),
-        bodySmall = base.bodySmall.own().copy(letterSpacing = 0.sp),
-        labelLarge = base.labelLarge.own().copy(letterSpacing = 0.sp),
-        labelMedium = base.labelMedium.own().copy(letterSpacing = 0.sp),
-        labelSmall = base.labelSmall.own().copy(letterSpacing = 0.sp),
+        titleLarge = base.titleLarge.copy(fontSize = 19.sp, fontWeight = FontWeight.Bold),
+        titleMedium = base.titleMedium.copy(fontWeight = FontWeight.Bold),
+        titleSmall = base.titleSmall.copy(fontWeight = FontWeight.Bold),
+        headlineSmall = base.headlineSmall.copy(fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold),
+        bodyLarge = base.bodyLarge.copy(fontSize = 15.sp, lineHeight = 23.sp, letterSpacing = 0.sp),
+        bodyMedium = base.bodyMedium.copy(letterSpacing = 0.sp),
+        bodySmall = base.bodySmall.copy(letterSpacing = 0.sp),
+        labelLarge = base.labelLarge.copy(letterSpacing = 0.sp),
+        labelMedium = base.labelMedium.copy(letterSpacing = 0.sp),
+        labelSmall = base.labelSmall.copy(letterSpacing = 0.sp),
     )
     MaterialTheme(colors, typography = type, content = content)
 }

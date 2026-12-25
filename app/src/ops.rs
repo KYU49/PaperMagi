@@ -14,7 +14,9 @@ use papermagi_core::{
     identifiers,
     library::{ImportAction, SyncReport},
     metadata,
-    model::{Annotation, AnnotationKind, AnnotationSet, FileRole, LabelSet, Mark, MarkSet, now},
+    model::{
+        Annotation, AnnotationKind, AnnotationSet, Biblio, FileRole, LabelSet, Mark, MarkSet, now,
+    },
     pdf::sha256_hex,
     references,
     repository::layout,
@@ -263,6 +265,13 @@ pub enum Op {
     /// 引用文献の一覧。
     References {
         doc: u32,
+    },
+    /// 引用文献の1件が指す論文。
+    Cited {
+        text: String,
+        /// 前に見つけた書誌情報。
+        #[serde(default)]
+        known: Option<Biblio>,
     },
     Translation {
         paper: Uuid,
@@ -679,6 +688,16 @@ impl App {
                 let found = cited::heading(&chars, &item);
                 rect_list(&found.into_iter().collect::<Vec<_>>())
             }
+            Op::Cited { text, known } => {
+                let found = lib.find_cited(&*self.http, &text, known).await?;
+                let has_pdf = |p: &papermagi_core::model::Paper| p.active_files().next().is_some();
+                json!({
+                    "biblio": found.biblio,
+                    "url": found.url(),
+                    "paper": found.paper.as_ref().map(|p| p.id),
+                    "has_pdf": found.paper.as_deref().is_some_and(has_pdf),
+                })
+            }
             Op::References { doc } => {
                 let sizes = self.doc(doc, |d| d.pages.clone())?;
                 let mut pages = vec![];
@@ -689,8 +708,8 @@ impl App {
                 let found = cited::references(&pages);
                 let one = |r: &cited::Reference| {
                     json!({
-                        "label": r.label, "text": r.text, "page": r.page,
-                        "boxes": rect_list(&r.rects),
+                        "label": r.label, "text": r.text,
+                        "search_url": papermagi_core::cited::search_url(&r.text),
                     })
                 };
                 found.iter().map(one).collect()

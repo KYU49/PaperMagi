@@ -4,7 +4,7 @@
 //! 同期フォルダにDBを置かないのは、同期サービス越しに複数端末から開くと壊れるため。
 
 use crate::{
-    Error, Result, model::*, pdf::sha256_hex, storage::FileMeta, storage::RelPath,
+    Error, Result, cited::Citation, model::*, pdf::sha256_hex, storage::FileMeta, storage::RelPath,
     sync::KnownFiles, text_index,
 };
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value as Sql};
@@ -561,6 +561,23 @@ impl Cache {
                 if !out.contains(&(id, reason)) {
                     out.push((id, reason));
                 }
+            }
+        }
+        Ok(out)
+    }
+
+    /// 引用文献が指しているかもしれない論文。ゴミ箱の中は含まない。
+    pub(crate) fn cited_candidates(&self, citation: &Citation) -> Result<Vec<Uuid>> {
+        let mut s = self.db.prepare_cached(
+            "SELECT id, title, year, doi, authors FROM papers WHERE deleted_at IS NULL",
+        )?;
+        let mut rows = s.query([])?;
+        let mut out = vec![];
+        while let Some(r) = rows.next()? {
+            let title: String = r.get(1)?;
+            let doi: Option<String> = r.get(3)?;
+            if citation.maybe(&title, &r.get::<_, String>(4)?, r.get(2)?, doi.as_deref()) {
+                out.push(parse_id(&r.get::<_, String>(0)?)?);
             }
         }
         Ok(out)

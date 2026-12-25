@@ -84,14 +84,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.core.content.res.ResourcesCompat
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 private enum class Sheet { Notes, Outline }
 
@@ -225,6 +226,8 @@ private fun OutlineList(reader: Reader, close: () -> Unit) = ModalBottomSheet(cl
     val outlined = reader.outline.isNotEmpty()
     var cited by remember { mutableStateOf(!outlined) }
     LaunchedEffect(cited) { if (cited) reader.loadReferences() }
+    var shown by remember { mutableStateOf<Reference?>(null) }
+    shown?.let { CitedPopup(it, { shown = null }, close) }
     Row(Modifier.padding(horizontal = 14.dp), Arrangement.spacedBy(8.dp)) {
         if (outlined) FilterChip(!cited, { cited = false }, { Text(tr("reader.outline")) })
         FilterChip(cited, { cited = true }, { Text(tr("reader.references")) })
@@ -244,15 +247,60 @@ private fun OutlineList(reader: Reader, close: () -> Unit) = ModalBottomSheet(cl
                 val text = tr(if (found == null) "reader.loading" else "reader.no_references")
                 Text(text, Modifier.padding(14.dp), color = Muted)
             } else items(found) { r ->
-                Choice(onClick = {
-                    close()
-                    reader.flashAt(r.page, r.boxes)
-                }) {
+                Choice(onClick = { shown = r }) {
                     r.label?.let { Text(it, Modifier.align(Alignment.Top), color = Muted) }
                     Text(r.text, Modifier.weight(1f), maxLines = 4, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
+    }
+}
+
+/** 引用文献の文献情報。取り込み済みなら、アプリの中で開ける。 */
+@Composable
+private fun CitedPopup(r: Reference, close: () -> Unit, closeList: () -> Unit) {
+    val context = LocalContext.current
+    var error by remember(r) { mutableStateOf<String?>(null) }
+    LaunchedEffect(r) {
+        try {
+            r.cited = CitedPaper(Store.run("cited", "text" to r.text, "known" to r.cited?.biblio) as JSONObject)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message
+        }
+    }
+    val found = r.cited
+    val biblio = found?.biblio
+    val title = biblio?.text("title")?.ifEmpty { null }
+    val browse = {
+        context.show(found?.url ?: r.searchUrl)
+        close()
+    }
+    val browser = tr(if (found?.url != null) "reader.open_in_browser" else "reader.search_scholar")
+    val open = found?.paper?.let {
+        {
+            close()
+            closeList()
+            Store.openPaper(it)
+        }
+    }
+    Ask(
+        title ?: tr("reader.references"), close,
+        ok = if (open != null) tr("reader.open_in_app") else browser,
+        run = open ?: browse,
+        cancel = if (open != null) browser else null,
+        onCancel = browse,
+    ) {
+        if (title == null) Text(r.text)
+        if (biblio == null) {
+            Text(error ?: tr(if (found == null) "reader.cited_loading" else "reader.cited_none"), color = Muted)
+            return@Ask
+        }
+        Text(authors(biblio), maxLines = 3, overflow = TextOverflow.Ellipsis)
+        val year = biblio.optJSONObject("issued")?.let { " (${it.getInt("year")})" }.orEmpty()
+        Text(journal(biblio) + year, color = Muted)
+        biblio.text("abstract")?.let { Text(it, Modifier.padding(top = 6.dp)) }
     }
 }
 
@@ -322,11 +370,7 @@ private fun Pages(reader: Reader) {
     touch.scope = rememberCoroutineScope()
     touch.haptic = LocalHapticFeedback.current
     touch.density = density
-    val context = LocalContext.current
-    val writer = remember(reader, Texts.language) {
-        val font = if (Texts.language in setOf("ja", "en")) ResourcesCompat.getFont(context, R.font.zen_regular) else null
-        TranslationWriter(font ?: Typeface.DEFAULT)
-    }
+    val writer = remember(reader) { TranslationWriter(Typeface.DEFAULT) }
     val description = tr("reader.tool_text")
     val accent = Accent
     val blink = remember(reader) { Animatable(0f) }

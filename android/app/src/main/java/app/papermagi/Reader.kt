@@ -126,8 +126,18 @@ data class OutlineItem(val title: String, val page: Int?, /** 表示用の座標
 class Reference(j: JSONObject) {
     val label: String? = j.text("label")?.ifEmpty { null }
     val text: String = j.getString("text")
-    val page = j.getInt("page")
-    val boxes = j.getJSONArray("boxes").rects()
+    /** 論文を特定できないときに開く、検索のページ。 */
+    val searchUrl: String = j.getString("search_url")
+    var cited by mutableStateOf<CitedPaper?>(null)
+}
+
+/** 引用文献が指す論文。 */
+class CitedPaper(j: JSONObject) {
+    /** 書誌情報。もう一度調べるときに、そのまま渡す。 */
+    val biblio: JSONObject? = j.optJSONObject("biblio")
+    val url = j.text("url")
+    /** 取り込み済みなら、その論文。 */
+    val paper = j.text("paper")
 }
 
 /** 点滅させる範囲。同じ場所でも、移動するたびに作り直す。 */

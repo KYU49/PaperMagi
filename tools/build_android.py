@@ -184,9 +184,8 @@ def drawable(svg: Path, to: Path):
 
 def build_resources():
     drawables = OUT / "res" / "drawable"
-    fonts = OUT / "res" / "font"
     texts = OUT / "assets" / "locales"
-    for d in (drawables, fonts, texts):
+    for d in (drawables, texts):
         shutil.rmtree(d, ignore_errors=True)
         d.mkdir(parents=True)
     lucide = ROOT / "web/app/node_modules/lucide-static/icons"
@@ -196,9 +195,6 @@ def build_resources():
         drawable(lucide / f"{source}.svg", drawables / f"ic_{name}.xml")
     for f in (ROOT / "desktop/assets/marks").glob("*.svg"):
         drawable(f, drawables / f"mark_{f.stem}.xml")
-    for weight in ("Regular", "Medium", "Bold"):
-        source = ROOT / f"desktop/assets/fonts/ZenKakuGothicNew-{weight}.ttf"
-        shutil.copy(source, fonts / f"zen_{weight.lower()}.ttf")
     for f in (ROOT / "locales").glob("*.toml"):
         text = json.dumps(tomllib.loads(f.read_text("utf-8")), ensure_ascii=False)
         (texts / f"{f.stem}.json").write_text(text, "utf-8")

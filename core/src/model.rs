@@ -249,6 +249,26 @@ pub struct Retraction {
 }
 
 impl Biblio {
+    pub fn author_names(&self) -> String {
+        let names: Vec<_> = self.authors.iter().map(Author::display).collect();
+        names.join(", ")
+    }
+
+    /// 「雑誌 巻(号), ページ」。
+    pub fn journal_line(&self) -> String {
+        let mut out = self.container_title.clone().unwrap_or_default();
+        for (value, before, after) in [
+            (&self.volume, " ", ""),
+            (&self.issue, "(", ")"),
+            (&self.page, ", ", ""),
+        ] {
+            if let Some(v) = value {
+                out.push_str(&format!("{before}{v}{after}"));
+            }
+        }
+        out
+    }
+
     /// 空の項目だけを `other` で埋める。
     pub fn fill_from(&mut self, other: &Biblio) {
         fn fill<T: Clone>(a: &mut Option<T>, b: &Option<T>) {

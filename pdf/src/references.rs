@@ -12,13 +12,9 @@ use std::sync::LazyLock;
 /// 引用文献の1件。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reference {
-    /// 本文での番号。番号を付けない書き方なら空。
+    /// 本文での番号（`3` や `3a`）。番号を付けない書き方なら空。
     pub label: String,
     pub text: String,
-    /// 0から始まるページ番号。
-    pub page: usize,
-    /// そのページの中での範囲（表示用の座標）。
-    pub rects: Vec<ViewRect>,
 }
 
 type Page = (PageSize, Vec<TextChar>);
@@ -181,6 +177,36 @@ fn unnumbered(rows: &[Row]) -> Vec<usize> {
     out
 }
 
+/// 「(a) …; (b) …」のように、1つの番号にまとめた論文を分ける。まとめていなければ空。
+fn parts(text: &str) -> Vec<(char, &str)> {
+    let mut starts = vec![];
+    let mut from = 0;
+    for letter in 'a'..='z' {
+        let mark = format!("({letter})");
+        let after = |at: &usize| {
+            let before = text[..*at].trim_end();
+            before.is_empty() || before.ends_with([';', '.', ',']) || before.ends_with(" and")
+        };
+        let found = text[from..].match_indices(&mark).map(|(i, _)| from + i);
+        let Some(at) = found.filter(|i| letter != 'a' || *i == 0).find(after) else {
+            break;
+        };
+        from = at + mark.len();
+        starts.push((letter, at, from));
+    }
+    if starts.len() < 2 {
+        return vec![];
+    }
+    let ends = starts.iter().skip(1).map(|s| s.1);
+    let ends: Vec<usize> = ends.chain([text.len()]).collect();
+    let part = |(s, end): (&(char, usize, usize), usize)| {
+        let part = text[s.2..end].trim();
+        let part = part.strip_suffix(" and").unwrap_or(part);
+        (s.0, part.trim_end_matches([';', ',', ' ']))
+    };
+    starts.iter().zip(ends).map(part).collect()
+}
+
 /// `starts` の行から次の始まりまでを1件にする。
 fn entries(pages: &[Page], rows: &[Row], starts: &[(usize, String, usize)]) -> Vec<Reference> {
     let lengths = starts.windows(2).map(|w| (w[1].0 - w[0].0) as f32);
@@ -218,17 +244,15 @@ fn entries(pages: &[Page], rows: &[Row], starts: &[(usize, String, usize)]) -> V
         if text.chars().filter(|c| c.is_alphabetic()).count() < 8 {
             continue;
         }
-        let page = part[0].page;
-        out.push(Reference {
-            label: label.clone(),
-            page,
-            rects: part
-                .iter()
-                .filter(|r| r.page == page)
-                .map(|r| r.line.rect)
-                .collect(),
-            text,
-        });
+        let parts = parts(&text);
+        out.extend(parts.iter().map(|(letter, text)| Reference {
+            label: format!("{label}{letter}"),
+            text: (*text).to_owned(),
+        }));
+        if parts.is_empty() {
+            let label = label.clone();
+            out.push(Reference { label, text });
+        }
     }
     out
 }
@@ -415,11 +439,11 @@ mod tests {
                     "C. Brown, Nat. Test., 2002, 3, 3, 45-50. doi: 10.1000/xyz.12."
                 ),
                 pair("3", "D. Green, Test Lett., 2003, 5, 1."),
-                pair("4", "(a) E. White, 2004; (b) F. Black, Tests, 2005, 1, 2."),
+                pair("4a", "E. White, 2004"),
+                pair("4b", "F. Black, Tests, 2005, 1, 2."),
             ]
         );
-        let list = references(&all);
-        assert_eq!((list[3].page, list[0].rects.len()), (1, 2));
+        assert!(parts("A. Smith, Synthesis of (a) and (b), 2001.").is_empty());
     }
 
     #[test]

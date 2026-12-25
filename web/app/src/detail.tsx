@@ -1,7 +1,7 @@
 // 1つの論文の書誌情報、ラベル、メモ。一覧の右の欄と、PDFの右側の両方で使う。
 
 import { useState } from "preact/hooks";
-import type { Annotation, Author, Paper, PartialDate } from "./api";
+import type { Annotation, Author, Biblio, Paper, PartialDate } from "./api";
 import { tr } from "./i18n";
 import { Marks } from "./list";
 import { Memo } from "./memo";
@@ -25,10 +25,12 @@ import { Button, FieldTitle, IconButton, TextField } from "./ui";
 
 const authorName = (a: Author) => a.literal ?? [a.family, a.given].filter(Boolean).join(" ");
 
+export const authorNames = (b: Biblio) => b.authors.map(authorName).join(", ");
+
 export const fileName = (path: string) => path.split("/").pop() ?? path;
 
 /** 「雑誌 巻(号), ページ」。 */
-function journalLine({ biblio: b }: Paper): string {
+export function journalLine(b: Biblio): string {
   let s = b.container_title ?? "";
   if (b.volume) s += ` ${b.volume}`;
   if (b.issue) s += `(${b.issue})`;
@@ -116,8 +118,8 @@ export function Detail() {
       <h1>{b.title}</h1>
       {title_ja && <div class="title-ja">{title_ja}</div>}
       <Retraction {...paper} />
-      <div>{b.authors.map(authorName).join(", ")}</div>
-      <div class="muted">{journalLine(paper)}</div>
+      <div>{authorNames(b)}</div>
+      <div class="muted">{journalLine(b)}</div>
       <div class="muted">{dateText(b.issued)}</div>
       <Link name="DOI" value={b.doi} base="https://doi.org/" />
       <Link name="PMID" value={b.pmid} base="https://pubmed.ncbi.nlm.nih.gov/" />

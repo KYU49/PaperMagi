@@ -9,16 +9,6 @@ const toml: Plugin = {
   },
 };
 
-/** 対応するブラウザは全てwoff2を読めるので、古い形式のフォントは入れない。 */
-const fonts: Plugin = {
-  name: "fonts",
-  enforce: "pre",
-  transform(code, id) {
-    if (!id.includes("@fontsource")) return;
-    return { code: code.replace(/,\s*url\([^)]*\.woff\)\s*format\([^)]*\)/g, ""), map: null };
-  },
-};
-
 /** 配布用のページでは、このサイト以外のスクリプトを動かさない。 */
 const policy = [
   "default-src 'self'",
@@ -54,25 +44,15 @@ const artifact: Plugin = {
   name: "artifact",
   apply: (_, { command, mode }) => command === "build" && mode === "artifact",
   enforce: "pre",
-  // フォントは300個以上に分かれているので、同じものをGoogle Fontsから読む
-  transform: (_, id) => (/@fontsource.*\.css/.test(id) ? { code: "", map: null } : undefined),
   transformIndexHtml: () => [
     { tag: "meta", attrs: { name: "claude:search", content: about }, injectTo: "head" },
-    {
-      tag: "link",
-      attrs: {
-        rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap",
-      },
-      injectTo: "head",
-    },
   ],
 };
 
 export default defineConfig({
   // どの場所に置いても動くようにする
   base: "./",
-  plugins: [toml, fonts, csp, artifact],
+  plugins: [toml, csp, artifact],
   worker: { format: "es" },
   build: { target: "es2023", chunkSizeWarningLimit: 1500 },
   server: { host: "127.0.0.1", port: 5180, strictPort: true, fs: { allow: ["../.."] } },

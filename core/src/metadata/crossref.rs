@@ -19,13 +19,38 @@ pub fn parse(body: &str) -> Result<Biblio> {
     let m = json
         .get("message")
         .ok_or_else(|| Error::MetadataParse("message".into()))?;
+    let b = biblio(m);
+    if b.title.is_empty() {
+        return Err(Error::MetadataParse("title".into()));
+    }
+    Ok(b)
+}
+
+/// 引用文献の文字列に近い論文を、近い順に探す。違う論文も混ざる。
+pub async fn search(http: &dyn HttpClient, text: &str) -> Result<Vec<Biblio>> {
+    const FIELDS: &str = "DOI,type,title,subtitle,author,container-title,short-container-title,\
+        issued,volume,issue,page,article-number,publisher,abstract,updated-by";
+    let text: String = text.chars().take(500).collect();
+    let url = format!(
+        "https://api.crossref.org/works?rows=5&select={FIELDS}&query.bibliographic={}",
+        encode(&text)
+    );
+    let json = parse_json(&http.get(&url).await?)?;
+    let items = json["message"]["items"]
+        .as_array()
+        .ok_or_else(|| Error::MetadataParse("items".into()))?;
+    Ok(items.iter().map(biblio).collect())
+}
+
+/// 古い記事には、題名が登録されていないことがある。
+fn biblio(m: &Value) -> Biblio {
     let text = |key: &str| m[key].as_str().and_then(non_empty);
     let first = |key: &str| m[key][0].as_str().map(plain_text).filter(|s| !s.is_empty());
 
     let title = match (first("title"), first("subtitle")) {
         (Some(t), Some(s)) if !t.contains(&s) => format!("{t}: {s}"),
         (Some(t), _) => t,
-        _ => return Err(Error::MetadataParse("title".into())),
+        _ => String::new(),
     };
     let authors = m["author"]
         .as_array()
@@ -39,7 +64,7 @@ pub fn parse(body: &str) -> Result<Biblio> {
         .collect();
     let issued = issued(m);
 
-    Ok(Biblio {
+    Biblio {
         csl_type: text("type").map(|t| csl_type(&t).to_owned()),
         title,
         authors,
@@ -56,7 +81,7 @@ pub fn parse(body: &str) -> Result<Biblio> {
         keywords: vec![],
         retraction: retraction(m),
         extra: Default::default(),
-    })
+    }
 }
 
 /// 1回にまとめて調べるDOIの数。

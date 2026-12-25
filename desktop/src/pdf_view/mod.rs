@@ -1,12 +1,14 @@
 //! 1つの論文のPDF表示。連続スクロールで、見えているページの前後だけを描画する。
 
 mod annotate;
+mod cited;
 mod translated;
 
 pub use annotate::{PdfEvent, Tool};
 
 use crate::{ime, locale, session::Session, theme, ui};
 use annotate::{Annotating, Overlay};
+use cited::Citations;
 use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme, ElementExt as _,
@@ -141,6 +143,9 @@ pub struct PdfView {
     /// 引用文献の一覧。読み取るまでは `None`。
     references: Option<Arc<Vec<Reference>>>,
     reading_references: Option<Task<()>>,
+    cited: Citations,
+    /// 目次と引用文献の一覧の、スクロールした位置。
+    contents_scroll: [ScrollHandle; 2],
     flash: Option<Flash>,
     ann: Annotating,
     focus: FocusHandle,
@@ -201,6 +206,8 @@ impl PdfView {
             contents: Contents::Outline,
             references: None,
             reading_references: None,
+            cited: Citations::default(),
+            contents_scroll: Default::default(),
             flash: None,
             ann: Annotating::default(),
             focus: cx.focus_handle(),
@@ -255,6 +262,8 @@ impl PdfView {
         self.chars.clear();
         self.ann.reset();
         (self.references, self.reading_references, self.flash) = (None, None, None);
+        self.cited = Citations::default();
+        self.contents_scroll = Default::default();
         self.saved = None;
         self.search.hits.clear();
         let Some(file) = self.files.get(self.file).cloned() else {
@@ -1210,15 +1219,17 @@ impl PdfView {
             }
             (Contents::References, Some(found)) if !found.is_empty() => {
                 let row = |(i, r): (usize, &Reference)| {
-                    let list = found.clone();
-                    ui::choice_row(("reference", i), false, cx)
+                    let open = self.render_cited(i, &r.text, cx);
+                    ui::choice_row(("reference", i), open.is_some(), cx)
+                        .relative()
+                        .font_weight(FontWeight::NORMAL)
                         .h_auto()
                         .items_start()
                         .gap_1()
                         .px_2()
                         .py_1()
                         .when(!r.label.is_empty(), |d| {
-                            let number = div().w(px(24.)).flex_none().text_color(muted);
+                            let number = div().w(px(30.)).flex_none().text_color(muted);
                             d.child(number.child(r.label.clone()))
                         })
                         .child(
@@ -1229,11 +1240,8 @@ impl PdfView {
                                 .text_ellipsis()
                                 .child(r.text.clone()),
                         )
-                        .tooltip(ui::long_tooltip(r.text.clone().into()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let r = &list[i];
-                            this.flash_at(r.page, r.rects.clone(), 0.0, cx);
-                        }))
+                        .children(open)
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_cited(i, cx)))
                         .into_any_element()
                 };
                 found.iter().enumerate().map(row).collect()
@@ -1246,6 +1254,7 @@ impl PdfView {
                 vec![div().p_2().text_color(muted).child(text).into_any_element()]
             }
         };
+        let scroll = &self.contents_scroll[self.contents as usize];
         Some(
             div()
                 .flex_none()
@@ -1259,13 +1268,20 @@ impl PdfView {
                 .child(tabs)
                 .child(
                     div()
-                        .id("outline-panel")
+                        .relative()
                         .flex_1()
                         .min_h_0()
-                        .px_2()
-                        .pb_2()
-                        .children(list)
-                        .overflow_y_scrollbar(),
+                        .child(
+                            div()
+                                .id(("outline-panel", self.contents as usize))
+                                .size_full()
+                                .px_2()
+                                .pb_2()
+                                .overflow_y_scroll()
+                                .track_scroll(scroll)
+                                .children(list),
+                        )
+                        .scrollbar(scroll, ScrollbarAxis::Vertical),
                 ),
         )
     }

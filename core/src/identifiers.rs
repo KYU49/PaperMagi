@@ -57,6 +57,17 @@ pub fn parse(input: &str) -> Option<Identifier> {
     PMID.captures(s).map(|c| Identifier::Pmid(c[1].to_owned()))
 }
 
+/// 文の中に書いてあるDOI。なければPMID。
+pub(crate) fn mentioned(text: &str) -> Option<Identifier> {
+    let doi = DOI
+        .find(text)
+        .map(|m| Identifier::Doi(clean_doi(m.as_str())));
+    doi.or_else(|| {
+        let pmid = PMID.captures(text)?;
+        Some(Identifier::Pmid(pmid[1].to_owned()))
+    })
+}
+
 /// 論文本文から、その論文自身のDOIを探す。
 ///
 /// 参考文献のDOIを拾わないように先頭2ページだけを見て、「doi:」や `doi.org/` が付いたものを優先する。

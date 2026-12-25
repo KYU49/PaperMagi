@@ -13,6 +13,7 @@ import {
   type PageSize,
   type Paper,
   type PaperFile,
+  type Cited,
   type Reference,
   type Selected,
   type TranslationText,
@@ -111,6 +112,10 @@ export class Reader {
   readonly contents = signal<"outline" | "references">("outline");
   /** 引用文献。`null` は、まだ読み取っていない。 */
   readonly references = signal<Reference[] | null>(null);
+  /** 目次と引用文献の一覧の、スクロールした位置。 */
+  readonly contentsTop = { outline: 0, references: 0 };
+  /** 引用文献について調べた結果。 */
+  readonly cited = new Map<Reference, Cited>();
   /** 移動した先で点滅させる範囲。 */
   readonly flash = signal<{ page: number; boxes: Box[]; id: number } | null>(null);
   readonly notes = signal<Annotation[]>([]);
@@ -220,6 +225,7 @@ export class Reader {
       this.error.value = null;
       this.outline.value = [];
       this.references.value = null;
+      Object.assign(this.contentsTop, { outline: 0, references: 0 });
       this.flash.value = null;
       this.hits.value = [];
       this.editing.value = null;

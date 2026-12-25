@@ -146,26 +146,29 @@ private fun date(d: JSONObject): String {
     return (listOf(d.getInt("year").toString()) + rest).joinToString("-")
 }
 
+fun authors(biblio: JSONObject) = biblio.list("authors") {
+    it.text("literal") ?: listOfNotNull(it.text("family"), it.text("given")).joinToString(" ")
+}.joinToString(", ")
+
+/** 「雑誌 巻(号), ページ」。 */
+fun journal(biblio: JSONObject) = buildString {
+    append(biblio.text("container_title").orEmpty())
+    biblio.text("volume")?.let { append(" $it") }
+    biblio.text("issue")?.let { append("($it)") }
+    biblio.text("page")?.let { append(", $it") }
+}
+
 fun paper(j: JSONObject): Paper {
     val p = j.getJSONObject("paper")
     val b = p.getJSONObject("biblio")
-    val authors = b.list("authors") {
-        it.text("literal") ?: listOfNotNull(it.text("family"), it.text("given")).joinToString(" ")
-    }
-    val journal = buildString {
-        append(b.text("container_title").orEmpty())
-        b.text("volume")?.let { append(" $it") }
-        b.text("issue")?.let { append("($it)") }
-        b.text("page")?.let { append(", $it") }
-    }
     val files = p.getJSONArray("files").map { it }.filter { it.isNull("deleted_at") }
     val others = p.optJSONArray("attachments")?.map { it }.orEmpty().filter { it.isNull("deleted_at") }
     return Paper(
         id = p.getString("id"),
         title = b.getString("title"),
         titleTranslated = j.text("title_ja"),
-        authors = authors.joinToString(", "),
-        journal = journal,
+        authors = authors(b),
+        journal = journal(b),
         issued = b.optJSONObject("issued")?.let(::date).orEmpty(),
         retraction = b.optJSONObject("retraction")?.let { Retraction(it.text("doi"), it.optJSONObject("date")?.let(::date)) },
         doi = b.text("doi"),

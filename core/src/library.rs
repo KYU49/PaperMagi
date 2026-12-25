@@ -30,6 +30,7 @@ use std::{
 };
 use uuid::Uuid;
 
+mod cited;
 mod duplicates;
 mod files;
 #[cfg(feature = "native")]

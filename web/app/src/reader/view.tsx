@@ -2,7 +2,7 @@
 
 import { useComputed, useSignal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { Annotation, Box } from "../api";
+import type { Annotation, Box, Reference } from "../api";
 import { Detail } from "../detail";
 import { shortDate, tr } from "../i18n";
 import { COLORS, HIGHLIGHTS, type IconName } from "../icons";
@@ -20,6 +20,7 @@ import {
   useDismiss,
 } from "../ui";
 import { anchorOf, boxesOf, GAP, LEADER_WIDTH, NOTES_WIDTH, rectToView } from "./geometry";
+import { CitedPopup } from "./cited";
 import {
   Reader,
   sameColor,
@@ -234,6 +235,11 @@ function Outline({ reader }: { reader: Reader }) {
   const items = reader.outline.value;
   const contents = reader.contents.value;
   const found = reader.references.value;
+  const opened = useSignal<{ r: Reference; x: number; y: number } | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    list.current!.scrollTop = reader.contentsTop[contents];
+  }, [reader, contents, found]);
   const tab = (name: typeof contents, label: string) => (
     <Switch label={label} on={contents === name} onClick={() => reader.showContents(name)} />
   );
@@ -243,7 +249,12 @@ function Outline({ reader }: { reader: Reader }) {
         {items.length > 0 && tab("outline", tr("reader.outline"))}
         {tab("references", tr("reader.references"))}
       </div>
-      <div class="outline-list" key={contents}>
+      <div
+        class="outline-list"
+        key={contents}
+        ref={list}
+        onScroll={(e) => (reader.contentsTop[contents] = e.currentTarget.scrollTop)}
+      >
         {contents === "outline" &&
           items.map((item, i) => (
             <Choice
@@ -260,8 +271,11 @@ function Outline({ reader }: { reader: Reader }) {
             <Choice
               key={i}
               class="reference"
-              title={r.text}
-              onClick={() => reader.flashAt(r.page, r.boxes)}
+              on={opened.value?.r === r}
+              onClick={(e) => {
+                const { right, top } = e.currentTarget.getBoundingClientRect();
+                opened.value = { r, x: right + 22, y: top - 14 };
+              }}
             >
               {r.label && <span class="muted number">{r.label}</span>}
               <span class="three-lines">{r.text}</span>
@@ -271,6 +285,16 @@ function Outline({ reader }: { reader: Reader }) {
           <div class="muted empty">{tr(found ? "reader.no_references" : "reader.loading")}</div>
         )}
       </div>
+      {opened.value && (
+        <CitedPopup
+          key={opened.value.r}
+          reader={reader}
+          reference={opened.value.r}
+          x={opened.value.x}
+          y={opened.value.y}
+          close={() => (opened.value = null)}
+        />
+      )}
     </div>
   );
 }

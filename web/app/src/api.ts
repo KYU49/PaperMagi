@@ -141,22 +141,24 @@ export interface OpenLink {
   url: string;
 }
 
+export interface Biblio {
+  title: string;
+  authors: Author[];
+  container_title?: string;
+  issued?: PartialDate;
+  volume?: string;
+  issue?: string;
+  page?: string;
+  doi?: string;
+  pmid?: string;
+  abstract?: string;
+  keywords?: string[];
+  retraction?: { doi?: string; date?: PartialDate };
+}
+
 export interface Paper {
   id: Id;
-  biblio: {
-    title: string;
-    authors: Author[];
-    container_title?: string;
-    issued?: PartialDate;
-    volume?: string;
-    issue?: string;
-    page?: string;
-    doi?: string;
-    pmid?: string;
-    abstract?: string;
-    keywords?: string[];
-    retraction?: { doi?: string; date?: PartialDate };
-  };
+  biblio: Biblio;
   label_ids: Id[];
   mark_ids?: Id[];
   is_read_later?: boolean;
@@ -226,8 +228,17 @@ export interface Reference {
   /** 番号。番号のない一覧では空。 */
   label: string;
   text: string;
-  page: number;
-  boxes: Box[];
+  /** 論文を特定できないときに開く、検索のページ。 */
+  search_url: string;
+}
+
+/** 引用文献が指す論文。 */
+export interface Cited {
+  biblio: Biblio | null;
+  url: string | null;
+  /** 取り込み済みなら、その論文。 */
+  paper: Id | null;
+  has_pdf: boolean;
 }
 
 export interface Selected {
@@ -390,6 +401,7 @@ export interface Ops {
   ];
   heading: [{ doc: number; title: string; page: number; y: number | null }, Box[]];
   references: [{ doc: number }, Reference[]];
+  cited: [{ text: string; known?: Biblio | null }, Cited];
   translation: [{ paper: Id }, TranslationText | null];
 }
 

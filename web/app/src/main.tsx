@@ -1,8 +1,5 @@
 // 画面の組み立てと、全体のキー操作。
 
-import "@fontsource/zen-kaku-gothic-new/400.css";
-import "@fontsource/zen-kaku-gothic-new/500.css";
-import "@fontsource/zen-kaku-gothic-new/700.css";
 import "./pixels";
 import "./styles.css";
 import { effect, signal } from "@preact/signals";

@@ -59,22 +59,7 @@ impl Workspace {
         let b = &p.biblio;
         let id = p.id;
         let reading = self.active.is_some();
-        let authors = b
-            .authors
-            .iter()
-            .map(|a| a.display())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let mut journal = b.container_title.clone().unwrap_or_default();
-        if let Some(v) = &b.volume {
-            journal.push_str(&format!(" {v}"));
-        }
-        if let Some(v) = &b.issue {
-            journal.push_str(&format!("({v})"));
-        }
-        if let Some(v) = &b.page {
-            journal.push_str(&format!(", {v}"));
-        }
+        let (authors, journal) = (b.author_names(), b.journal_line());
         let issued = b.issued.map(date_text);
         let mut marks = self.mark_icons(&p.mark_ids, usize::MAX, cx);
         if p.is_read_later {

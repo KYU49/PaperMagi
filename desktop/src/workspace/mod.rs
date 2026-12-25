@@ -1352,6 +1352,19 @@ impl Workspace {
                 }
             }
             PdfEvent::Failed(text) => this.fail(text, cx),
+            PdfEvent::Open { id, has_pdf: true } => this.open_paper(*id, None, cx),
+            // PDFがなければ、一覧で書誌情報を見せる
+            PdfEvent::Open { id, .. } => {
+                let (id, this) = (*id, cx.entity());
+                cx.defer(move |cx| {
+                    let Some(window) = cx.windows().first().copied() else {
+                        return;
+                    };
+                    let _ = window.update(cx, |_, window, cx| {
+                        this.update(cx, |this, cx| this.show_in_list(id, window, cx));
+                    });
+                });
+            }
             PdfEvent::Delete(id) => {
                 this.modal = Some(Modal::DeleteNote(view, id.clone()));
                 cx.notify();

@@ -92,8 +92,15 @@ pub const SELECTION: u32 = 0x2468cc;
 pub const LEADER: u32 = 0x858b90;
 /// 日本語の書体。
 const EMBEDDED: &str = "Zen Kaku Gothic New";
-/// Windowsに入っている、読みやすさを確かめて作られた書体（ユニバーサルデザイン）。
-const UNIVERSAL: [&str; 2] = ["BIZ UDPGothic", "BIZ UDPゴシック"];
+/// OSに入っている、読みやすい日本語の書体。WindowsはBIZ UDPゴシック、macOSはヒラギノ、LinuxはNoto。
+const INSTALLED: [&str; 6] = [
+    "BIZ UDPGothic",
+    "BIZ UDPゴシック",
+    "Hiragino Sans",
+    "ヒラギノ角ゴシック",
+    "Noto Sans CJK JP",
+    "Noto Sans JP",
+];
 static JAPANESE: OnceLock<&str> = OnceLock::new();
 
 /// 日本語と英語の書体。
@@ -129,7 +136,7 @@ pub fn init(cx: &mut App) {
         .add_fonts(fonts.into_iter().map(Cow::Borrowed).collect());
     // 名前は、OSの言語で返る
     let names = cx.text_system().all_font_names();
-    let found = UNIVERSAL.into_iter().find(|u| names.iter().any(|n| n == u));
+    let found = INSTALLED.into_iter().find(|u| names.iter().any(|n| n == u));
     let _ = JAPANESE.set(found.unwrap_or(EMBEDDED));
     apply(false, cx);
 }

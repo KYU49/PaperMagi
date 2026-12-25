@@ -150,24 +150,32 @@ export function MenuAt({
   x,
   y,
   close,
+  class: extra,
   children,
 }: {
   x: number;
   y: number;
   close: () => void;
+  class?: string;
   children: ComponentChildren;
 }) {
   const ref = useDismiss(close);
   const [at, setAt] = useState({ left: x - 10, top: y + 14 });
   useLayoutEffect(() => {
-    const { offsetWidth, offsetHeight } = ref.current!;
-    setAt({
-      left: Math.max(Math.min(x - 10, innerWidth - offsetWidth - 8), 8),
-      top: Math.max(Math.min(y + 14, innerHeight - offsetHeight - 8), 8),
-    });
+    const el = ref.current!;
+    const fit = () =>
+      setAt({
+        left: Math.max(Math.min(x - 10, innerWidth - el.offsetWidth - 8), 8),
+        top: Math.max(Math.min(y + 14, innerHeight - el.offsetHeight - 8), 8),
+      });
+    fit();
+    // 開いた後に中身が増えることがある
+    const resized = new ResizeObserver(fit);
+    resized.observe(el);
+    return () => resized.disconnect();
   }, [x, y]);
   return (
-    <div ref={ref} class="popup menu" style={at} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={ref} class={cx("popup menu", extra)} style={at} onContextMenu={(e) => e.preventDefault()}>
       {children}
     </div>
   );

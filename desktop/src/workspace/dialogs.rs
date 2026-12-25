@@ -615,7 +615,10 @@ impl Workspace {
         if self.palette.is_some() {
             return;
         }
+        let view = self.active.and_then(|i| self.tabs.get(i));
+        let view = view.map(|t| t.view.clone());
         let menu = [
+            view.is_some_and(|v| v.update(cx, |v, cx| v.close_cited(cx))),
             self.mark_menu.take().is_some(),
             self.import_menu.take().is_some(),
             self.library_menu.take().is_some(),

@@ -36,6 +36,8 @@ pub enum PdfEvent {
     Picked,
     /// 注釈を削除しようとしている。確認してから [`PdfView::delete`] を呼ぶ。
     Delete(String),
+    /// 引用文献の一覧から、取り込み済みの論文を開く。
+    Open { id: Uuid, has_pdf: bool },
 }
 
 impl EventEmitter<PdfEvent> for PdfView {}

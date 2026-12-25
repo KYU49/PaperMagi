@@ -17,6 +17,7 @@ pub mod agents_md;
 pub mod annotations;
 pub mod chat;
 pub mod citation;
+pub mod cited;
 #[cfg(feature = "native")]
 pub mod download;
 pub mod drive;

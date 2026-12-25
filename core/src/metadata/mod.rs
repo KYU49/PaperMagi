@@ -51,7 +51,7 @@ async fn fetch_doi(http: &dyn HttpClient, doi: &str) -> Result<Biblio> {
 }
 
 /// URLのパスに入れるためのエスケープ。
-fn encode(s: &str) -> String {
+pub(crate) fn encode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
@@ -66,6 +66,8 @@ fn encode(s: &str) -> String {
 pub(crate) fn plain_text(s: &str) -> String {
     static TAG: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"</?[A-Za-z][^<>]*>").unwrap());
+    static STYLE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)</?(?:i|b|em|sub|sup|scp)>").unwrap());
     static BLOCK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"</?(?:jats:)?(?:p|title|sec|br)\b[^<>]*>").unwrap()
     });
@@ -78,6 +80,8 @@ pub(crate) fn plain_text(s: &str) -> String {
         .replace("&#39;", "'")
         .replace("&nbsp;", " ")
         .replace("&amp;", "&");
+    // 「&lt;I&gt;」のように、タグごと書き換えられていることがある
+    let s = STYLE.replace_all(&s, "");
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

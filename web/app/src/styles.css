@@ -1,5 +1,7 @@
 /* 色と大きさは、デスクトップ版の `theme.rs` と `ui.rs` に合わせる。 */
 :root {
+  --sans: "BIZ UDPGothic", "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI",
+    system-ui, sans-serif;
   /* 上のタブの帯、左の欄、操作の帯と右の欄、表の見出し、一覧 */
   --bar: #d5dbde;
   --side: #e9edef;
@@ -68,7 +70,7 @@ body {
   overflow: hidden;
   background: var(--base);
   color: var(--ink);
-  font: 400 13px/1.55 "BIZ UDPGothic", "Zen Kaku Gothic New", system-ui, sans-serif;
+  font: 400 13px/1.55 var(--sans);
 }
 
 /* 日本語の漢字の字形で出ないように、言語に合う書体にする */
@@ -1259,7 +1261,31 @@ main {
 
 .reference .number {
   flex: none;
-  width: 24px;
+  width: 30px;
+}
+
+.cited {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 380px;
+  max-width: calc(100vw - 16px);
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+
+.cited-title {
+  font-weight: 700;
+}
+
+.cited-abstract {
+  overflow-y: auto;
+  max-height: 220px;
+  margin-top: 6px;
+}
+
+.cited .buttons {
+  margin-top: 6px;
 }
 
 .three-lines {
@@ -1491,13 +1517,13 @@ main {
 }
 
 .cite-preview {
-  font-family: "Times New Roman", "BIZ UDPGothic", "Zen Kaku Gothic New", serif;
+  font-family: "Times New Roman", var(--sans);
   font-size: 15px;
   overflow-wrap: anywhere;
 }
 
 .cite-preview .field-title {
-  font: 700 13px/1.55 "BIZ UDPGothic", "Zen Kaku Gothic New", sans-serif;
+  font: 700 13px/1.55 var(--sans);
 }
 
 .cite-preview .field-title:first-child {

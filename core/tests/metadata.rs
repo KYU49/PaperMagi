@@ -336,3 +336,45 @@ fn a_different_document_is_recognized() {
     ));
     assert!(matches_title(title, &[]));
 }
+
+#[tokio::test]
+async fn cited_papers_are_searched_and_checked() {
+    use papermagi_core::cited::find;
+    let items = r#"{"message":{"items":[
+        {"DOI":"10.1/flat","title":["Flat Minima"],"author":[{"family":"Hochreiter"}],
+         "issued":{"date-parts":[[1997]]},"volume":"9","page":"1-42"},
+        {"DOI":"10.1/LSTM","title":["Long Short-Term Memory"],"author":[{"family":"Hochreiter"}],
+         "issued":{"date-parts":[[1997]]},"volume":"9","page":"1735-1780"}]}}"#;
+    let http = Routes(vec![("query.bibliographic", Ok(items.into()))], vec![]);
+    let text = "Sepp Hochreiter. Long short-term memory. Neural computation, 9(8):1735–1780, 1997.";
+    let found = find(&http, text).await.unwrap().unwrap();
+    assert_eq!(found.doi.as_deref(), Some("10.1/lstm"));
+    let other = "Hinton, G. Something else entirely. Science 1, 2 (2006).";
+    assert!(find(&http, other).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn cited_papers_in_the_library_need_no_network() {
+    use papermagi_core::{
+        cache::Cache, library::Library, storage::memory::MemoryBackend, sync::FolderSyncCoordinator,
+    };
+    use std::sync::Arc;
+    let storage = Arc::new(MemoryBackend::default());
+    let sync = Arc::new(FolderSyncCoordinator::new(storage.clone()));
+    let cache = Cache::in_memory().unwrap();
+    let lib = Library::open(storage, sync, cache, uuid::Uuid::new_v4()).await;
+    let lib = lib.unwrap().0;
+    let ris =
+        "TY  - JOUR\nTI  - Long Short-Term Memory\nAU  - Hochreiter, Sepp\nPY  - 1997\nER  - \n";
+    lib.import_references(ris.as_bytes(), None).await.unwrap();
+    let offline = Routes(vec![("", Err(Error::Http("offline".into())))], vec![]);
+    let text = "Sepp Hochreiter. Long short-term memory. Neural computation, 9(8):1735–1780, 1997.";
+    let found = lib.find_cited(&offline, text, None).await.unwrap();
+    let paper = found.paper.unwrap();
+    assert_eq!(paper.biblio.title, "Long Short-Term Memory");
+    lib.trash(paper.id).await.unwrap();
+    assert!(lib.find_cited(&offline, text, None).await.is_err());
+    let again = lib.find_cited(&offline, text, Some(paper.biblio)).await;
+    let again = again.unwrap();
+    assert!(again.paper.is_none() && again.biblio.is_some());
+}
