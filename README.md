@@ -35,10 +35,10 @@ python papermagi-web/serve_web.py    # 自分のPCの中だけで配り、ブラ
 
 ## Google Driveに直接つなぐ
 
-同期アプリを入れていないPCでも、Google Driveの中のライブラリを直接読み書きできます。開始画面か設定の「Google Driveに接続」を押し、画面の手順に沿って設定します。自分のGoogle Cloudにログイン用の設定を作るので、開発者のサーバーは通りません。どちらも無料の範囲で使えます。
+同期アプリを入れていないPCでも、Google Driveの中のライブラリを直接読み書きできます。開始画面か設定の「Google Driveに接続」を押し、画面の手順に沿って設定します。自分のGoogle Cloudにログイン用の設定を作るので、開発者のサーバーは通りません。Googleアカウントだけで、無料の範囲で使えます。
 
-- デスクトップ版: Googleアカウントだけで使えます。
-- Web版: ログインを保つために、自分のCloudflareアカウントに小さなプログラム（[workers/oauth-proxy](workers/oauth-proxy/README.md)）を置きます。置かずに、1時間ごとにログインして使うこともできます。
+- デスクトップ版: 一度ログインすれば、次からは自動でつながります。
+- Web版: 開くたびにログインします。使っている間は切れません。
 
 手元で試すときは、模擬のGoogleを使えます（`tools/fake_google.ts` の説明を参照）。
 

@@ -3,11 +3,6 @@ declare module "*.toml" {
   export default messages;
 }
 
-declare module "virtual:oauth-proxy" {
-  const code: string;
-  export default code;
-}
-
 interface ImportMetaEnv {
   /** 開発中だけ使う、Googleの代わりの模擬サーバー。 */
   readonly VITE_GOOGLE?: string;

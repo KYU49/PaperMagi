@@ -1,24 +1,11 @@
 import { parse } from "smol-toml";
-import { readFile } from "node:fs/promises";
-import { defineConfig, transformWithOxc, type Plugin } from "vite";
+import { defineConfig, type Plugin } from "vite";
 
 /** デスクトップ版と同じ文言（`locales/*.toml`）を読み込む。 */
 const toml: Plugin = {
   name: "toml",
   transform(code, id) {
     if (id.endsWith(".toml")) return { code: `export default ${JSON.stringify(parse(code))}`, map: null };
-  },
-};
-
-/** Cloudflareの画面に貼り付けるための、Workerのコード（型を除いたJavaScript）。 */
-const proxy: Plugin = {
-  name: "oauth-proxy",
-  resolveId: (id) => (id === "virtual:oauth-proxy" ? `\0${id}` : undefined),
-  async load(id) {
-    if (id !== "\0virtual:oauth-proxy") return;
-    const file = new URL("../../workers/oauth-proxy/src/index.ts", import.meta.url);
-    const { code } = await transformWithOxc(await readFile(file, "utf8"), "index.ts");
-    return `export default ${JSON.stringify(code)}`;
   },
 };
 
@@ -59,7 +46,7 @@ const csp: Plugin = {
 export default defineConfig({
   // どの場所に置いても動くようにする
   base: "./",
-  plugins: [toml, proxy, fonts, csp],
+  plugins: [toml, fonts, csp],
   worker: { format: "es" },
   build: { target: "es2023", chunkSizeWarningLimit: 1500 },
   server: { host: "127.0.0.1", port: 5180, strictPort: true, fs: { allow: ["../.."] } },

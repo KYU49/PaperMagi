@@ -1,8 +1,9 @@
 // Google Driveとの通信と、アクセストークンの管理。Rustの `web/src/drive.rs` から呼ばれる。
 //
-// トークンはメモリだけに置く。ブラウザの保存領域には書かない。
+// トークンはWorkerのメモリだけに置き、保存しない。画面側にも渡さない。ページを閉じると消える。
 
-import type { DriveSettings } from "../config";
+import { read_tokens, refresh_form, WebLogin } from "./pkg/papermagi_web.js";
+import { loadSecret, saveSecret } from "./vault";
 
 /** 1回の通信を待つ時間（ミリ秒）。大きなPDFのアップロードにも使う。 */
 const TIMEOUT = 300_000;
@@ -12,30 +13,67 @@ const MARGIN = 60_000;
 /** 開発中だけ、Googleの代わりに手元の模擬サーバーへ送る。 */
 const target = (url: string) => {
   const fake = import.meta.env.DEV && import.meta.env.VITE_GOOGLE;
-  return fake ? url.replace("https://www.googleapis.com", fake) : url;
+  return fake ? url.replace(/^https:\/\/(www\.googleapis|oauth2\.googleapis|accounts\.google)\.com/, fake) : url;
 };
-
-export interface WorkerState {
-  /** まだ登録していないシークレットの名前。 */
-  missing: string[];
-  /** このページのアドレスが `ALLOWED_ORIGIN` に入っているか。 */
-  origin: boolean;
-}
 
 export class Drive {
   private access?: { token: string; until: number };
   private asking?: Promise<string>;
-  /** ログインした直後。ここでCookieが届かなければ、ブラウザが止めている。 */
-  fresh = false;
+  /** 進めているログイン。 */
+  private login?: { web: WebLogin; secret: string };
+  /** 今回のログインでもらったもの。アクセストークンを取り直すのに使う。 */
+  private session?: { secret: string; refresh: string };
 
   constructor(
-    readonly settings: DriveSettings,
+    readonly clientId: string,
     private signedOut: () => void,
   ) {}
 
-  /** Workerを使わないとき、画面側で受け取ったトークンを入れる。 */
-  accept(token: string, seconds: number) {
+  /** ログインしてあるか。ページを開き直すと、いつもログインしていない状態から始まる。 */
+  get ready() {
+    return this.session !== undefined;
+  }
+
+  /** ログインの画面のアドレス。`secret` がなければ、保存してあるものを使う。 */
+  async begin(redirect: string, secret?: string): Promise<string> {
+    const found = secret || (await loadSecret(this.clientId));
+    if (!found) throw "no_secret";
+    this.login?.web.free();
+    this.login = { web: new WebLogin(this.clientId, redirect), secret: found };
+    return target(this.login.web.url());
+  }
+
+  /** ログインの画面から戻ってきたら、トークンをもらう。 */
+  async finish(query: string) {
+    const { login } = this;
+    if (!login) throw "expired";
+    this.login = undefined;
+    try {
+      const response = await this.post(login.web.exchange(query, login.secret));
+      const t = JSON.parse(read_tokens(new Uint8Array(await response.arrayBuffer())));
+      if (!t.refresh) throw "expired";
+      this.session = { secret: login.secret, refresh: t.refresh };
+      this.accept(t.token, t.seconds);
+    } finally {
+      login.web.free();
+    }
+    // 間違ったものを残さないように、使えると分かってから保存する
+    await saveSecret(this.clientId, login.secret);
+  }
+
+  private accept(token: string, seconds: number) {
     this.access = { token, until: Date.now() + seconds * 1000 };
+  }
+
+  private post(form: string) {
+    return fetch(target("https://oauth2.googleapis.com/token"), {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: form,
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      signal: AbortSignal.timeout(30_000),
+    });
   }
 
   async token(renew: boolean): Promise<string> {
@@ -47,26 +85,26 @@ export class Drive {
   }
 
   private async ask(): Promise<string> {
-    const fail = (code: string): never => {
+    const { session } = this;
+    if (!session) {
       this.signedOut();
-      throw code;
-    };
-    const { worker_url } = this.settings;
-    if (!worker_url) return fail("expired");
-    const response = await fetch(`${worker_url}/auth/refresh`, {
-      method: "POST",
-      credentials: "include",
-      signal: AbortSignal.timeout(30_000),
-    });
+      throw "expired";
+    }
+    const response = await this.post(refresh_form(this.clientId, session.secret, session.refresh));
     const body = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
     if (body.access_token) {
-      this.fresh = false;
       this.accept(body.access_token, body.expires_in);
       return body.access_token;
     }
-    if (body.error === "no_cookie") return fail(this.fresh ? "cookie" : "expired");
-    if (response.status === 401) return fail(body.error);
+    if (response.status === 400 || response.status === 401) {
+      this.session = undefined;
+      this.signedOut();
+    }
     throw body.error ?? `HTTP ${response.status}`;
+  }
+
+  logout() {
+    this.access = this.session = undefined;
   }
 
   async send(
@@ -92,23 +130,5 @@ export class Drive {
 
   sleep(millis: number): Promise<void> {
     return new Promise((done) => setTimeout(done, millis));
-  }
-
-  async logout() {
-    this.access = undefined;
-    const { worker_url } = this.settings;
-    if (!worker_url) return;
-    await fetch(`${worker_url}/auth/logout`, { method: "POST", credentials: "include" });
-  }
-}
-
-/** WorkerのURLを開いて、足りない設定を調べる。PaperMagi用のWorkerでなければ `null`。 */
-export async function askWorker(url: string): Promise<WorkerState | null> {
-  try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-    const body = await response.json();
-    return body.service === "papermagi-oauth-proxy" ? body : null;
-  } catch {
-    return null;
   }
 }

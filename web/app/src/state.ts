@@ -30,7 +30,7 @@ import {
   type DriveLibrary,
   type DriveSettings,
 } from "./config";
-import { signIn } from "./drive";
+import { HERE, signIn } from "./drive";
 import { language, tr } from "./i18n";
 import { Reader } from "./reader/reader";
 
@@ -194,8 +194,8 @@ export async function openFolder(handle: FileSystemDirectoryHandle) {
 export async function openLibrary(l: Library) {
   if (l.type === "folder") return openFolder(l.handle);
   await attempt(async () => {
-    const ask = signedOut.value || !l.settings.worker_url;
-    if (!ask || (await signInDrive(l.settings))) await load(l);
+    const ready = await api.isSignedIn(l.settings);
+    if (ready || (await signInDrive(l.settings))) await load(l);
   });
 }
 
@@ -207,20 +207,24 @@ export function otherDrive(): Library | null {
 
 whenSignedOut(() => (signedOut.value = true));
 
-/** Googleにログインする。途中でやめたら `false`。押したときの処理の中で呼ぶ。 */
-export async function signInDrive(settings: DriveSettings): Promise<boolean> {
+/**
+ * Googleにログインする。途中でやめたら `false`。押したときの処理の中で呼ぶ。
+ * `secret` は、クライアントシークレットを新しく入力したときだけ渡す。
+ */
+export async function signInDrive(settings: DriveSettings, secret?: string): Promise<boolean> {
   signingIn.value?.();
-  const login = signIn(settings);
+  const login = signIn(() => api.beginLogin(settings, HERE, secret));
   signingIn.value = login.cancel;
   try {
-    const access = await login.done;
-    await api.signedIn(settings, access?.token, access?.seconds);
+    await api.finishLogin(settings, await login.done);
     signedOut.value = false;
+    // ログインが切れたために出たエラーは、もう関係がない
+    status.value = null;
     return true;
   } catch (e) {
     if (e === "cancelled") return false;
     if (e === "popup") throw new Error(tr("drive.popup"));
-    throw typeof e === "string" ? new Error(await api.describeLoginError(e)) : e;
+    throw e;
   } finally {
     if (signingIn.value === login.cancel) signingIn.value = null;
   }
@@ -306,10 +310,8 @@ async function reopen() {
     return load({ type: "folder", handle });
   }
   if (stored.lastDrive && stored.drive) {
-    const library: Library = { type: "drive", ...stored.drive };
-    // Workerを使わないときは、開くたびにログインがいる
-    if (library.settings.worker_url) return load(library);
-    previous.value = library;
+    // ページを開いたときは、いつもログインがいる。窓は、ボタンを押さないと開けない
+    previous.value = { type: "drive", ...stored.drive };
     return;
   }
   const handle = supported ? await lastFolder() : undefined;
@@ -333,9 +335,8 @@ whenCrashed(async (detail) => {
     active.value = null;
     modal.value = null;
   });
-  // Workerを使わないログインは、止まったWorkerと一緒に消えている
-  const usable = library?.type === "folder" || library?.settings.worker_url;
-  if (library && usable && !again) {
+  // Google Driveのログインは、止まったWorkerと一緒に消えている
+  if (library?.type === "folder" && !again) {
     await load(library);
   } else {
     folder.value = null;

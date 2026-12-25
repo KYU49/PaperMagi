@@ -1,12 +1,12 @@
 // このブラウザだけの設定。同期フォルダには入れない。
 
+import { store } from "./idb";
+
 const KEY = "papermagi";
 
 /** Google Driveへの接続。秘密の値は入れない。 */
 export interface DriveSettings {
-  /** 空なら、`client_id` だけで1時間ごとにログインする。 */
-  worker_url?: string;
-  client_id?: string;
+  client_id: string;
 }
 
 export interface DriveFolder {
@@ -23,8 +23,6 @@ export interface DriveLibrary {
 /** 設定の手順の途中。 */
 export interface DriveDraft {
   step: number;
-  simple: boolean;
-  worker_url: string;
   client_id: string;
   /** 終わった項目。 */
   done: string[];
@@ -50,6 +48,8 @@ function load(): Config {
   } catch {
     // 壊れていたら、初めから作り直す
   }
+  // 前の版の、Cloudflareを使う設定は引き継げない
+  if (!saved.drive?.settings.client_id) delete saved.drive;
   return { ...saved, device: saved.device ?? crypto.randomUUID() };
 }
 
@@ -64,23 +64,10 @@ save();
 
 // ---- 前に開いたフォルダ。フォルダの参照はlocalStorageに入らないので、IndexedDBに置く ----
 
-function store<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const open = indexedDB.open(KEY, 1);
-    open.onupgradeneeded = () => open.result.createObjectStore("handles");
-    open.onerror = () => reject(open.error);
-    open.onsuccess = () => {
-      const db = open.result;
-      const request = f(db.transaction("handles", mode).objectStore("handles"));
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-      request.transaction!.oncomplete = () => db.close();
-    };
-  });
-}
+const handles = store(KEY, "handles");
 
 export const rememberFolder = (handle: FileSystemDirectoryHandle) =>
-  store("readwrite", (s) => s.put(handle, "folder"));
+  handles("readwrite", (s) => s.put(handle, "folder"));
 
 export const lastFolder = (): Promise<FileSystemDirectoryHandle | undefined> =>
-  store("readonly", (s) => s.get("folder")).catch(() => undefined);
+  handles("readonly", (s) => s.get("folder")).catch(() => undefined);

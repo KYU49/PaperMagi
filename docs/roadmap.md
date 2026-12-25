@@ -59,8 +59,7 @@
 - [x] PC版のChromeとEdgeで動くWeb版（`decisions/0017-web.md`）。論文の整理、検索、PDFの表示、注釈、引用、取り込み、訳文の表示
 - [ ] Web版の確認: 実際の同期フォルダ、EdgeとmacOSのChrome
 - [x] Google Drive APIでの接続（`decisions/0018-google-drive.md`）。Web版とデスクトップ版。模擬のGoogleで確認済み
-- [ ] Google Driveの確認: 本物のGoogle CloudとCloudflare、SafariとFirefox
-- [ ] Workerのワンクリックのデプロイ。このリポジトリを公開すると使える（それまでは、コードのコピーで置く）
+- [ ] Google Driveの確認: 本物のGoogle Cloud、SafariとFirefox
 - [ ] Android版
 
 ## Phase 5: Wordとの連携

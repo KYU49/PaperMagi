@@ -1,19 +1,17 @@
-// Google Driveへの接続を手元で試すための、模擬のGoogleと、`workers/oauth-proxy` の実行。
+// Google Driveへの接続を手元で試すための、模擬のGoogle。
 //
 //     node tools/fake_google.ts [最初に入れておくフォルダ]
 //
-// 模擬のGoogleは http://127.0.0.1:8790 、Workerは http://localhost:8787 で動く。Web版は、
-// 環境変数 VITE_GOOGLE=http://127.0.0.1:8790 を付けた開発用サーバーで、デスクトップ版は、
-// PAPERMAGI_GOOGLE に同じ値を入れた開発用のビルドで試す。中身はメモリだけにあり、終わると消える。
+// http://127.0.0.1:8790 で動く。Web版は、環境変数 VITE_GOOGLE=http://127.0.0.1:8790 を付けた
+// 開発用サーバーで、デスクトップ版は、PAPERMAGI_GOOGLE に同じ値を入れた開発用のビルドで試す。
+// クライアントシークレットは `secret`。中身はメモリだけにあり、終わると消える。
 
 import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, join } from "node:path";
-import worker from "../workers/oauth-proxy/src/index.ts";
 
 const GOOGLE = "http://127.0.0.1:8790";
-const PROXY = "http://localhost:8787";
 const SCOPE = "https://www.googleapis.com/auth/drive";
 const FOLDER = "application/vnd.google-apps.folder";
 /** アクセストークンが使える時間（秒）。短くすると、取り直しを試せる。 */
@@ -33,8 +31,10 @@ const items = new Map<string, Item>();
 const changes: string[] = [];
 const sessions = new Map<string, { id?: string; meta: Partial<Item> }>();
 const tokens = new Map<string, number>();
+/** 渡した番号と、引き換えるときに確かめるもの。 */
+const codes = new Map<string, { challenge: string; redirect: string }>();
 /** `POST /fake` で変える、わざと起こす失敗。 */
-const state = { deny: "", api: "", revoked: false, requests: 0 };
+const state = { deny: "", api: "", revoked: false, requests: 0, issued: 0 };
 
 function touch(i: Item) {
   i.modifiedTime = new Date().toISOString();
@@ -93,6 +93,15 @@ const failure = (status: number, reason: string): Reply => [
 function tokenReply(form: URLSearchParams): Reply {
   if (state.revoked) return [400, { error: "invalid_grant", error_description: "revoked" }];
   if (form.get("client_secret") !== "secret") return [401, { error: "invalid_client" }];
+  if (form.get("grant_type") === "authorization_code") {
+    const code = codes.get(form.get("code") ?? "");
+    codes.delete(form.get("code") ?? "");
+    const challenge = createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url");
+    if (code?.challenge !== challenge || code.redirect !== form.get("redirect_uri")) {
+      return [400, { error: "invalid_grant", error_description: "code" }];
+    }
+  } else if (form.get("refresh_token") !== "refresh") return [400, { error: "invalid_grant" }];
+  state.issued++;
   const token = randomUUID();
   tokens.set(token, Date.now() + EXPIRES * 1000);
   const refresh = form.get("grant_type") === "authorization_code" ? { refresh_token: "refresh" } : {};
@@ -104,12 +113,11 @@ function authorize(q: URLSearchParams): Reply {
   const back = q.get("redirect_uri")!;
   const values: Record<string, string> = { state: q.get("state") ?? "" };
   if (state.deny) values.error = state.deny;
-  else if (q.get("response_type") === "token") {
-    const [, body] = tokenReply(new URLSearchParams({ client_secret: "secret" }));
-    Object.assign(values, { ...(body as object), token_type: "Bearer" });
-  } else values.code = "code";
-  const mark = q.get("response_type") === "token" ? "#" : "?";
-  return [302, undefined, { Location: `${back}${mark}${new URLSearchParams(values)}` }];
+  else {
+    values.code = `4/${randomUUID()}`;
+    codes.set(values.code, { challenge: q.get("code_challenge") ?? "", redirect: back });
+  }
+  return [302, undefined, { Location: `${back}?${new URLSearchParams(values)}` }];
 }
 
 function drive(method: string, url: URL, request: IncomingMessage, body: Buffer): Reply {
@@ -197,7 +205,7 @@ function listen(port: number, f: (q: IncomingMessage, s: ServerResponse, body: B
       console.error(request.method, request.url, e);
       response.writeHead(500).end();
     }
-  }).listen(port, port === 8787 ? "localhost" : "127.0.0.1");
+  }).listen(port, "127.0.0.1");
 }
 
 if (process.argv[2]) load(process.argv[2], "root");
@@ -217,34 +225,4 @@ listen(8790, (request, response, body) => {
   response.end(raw ? content : content === undefined ? undefined : JSON.stringify(content));
 });
 
-// Workerの中からGoogleへの通信を、模擬のGoogleに向ける
-const original = globalThis.fetch;
-globalThis.fetch = (url, init) =>
-  original(String(url).replace("https://oauth2.googleapis.com", GOOGLE), init);
-
-const env = {
-  GOOGLE_CLIENT_ID: "test.apps.googleusercontent.com",
-  GOOGLE_CLIENT_SECRET: process.env.SECRET ?? "secret",
-  ALLOWED_ORIGIN: process.env.ALLOWED_ORIGIN ?? "http://127.0.0.1:5180,http://127.0.0.1:38417",
-  COOKIE_SECRET: "test",
-};
-
-listen(8787, async (request, response, body) => {
-  const answer = await worker.fetch(
-    new Request(PROXY + request.url, {
-      method: request.method,
-      headers: request.headers as Record<string, string>,
-      body: body.length > 0 ? body : undefined,
-    }),
-    env,
-  );
-  const headers: Record<string, string | string[]> = Object.fromEntries(answer.headers);
-  const cookies = answer.headers.getSetCookie();
-  if (cookies.length > 0) headers["set-cookie"] = cookies;
-  if (typeof headers.location === "string") {
-    headers.location = headers.location.replace("https://accounts.google.com", GOOGLE);
-  }
-  response.writeHead(answer.status, headers).end(Buffer.from(await answer.arrayBuffer()));
-});
-
-console.log(`Google: ${GOOGLE}\nWorker: ${PROXY}`);
+console.log(`Google: ${GOOGLE}`);

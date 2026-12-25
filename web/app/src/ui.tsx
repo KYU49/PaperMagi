@@ -170,9 +170,12 @@ export function TextField({
   clearable,
   suffix,
   inputRef,
+  hidden,
   ...rest
 }: {
   id?: string;
+  /** 入力した文字を隠す。 */
+  hidden?: boolean;
   placeholder?: string;
   value: string;
   onText: (text: string) => void;
@@ -181,10 +184,11 @@ export function TextField({
   suffix?: ComponentChildren;
   inputRef?: { current: HTMLInputElement | null };
 }) {
+  const type = hidden ? ({ type: "password" } as const) : ({ type: "text" } as const);
   return (
     <div class="input">
       <input
-        type="text"
+        {...type}
         spellcheck={false}
         autocomplete="off"
         {...rest}

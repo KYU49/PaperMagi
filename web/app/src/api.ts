@@ -3,7 +3,6 @@
 // 操作の名前と引数は、`web/src/ops.rs` の `Op` に合わせる。
 
 import type { DriveFolder, DriveSettings } from "./config";
-import type { WorkerState } from "./worker/drive";
 
 export type Id = string;
 
@@ -356,16 +355,17 @@ export const api = {
   open: (root: FileSystemDirectoryHandle, device: string) => call<void>("open", [root, device]),
   openDrive: (settings: DriveSettings, root: string, device: string) =>
     call<void>("openDrive", [settings, root, device]),
-  signedIn: (settings: DriveSettings, token?: string, seconds?: number) =>
-    call<void>("signedIn", [settings, token, seconds]),
+  beginLogin: (settings: DriveSettings, redirect: string, secret?: string) =>
+    call<string>("beginLogin", [settings, redirect, secret]),
+  finishLogin: (settings: DriveSettings, query: string) =>
+    call<void>("finishLogin", [settings, query]),
+  isSignedIn: (settings: DriveSettings) => call<boolean>("isSignedIn", [settings]),
+  hasSecret: (clientId: string) => call<boolean>("hasSecret", [clientId]),
   driveFolders: (settings: DriveSettings, create: boolean) =>
     call<DriveFolder[]>("driveFolders", [settings, create]),
   logout: (settings: DriveSettings) => call<void>("logout", [settings]),
-  askWorker: (url: string) => call<WorkerState | null>("askWorker", [url]),
-  checkWorkerUrl: (text: string) => call<string>("checkWorkerUrl", [text]),
   checkClientId: (text: string) => call<string>("checkClientId", [text]),
   importDriveSettings: (data: ArrayBuffer) => call<DriveSettings>("importDriveSettings", [data]),
-  describeLoginError: (code: string) => call<string>("describeLoginError", [code]),
   language: (name: string) => call<void>("language", [name]),
   import: (name: string, data: ArrayBuffer) => call<Imported>("import", [name, data], [data]),
   addStyle: (data: ArrayBuffer) => call<Style>("addStyle", [data], [data]),

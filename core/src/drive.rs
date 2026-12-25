@@ -23,9 +23,6 @@ pub struct DriveSettings {
     pub client_id: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub desktop_client_id: String,
-    /// Web版のログインに使うCloudflare Workerの場所。
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub worker_url: String,
 }
 
 impl DriveSettings {
@@ -39,9 +36,6 @@ impl DriveSettings {
             if !id.is_empty() {
                 *id = check_client_id(id)?;
             }
-        }
-        if !s.worker_url.is_empty() {
-            s.worker_url = check_worker_url(&s.worker_url)?;
         }
         Ok(s)
     }
@@ -68,29 +62,7 @@ pub fn check_client_id(text: &str) -> Result<String> {
     Ok(id.to_owned())
 }
 
-/// WorkerのURL。`/auth/callback` まで貼り付けても、場所だけを取り出す。
-pub fn check_worker_url(text: &str) -> Result<String> {
-    let invalid = || Error::Invalid(t!("drive_error.worker_url").into_owned());
-    let text = text.trim();
-    let (scheme, rest) = text.split_once("://").ok_or_else(invalid)?;
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = host.to_ascii_lowercase();
-    let label = |l: &str| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-    // 手元で動かしたWorker（`wrangler dev`）でも試せるようにする
-    let local = host == "localhost" || host.starts_with("localhost:");
-    let ok = match scheme {
-        // 独自のドメインを割り当てることもできる
-        "https" => host.contains('.') && host.split('.').all(label),
-        "http" => local,
-        _ => false,
-    };
-    if !ok {
-        return Err(invalid());
-    }
-    Ok(format!("{scheme}://{host}"))
-}
-
-// ---- ログイン（デスクトップ版） ----
+// ---- ログイン ----
 
 fn base64url(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -142,7 +114,7 @@ pub struct Login {
 }
 
 impl Login {
-    /// `redirect` は、応答を受け取るアドレス（`http://127.0.0.1:<ポート>/callback`）。
+    /// `redirect` は、応答を受け取るアドレス（デスクトップ版は `http://127.0.0.1:<ポート>`、Web版はページ自身）。
     pub fn new(client_id: &str, redirect: &str) -> Self {
         let (state, verifier) = (random(), random());
         let challenge = base64url(&Sha256::digest(verifier.as_bytes()));
@@ -245,10 +217,9 @@ pub fn oauth_error(code: &str, detail: &str) -> Error {
         "redirect_uri_mismatch" => t!("drive_error.redirect_uri_mismatch"),
         "access_denied" => t!("drive_error.access_denied"),
         "invalid_grant" => t!("drive_error.invalid_grant"),
-        // ここから3つは、Web版の通信（`web/app/src/worker/drive.ts`）が付ける
+        // ここから2つは、アプリが付ける
         "expired" => t!("drive_error.expired"),
-        "cookie" => t!("drive_error.cookie"),
-        "origin" => t!("drive_error.origin"),
+        "no_secret" => t!("drive_error.no_secret"),
         "invalid_client" | "unauthorized_client" => t!("drive_error.invalid_client"),
         "scope" => t!("drive_error.scope"),
         _ => t!(
@@ -270,34 +241,16 @@ mod tests {
         for bad in ["", "123", ".apps.googleusercontent.com", "GOCSPX-secret"] {
             assert!(check_client_id(bad).is_err(), "{bad}");
         }
-        let url = "https://papermagi.me-1.workers.dev";
-        for text in [url, &format!(" {url}/ "), &format!("{url}/auth/callback")] {
-            assert_eq!(check_worker_url(text).unwrap(), url);
-        }
-        for bad in [
-            "",
-            "papermagi.me.workers.dev",
-            "http://papermagi.me.workers.dev",
-            "https://",
-            "https://.workers.dev",
-            "https://user@x.workers.dev",
-            "http://localhost.evil.example",
-        ] {
-            assert!(check_worker_url(bad).is_err(), "{bad}");
-        }
-        assert!(check_worker_url("http://localhost:8787/").is_ok());
     }
 
     #[test]
     fn settings_files_never_hold_secrets() {
         let s = DriveSettings {
             client_id: "1.apps.googleusercontent.com".into(),
-            worker_url: String::new(),
             desktop_client_id: "456.apps.googleusercontent.com".into(),
         };
         let text = s.export();
         assert_eq!(DriveSettings::import(text.as_bytes()).unwrap(), s);
-        assert!(!text.contains("worker_url"));
         for bad in ["{}", "[]", "x", r#"{"client_id":"x"}"#] {
             assert!(DriveSettings::import(bad.as_bytes()).is_err(), "{bad}");
         }

@@ -527,16 +527,6 @@ textarea {
   padding-top: 8px;
 }
 
-.secrets {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.secrets code {
-  width: 160px;
-}
-
 .notice {
   padding: 8px 12px;
   border-radius: 6px;

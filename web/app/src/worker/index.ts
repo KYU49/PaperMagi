@@ -3,7 +3,6 @@
 import init, {
   App,
   check_client_id,
-  check_worker_url,
   describe_login_error,
   drive_folders,
   import_drive_settings,
@@ -12,9 +11,10 @@ import init, {
 } from "./pkg/papermagi_web.js";
 import wasmUrl from "./pkg/papermagi_web_bg.wasm?url";
 import type { DriveSettings } from "../config";
-import { askWorker, Drive } from "./drive";
+import { Drive } from "./drive";
 import { Folder } from "./folder";
 import { Pdfium } from "./pdfium";
+import { loadSecret } from "./vault";
 
 /** 1回の通信を待つ時間（ミリ秒）。 */
 const TIMEOUT = 30_000;
@@ -57,12 +57,23 @@ const opened = () => {
 };
 
 /** 同じ設定なら、受け取ったトークンを使い続ける。 */
-function driveFor(settings: DriveSettings): Drive {
-  const same =
-    drive?.settings.worker_url === settings.worker_url &&
-    drive?.settings.client_id === settings.client_id;
-  if (!drive || !same) drive = new Drive(settings, () => post({ signedOut: true }));
+function driveFor({ client_id }: DriveSettings): Drive {
+  if (drive?.clientId !== client_id) {
+    drive = new Drive(client_id, () => post({ signedOut: true }));
+  }
   return drive;
+}
+
+/** ログインのエラーの種類を、説明の文に直す。 */
+async function explain<T>(f: () => Promise<T>): Promise<T> {
+  await ready;
+  try {
+    return await f();
+  } catch (e) {
+    if (e instanceof TypeError) throw describe_login_error(e.message); // 通信できない
+    // Rustのエラーは、すでに文になっている
+    throw typeof e === "string" && /^[a-z_]+$/.test(e) ? describe_login_error(e) : e;
+  }
 }
 
 function closeApp() {
@@ -78,28 +89,19 @@ const methods = {
     closeApp();
     app = await App.open_drive(driveFor(settings), root, http, pdfium, device);
   },
-  /** ログインの窓から戻った後に呼ぶ。`token` は、Workerを使わないときだけ。 */
-  async signedIn(settings: DriveSettings, token?: string, seconds?: number) {
-    const d = driveFor(settings);
-    d.fresh = true;
-    if (token && seconds) d.accept(token, seconds);
-    await ready;
-    try {
-      await d.token(!token);
-    } catch (e) {
-      throw typeof e === "string" ? describe_login_error(e) : e;
-    }
-  },
+  /** ログインの画面のアドレスを作る。`secret` は、新しく入力したときだけ。 */
+  beginLogin: (settings: DriveSettings, redirect: string, secret?: string) =>
+    explain(() => driveFor(settings).begin(redirect, secret)),
+  /** ログインの窓から戻った後に呼ぶ。 */
+  finishLogin: (settings: DriveSettings, query: string) =>
+    explain(() => driveFor(settings).finish(query)),
   async driveFolders(settings: DriveSettings, create: boolean) {
     await ready;
     return JSON.parse(await drive_folders(driveFor(settings), create));
   },
+  isSignedIn: (settings: DriveSettings) => driveFor(settings).ready,
+  hasSecret: async (clientId: string) => (await loadSecret(clientId)) !== null,
   logout: (settings: DriveSettings) => driveFor(settings).logout(),
-  askWorker,
-  async checkWorkerUrl(text: string) {
-    await ready;
-    return check_worker_url(text);
-  },
   async checkClientId(text: string) {
     await ready;
     return check_client_id(text);
@@ -107,10 +109,6 @@ const methods = {
   async importDriveSettings(data: ArrayBuffer) {
     await ready;
     return JSON.parse(import_drive_settings(new Uint8Array(data)));
-  },
-  async describeLoginError(code: string) {
-    await ready;
-    return describe_login_error(code);
   },
   async open(root: FileSystemDirectoryHandle, device: string) {
     const pdfium = await ready;
