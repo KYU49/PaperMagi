@@ -26,6 +26,8 @@ pub mod form;
 pub mod identifiers;
 pub mod metadata;
 pub mod model;
+#[cfg(feature = "native")]
+pub mod net;
 pub mod pdf;
 pub mod references;
 pub mod repository;

@@ -1,6 +1,6 @@
 //! 画面の中央に出すダイアログ。
 
-use super::{ai_settings::AiSettings, *};
+use super::{ai_settings::AiSettings, network_settings::NetworkSettings, *};
 use gpui_component::{
     Disableable, Sizable,
     button::Button,
@@ -15,31 +15,39 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(s) = self.session.clone() else {
-            return;
-        };
+        let session = self.session.clone();
         let input = self.template_input.clone();
         let handle = window.window_handle();
         let ai = Box::new(AiSettings::new(&self.config.ai, window, cx));
+        let network = Box::new(NetworkSettings::new(&self.config.proxy, window, cx));
         self.run(
-            async move { s.library.repository().settings().await },
-            move |this, result, cx| match result {
-                Ok(settings) => {
-                    let template = settings.pdf_filename_template;
-                    this.modal = Some(Modal::Settings {
-                        tab,
-                        template: template.clone(),
-                        ai,
-                        translate: None,
-                    });
-                    this.check_settings(tab, cx);
-                    cx.defer(move |cx| {
-                        let _ = handle.update(cx, |_, window, cx| {
-                            input.update(cx, |i, cx| i.set_value(template, window, cx));
-                        });
-                    });
+            async move {
+                match session {
+                    Some(s) => s.library.repository().settings().await.map(Some),
+                    None => Ok(None),
                 }
-                Err(e) => this.fail(e, cx),
+            },
+            move |this, result, cx| {
+                // 通信できないときも、プロキシを直せるように開く
+                let settings = result.unwrap_or_else(|e| {
+                    this.fail(e, cx);
+                    None
+                });
+                let template = settings.map(|s| s.pdf_filename_template);
+                this.modal = Some(Modal::Settings {
+                    tab,
+                    template: template.clone(),
+                    network,
+                    ai,
+                    translate: None,
+                });
+                this.check_settings(tab, cx);
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let template = template.unwrap_or_default();
+                        input.update(cx, |i, cx| i.set_value(template, window, cx));
+                    });
+                });
             },
             cx,
         );
@@ -49,6 +57,7 @@ impl Workspace {
     fn check_settings(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         match tab {
             SettingsTab::General => {}
+            SettingsTab::Network => self.check_network(cx),
             SettingsTab::Ai => self.check_ai(cx),
             SettingsTab::Translate => self.check_translate(cx),
         }
@@ -354,6 +363,7 @@ impl Workspace {
             Modal::Settings {
                 tab,
                 template,
+                network,
                 ai,
                 translate,
             } => {
@@ -362,6 +372,11 @@ impl Workspace {
                         "settings-general",
                         tr!("settings.general"),
                         SettingsTab::General,
+                    ),
+                    (
+                        "settings-network",
+                        tr!("settings.network"),
+                        SettingsTab::Network,
                     ),
                     ("settings-ai", tr!("reader.ai"), SettingsTab::Ai),
                     (
@@ -384,7 +399,10 @@ impl Workspace {
                 card.child(closable(tr!("settings.title")))
                     .child(div().flex().ml(px(-10.)).pb_2().children(tabs))
                     .child(match tab {
-                        SettingsTab::General => self.render_general_settings(template, cx),
+                        SettingsTab::General => {
+                            self.render_general_settings(template.as_deref(), cx)
+                        }
+                        SettingsTab::Network => self.render_network_settings(network, cx),
                         SettingsTab::Ai => self.render_ai_settings(ai, cx),
                         SettingsTab::Translate => {
                             self.render_translate_settings(translate.as_ref(), cx)
@@ -403,7 +421,19 @@ impl Workspace {
             .child(card)
     }
 
-    fn render_general_settings(&self, template: &str, cx: &mut Context<Self>) -> Div {
+    fn render_general_settings(&self, template: Option<&str>, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(ui::field_title(tr!("settings.language")).pt_0())
+            .child(self.render_languages(cx))
+            .child(ui::field_title(tr!("drive.title")))
+            .child(self.render_drive_settings(cx))
+            .children(template.map(|t| self.render_template_settings(t, cx)))
+    }
+
+    fn render_template_settings(&self, template: &str, cx: &mut Context<Self>) -> Div {
         let (muted, danger) = (cx.theme().muted_foreground, cx.theme().danger);
         let buttons = div().flex().flex_wrap().justify_end().gap_2().pt_3();
         let current = self.template_input.read(cx).value().to_string();
@@ -418,10 +448,6 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap_2()
-            .child(ui::field_title(tr!("settings.language")).pt_0())
-            .child(self.render_languages(cx))
-            .child(ui::field_title(tr!("drive.title")))
-            .child(self.render_drive_settings(cx))
             .child(ui::field_title(tr!("settings.pdf_name")))
             .children(filename::PRESETS.iter().map(|(_, t)| {
                 ui::choice_row(*t, (*t == current).then_some(theme::PICKED), cx)

@@ -4843,6 +4843,7 @@ dependencies = [
  "trash",
  "unicode-normalization",
  "uuid",
+ "windows-registry 0.6.1",
 ]
 
 [[package]]

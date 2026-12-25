@@ -8,7 +8,7 @@ rust-version.workspace = true
 default = ["native"]
 # Desktop向け: ローカルFS、HTTP通信、OSのゴミ箱。
 # Web (wasm32) では無効にし、同じTraitの別実装（`web/`）を差し込む。
-native = ["library", "dep:reqwest", "dep:dirs", "dep:trash"]
+native = ["library", "dep:reqwest", "dep:dirs", "dep:trash", "dep:windows-registry"]
 # 一覧・検索・取り込みなどの操作（`library`）。Web版でも使う。
 library = ["dep:rusqlite"]
 
@@ -31,11 +31,17 @@ thiserror = "2"
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 unicode-normalization = "0.1"
 dirs = { version = "6", optional = true }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots"], optional = true }
 rusqlite = { version = "0.44", features = ["bundled"], optional = true }
 
 [target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
 trash = { version = "5.4", optional = true } # OSのゴミ箱に入れる
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = { version = "0.6", optional = true } # プロキシの設定を読む
+
+[target.'cfg(target_os = "macos")'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["system-proxy"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 uuid = { version = "1", features = ["js"] }

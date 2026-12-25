@@ -40,6 +40,26 @@ pub struct TranslateConfig {
     pub license: bool,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    #[default]
+    System,
+    None,
+    Manual,
+}
+
+/// 通信に使うプロキシ。パスワードは、OSの保管庫に入れる。
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProxyConfig {
+    pub mode: ProxyMode,
+    pub address: String,
+    pub user: String,
+    /// プロキシを通さない相手。
+    pub bypass: String,
+}
+
 /// Google Driveのフォルダ。秘密の値は、OSの保管庫に入れる。
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct DriveLibrary {
@@ -73,6 +93,7 @@ pub struct Config {
     pub citation_style: Option<String>,
     /// PDFを見開きで表示する。
     pub spread: bool,
+    pub proxy: ProxyConfig,
     pub ai: AiConfig,
     pub translate: TranslateConfig,
     /// PDF内検索の履歴。新しい順。

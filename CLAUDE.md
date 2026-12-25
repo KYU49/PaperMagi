@@ -24,6 +24,7 @@
 6. **読めないJSONを空とみなして上書きしない。** 同期の途中かもしれない。
 7. `cache::SCHEMA` か索引の方式を変えたら、版（`CACHE_VERSION` / `INDEX_VERSION`）を上げ、`agents_template.md` も直す。
 8. `AGENTS.md` の内容を端末ごとに変えない。起動のたびに書き換え合いになる。
+9. 外部との通信は `core/src/net.rs` の `builder` か `SharedClient` を使う。`reqwest` を直接使うと、プロキシの設定が効かない（`docs/decisions/0020-proxy.md`）。
 
 ## 書き方
 

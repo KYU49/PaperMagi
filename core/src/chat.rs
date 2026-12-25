@@ -288,6 +288,7 @@ fn model_names(body: &str) -> Result<Vec<String>> {
 #[cfg(feature = "native")]
 mod client {
     use super::*;
+    use crate::net;
     use std::time::Duration;
 
     impl Server {
@@ -297,18 +298,15 @@ mod client {
             path: &str,
             timeout: Duration,
         ) -> Result<reqwest::RequestBuilder> {
-            let mut client = reqwest::Client::builder()
+            let mut client = net::builder()
                 .connect_timeout(Duration::from_secs(10))
                 .read_timeout(timeout);
             // 手元のAIには、環境変数で指定したプロキシを通さない
-            let host = self.url.split("://").nth(1).unwrap_or_default();
-            if ["localhost", "127.", "[::1]"]
-                .iter()
-                .any(|l| host.starts_with(l))
-            {
+            let url = reqwest::Url::parse(&self.url).ok();
+            if url.is_some_and(|u| u.host_str().is_some_and(net::is_local)) {
                 client = client.no_proxy();
             }
-            let client = client.build().map_err(|e| Error::Http(e.to_string()))?;
+            let client = client.build().map_err(net::error)?;
             let request = client.request(method, format!("{}{path}", self.url));
             Ok(match &self.key {
                 Some(key) => request.bearer_auth(key),
@@ -329,10 +327,10 @@ mod client {
         }
 
         fn failure(&self, e: reqwest::Error) -> Error {
-            if e.is_connect() {
+            if net::proxy_error(&e).is_none() && e.is_connect() {
                 Error::Invalid(t!("error.ai_connect", url = self.url).into_owned())
             } else {
-                Error::Http(e.to_string())
+                net::error(e)
             }
         }
 

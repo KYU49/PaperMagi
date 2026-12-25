@@ -12,6 +12,7 @@ mod edit;
 mod info;
 mod list;
 mod marks;
+mod network_settings;
 mod palette;
 mod reader;
 mod sidebar;
@@ -90,6 +91,7 @@ enum ReaderSide {
 #[derive(Clone, Copy, PartialEq)]
 enum SettingsTab {
     General,
+    Network,
     Ai,
     Translate,
 }
@@ -157,7 +159,9 @@ enum Modal {
     ClearChat(Uuid),
     Settings {
         tab: SettingsTab,
-        template: String,
+        /// PDFのファイル名の形式。ライブラリを開いていなければ `None`。
+        template: Option<String>,
+        network: Box<network_settings::NetworkSettings>,
         ai: Box<ai_settings::AiSettings>,
         /// `None` は確認中。
         translate: Option<Found>,
@@ -1347,6 +1351,11 @@ impl Workspace {
                     .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
             )
             .child(self.connect_button(Kind::Quiet, cx))
+            .child(
+                button("settings", tr!("settings.title"), Kind::Quiet).on_click(cx.listener(
+                    |this, _, window, cx| this.open_settings(SettingsTab::General, window, cx),
+                )),
+            )
             .child(self.render_languages(cx))
     }
 }

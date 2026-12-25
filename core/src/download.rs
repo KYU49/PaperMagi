@@ -2,7 +2,7 @@
 //!
 //! 保存先は端末ローカルなので `std::fs` を使ってよい。
 
-use crate::{Error, Result};
+use crate::{Error, Result, net};
 use rust_i18n::t;
 use sha2::{Digest, Sha256};
 use std::{
@@ -130,9 +130,9 @@ impl Model {
             .map_err(io(&part))?;
         let mut hash = Sha256::new();
         let mut done = read_into(&mut file, &mut hash).map_err(io(&part))?;
-        let failed = |e: reqwest::Error| Error::Http(e.to_string());
+        let failed = net::error;
         if done < self.size {
-            let client = reqwest::Client::builder()
+            let client = net::builder()
                 .connect_timeout(Duration::from_secs(20))
                 .read_timeout(Duration::from_secs(60))
                 .build()

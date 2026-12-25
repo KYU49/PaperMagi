@@ -30,7 +30,7 @@ pub(super) struct AiSettings {
     _subscriptions: Vec<Subscription>,
 }
 
-fn value(input: &Entity<InputState>, cx: &App) -> String {
+pub(super) fn value(input: &Entity<InputState>, cx: &App) -> String {
     input.read(cx).value().trim().to_owned()
 }
 
@@ -191,15 +191,10 @@ impl Workspace {
                 .into_any_element(),
         };
         let key = if form.has_key {
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(tr!("ai.key_saved"))
-                .child(
-                    icon_button("ai-forget", "trash", None, tr!("ai.key_delete"), cx)
-                        .on_click(cx.listener(|this, _, _, cx| this.forget_key(cx))),
-                )
+            ui::saved_secret(
+                icon_button("ai-forget", "trash", None, tr!("ai.key_delete"), cx)
+                    .on_click(cx.listener(|this, _, _, cx| this.forget_key(cx))),
+            )
         } else {
             field(&form.key)
         };

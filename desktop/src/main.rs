@@ -9,6 +9,7 @@ mod llama;
 #[macro_use]
 mod locale;
 mod pdf_view;
+mod proxy;
 mod secrets;
 mod session;
 mod theme;
@@ -40,6 +41,15 @@ fn main() {
         Ok(p) => (Some(p), None),
         Err(e) => (None, Some(e.to_string())),
     };
+    // 最初の通信から使えるように、画面を出す前に決める
+    let proxy_error = match runtime.block_on(proxy::resolve(&config.proxy, None)) {
+        Ok(p) => {
+            papermagi_core::net::set_proxy(p);
+            None
+        }
+        Err(e) => Some(e.to_string()),
+    };
+    let start_error = pdf_error.or(proxy_error);
 
     gpui_platform::application()
         .with_assets(assets::Assets)
@@ -96,7 +106,7 @@ fn main() {
             cx.open_window(options, |window, cx| {
                 let view = cx.new(|cx| {
                     let mut w = Workspace::new(config, handle, pdf, window, cx);
-                    if let Some(e) = pdf_error {
+                    if let Some(e) = start_error {
                         w.fail(e, cx);
                     }
                     match folder {

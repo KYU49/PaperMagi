@@ -86,7 +86,7 @@ fn parse_json(body: &str) -> Result<serde_json::Value> {
 
 #[cfg(feature = "native")]
 pub struct ReqwestClient {
-    client: reqwest::Client,
+    client: crate::net::SharedClient,
 }
 
 #[cfg(feature = "native")]
@@ -97,11 +97,10 @@ impl ReqwestClient {
         if let Some(m) = mailto {
             agent.push_str(&format!(" (mailto:{m})"));
         }
-        let client = reqwest::Client::builder()
-            .user_agent(agent)
-            .timeout(std::time::Duration::from_secs(20))
-            .build()
-            .map_err(|e| Error::Http(e.to_string()))?;
+        let client = crate::net::SharedClient::new(move |b| {
+            b.user_agent(&agent)
+                .timeout(std::time::Duration::from_secs(20))
+        })?;
         Ok(Self { client })
     }
 }
@@ -110,8 +109,8 @@ impl ReqwestClient {
 #[async_trait]
 impl HttpClient for ReqwestClient {
     async fn get(&self, url: &str) -> Result<String> {
-        let err = |e: reqwest::Error| Error::Http(e.to_string());
-        let res = self.client.get(url).send().await.map_err(err)?;
+        let err = crate::net::error;
+        let res = self.client.get()?.get(url).send().await.map_err(err)?;
         if res.status() == reqwest::StatusCode::NOT_FOUND {
             return Err(Error::MetadataNotFound(url.to_owned()));
         }

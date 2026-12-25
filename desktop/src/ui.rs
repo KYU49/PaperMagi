@@ -313,6 +313,16 @@ pub fn divider(cx: &App) -> Div {
 }
 
 /// 書誌情報などの、項目の見出し。
+/// 保管庫に入れたパスワードなどの欄。中身の代わりに、消すボタン `delete` を置く。
+pub fn saved_secret(delete: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(tr!("ai.key_saved"))
+        .child(delete)
+}
+
 pub fn field_title(text: impl Into<SharedString>) -> Div {
     div()
         .pt_4()

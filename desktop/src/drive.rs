@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use papermagi_core::{
     Error, Result,
     drive::{self, Login, TOKEN_URL, Tokens, oauth_error},
+    net::{self, SharedClient},
     storage::drive::{DriveClient, Request, Response},
 };
 use rust_i18n::t;
@@ -94,18 +95,12 @@ fn fake_google() -> Option<String> {
         .flatten()
 }
 
-fn http_error(e: reqwest::Error) -> Error {
-    // アドレスには、フォルダの名前などが入る
-    Error::Http(e.without_url().to_string())
-}
-
-fn http() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .user_agent(concat!("PaperMagi/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(20))
-        .timeout(TIMEOUT)
-        .build()
-        .map_err(http_error)
+fn http() -> Result<SharedClient> {
+    SharedClient::new(|b| {
+        b.user_agent(concat!("PaperMagi/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(20))
+            .timeout(TIMEOUT)
+    })
 }
 
 /// トークンをもらう。
@@ -115,14 +110,14 @@ async fn ask(client: &reqwest::Client, form: String) -> Result<(u16, Vec<u8>)> {
         .header("Content-Type", "application/x-www-form-urlencoded")
         .body(form)
         .send();
-    let response = sent.await.map_err(http_error)?;
+    let response = sent.await.map_err(net::error)?;
     let status = response.status().as_u16();
-    let body = response.bytes().await.map_err(http_error)?;
+    let body = response.bytes().await.map_err(net::error)?;
     Ok((status, body.to_vec()))
 }
 
 pub struct DesktopDrive {
-    http: reqwest::Client,
+    http: SharedClient,
     client_id: String,
     access: Mutex<Option<Access>>,
     signed_out: AtomicBool,
@@ -172,7 +167,7 @@ impl DriveClient for DesktopDrive {
             return Err(oauth_error("expired", ""));
         };
         let form = drive::refresh(&self.client_id, &secret, &refresh);
-        let (status, body) = ask(&self.http, form).await?;
+        let (status, body) = ask(&self.http.get()?, form).await?;
         if matches!(status, 400 | 401) {
             self.signed_out.store(true, Ordering::Relaxed);
         }
@@ -190,6 +185,7 @@ impl DriveClient for DesktopDrive {
             .map_err(|e| Error::Http(e.to_string()))?;
         let mut sending = self
             .http
+            .get()?
             .request(method, &*target(&request.url))
             .bearer_auth(token);
         if let Some(t) = &request.content_type {
@@ -198,12 +194,12 @@ impl DriveClient for DesktopDrive {
         if let Some(b) = &request.body {
             sending = sending.body(b.clone());
         }
-        let response = sending.send().await.map_err(http_error)?;
+        let response = sending.send().await.map_err(net::error)?;
         let location = response.headers().get("Location");
         Ok(Response {
             status: response.status().as_u16(),
             location: location.and_then(|l| l.to_str().ok()).map(Into::into),
-            body: response.bytes().await.map_err(http_error)?.to_vec(),
+            body: response.bytes().await.map_err(net::error)?.to_vec(),
         })
     }
 
@@ -246,7 +242,7 @@ pub async fn log_in(
             Some(code) = rx.recv() => break code?,
         }
     };
-    let (_, body) = ask(&http()?, login.exchange(&code, &secret)).await?;
+    let (_, body) = ask(&http()?.get()?, login.exchange(&code, &secret)).await?;
     let refresh_token = Tokens::parse(&body)?.refresh_token;
     if refresh_token.is_none() {
         return Err(oauth_error("expired", ""));
