@@ -14,6 +14,8 @@ mod secrets;
 mod session;
 mod theme;
 mod ui;
+#[cfg(windows)]
+mod word;
 mod workspace;
 
 use config::Config;

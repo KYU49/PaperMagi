@@ -1574,7 +1574,8 @@ impl Library {
     }
 
     /// 書式の本体。別の書式を指しているだけなら、たどる。
-    async fn resolve_style(&self, id: &str) -> Result<Vec<u8>> {
+    /// 書式の本体。
+    pub async fn resolve_style(&self, id: &str) -> Result<Vec<u8>> {
         let mut id = id.to_owned();
         for _ in 0..4 {
             let data = self.style_file(&id).await?;

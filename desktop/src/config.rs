@@ -99,6 +99,8 @@ pub struct Config {
     pub language: Option<String>,
     /// 引用の書式。
     pub citation_style: Option<String>,
+    /// Wordの文書で、連番を `1–3` のようにまとめない。
+    pub word_apart: bool,
     /// PDFを見開きで表示する。
     pub spread: bool,
     pub proxy: ProxyConfig,

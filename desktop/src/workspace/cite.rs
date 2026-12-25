@@ -2,6 +2,7 @@
 
 use super::*;
 use gpui_component::{
+    checkbox::Checkbox,
     input::Copy,
     text::{TextView, TextViewState},
 };
@@ -27,6 +28,48 @@ fn is_numeric(f: &Formatted) -> bool {
     !citation::plain(&f.citation)
         .chars()
         .any(char::is_alphabetic)
+}
+
+#[derive(Clone, Copy)]
+#[cfg(windows)]
+pub(super) enum WordAction {
+    Cite,
+    List,
+    Update,
+}
+
+#[cfg(windows)]
+struct WordSource(Arc<Session>, tokio::runtime::Handle);
+
+#[cfg(windows)]
+impl crate::word::Source for WordSource {
+    fn papers(&self, ids: &[Uuid]) -> Vec<Paper> {
+        self.1.block_on(async {
+            let mut out = vec![];
+            for id in ids {
+                out.extend(self.0.library.papers(&[*id]).await.unwrap_or_default());
+            }
+            out
+        })
+    }
+
+    fn style(&self, id: &str) -> Result<Vec<u8>, String> {
+        let csl = self.1.block_on(self.0.library.resolve_style(id));
+        csl.map_err(|e| e.to_string())
+    }
+}
+
+/// 開いているWordの文書の、書式と、連番をまとめるかどうか。
+async fn word_settings() -> Option<(String, bool)> {
+    #[cfg(windows)]
+    let found = tokio::task::spawn_blocking(crate::word::settings)
+        .await
+        .ok()
+        .flatten()
+        .map(|s| (s.style, s.ranges));
+    #[cfg(not(windows))]
+    let found = None;
+    found
 }
 
 impl Workspace {
@@ -55,10 +98,19 @@ impl Workspace {
         self.run(
             async move {
                 let papers = s.library.papers(&ids).await?;
-                Ok::<_, papermagi_core::Error>((papers, s.library.styles().await?))
+                let word = word_settings().await;
+                Ok::<_, papermagi_core::Error>((papers, s.library.styles().await?, word))
             },
             |this, result, cx| match result {
-                Ok((papers, styles)) => {
+                Ok((papers, styles, word)) => {
+                    // 開いているWordの文書があれば、その書式に合わせる
+                    if let Some((style, ranges)) = word
+                        && styles.iter().any(|s| s.id == style)
+                    {
+                        this.config.citation_style = Some(style);
+                        this.config.word_apart = !ranges;
+                        this.config.save();
+                    }
                     this.modal = Some(Modal::Cite(CiteDialog {
                         papers,
                         styles,
@@ -231,6 +283,88 @@ impl Workspace {
             }))
     }
 
+    /// 開いているWordの文書に対して行う。`chosen` なら、今選んでいる書式に変える。
+    #[cfg(windows)]
+    pub(super) fn word(&mut self, action: WordAction, chosen: bool, cx: &mut Context<Self>) {
+        use crate::word;
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        let current = word::Settings {
+            style: self.style_id().to_owned(),
+            ranges: !self.config.word_apart,
+        };
+        let ids = match action {
+            WordAction::Cite => match &self.modal {
+                Some(Modal::Cite(d)) => d.papers.iter().map(|p| p.id).collect(),
+                _ => self.chosen(),
+            },
+            _ => vec![],
+        };
+        self.run(
+            async move {
+                let action = match action {
+                    WordAction::Cite => {
+                        let papers = s.library.papers(&ids).await.map_err(|e| e.to_string())?;
+                        word::Action::Cite(papers)
+                    }
+                    WordAction::List => word::Action::List,
+                    WordAction::Update => word::Action::Update,
+                };
+                let source = WordSource(s, tokio::runtime::Handle::current());
+                tokio::task::spawn_blocking(move || {
+                    word::run(action, chosen.then(|| current.clone()), current, &source)
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            },
+            |this, result, cx| match result {
+                Ok(()) => {
+                    if matches!(this.modal, Some(Modal::Cite(_))) {
+                        this.modal = None;
+                    }
+                }
+                Err(e) => this.fail(e, cx),
+            },
+            cx,
+        );
+    }
+
+    #[cfg(windows)]
+    fn render_word(&self, cx: &mut Context<Self>) -> Div {
+        let actions = [
+            ("word-cite", tr!("word.insert"), WordAction::Cite),
+            ("word-list", tr!("word.list"), WordAction::List),
+            ("word-update", tr!("word.update"), WordAction::Update),
+        ];
+        div()
+            .flex()
+            .items_center()
+            .pt_4()
+            .gap_1()
+            .child(
+                div()
+                    .text_color(cx.theme().muted_foreground)
+                    .mr_1()
+                    .child(tr!("word.title")),
+            )
+            .children(actions.map(|(id, label, action)| {
+                button(id, label, Kind::Quiet)
+                    .on_click(cx.listener(move |this, _, _, cx| this.word(action, true, cx)))
+            }))
+            .child(div().flex_1())
+            .child(
+                Checkbox::new("word-ranges")
+                    .label(tr!("word.ranges"))
+                    .checked(!self.config.word_apart)
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        this.config.word_apart = !on;
+                        this.config.save();
+                        cx.notify();
+                    })),
+            )
+    }
+
     fn export(&mut self, format: ExportFormat, cx: &mut Context<Self>) {
         let Some(Modal::Cite(d)) = &self.modal else {
             return;
@@ -314,6 +448,10 @@ impl Workspace {
                     .child(self.selectable(&p.entries, &p.text.entries, cx))
             }
         };
+        #[cfg(windows)]
+        let word = Some(self.render_word(cx));
+        #[cfg(not(windows))]
+        let word = None::<Div>;
         let formats = [(tr!("cite.rich"), false), (tr!("cite.markdown"), true)];
         div()
             .flex()
@@ -329,6 +467,7 @@ impl Workspace {
                         .child(preview),
                 ),
             )
+            .children(word)
             .child(
                 div()
                     .flex()

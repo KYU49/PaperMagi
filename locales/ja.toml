@@ -298,6 +298,19 @@ author_year = "著者名・年"
 copy_number = "参照番号をコピー"
 copy_author_year = "著者名・年をコピー"
 
+[word]
+title = "Word"
+insert = "引用を挿入"
+list = "文献一覧を挿入"
+update = "番号を更新"
+ranges = "連番をまとめる（1–3）"
+insert_command = "Wordに引用を挿入"
+list_command = "Wordに文献一覧を挿入"
+update_command = "Wordの引用番号を更新"
+no_document = "Wordで文書を開いてください"
+main_text = "本文にカーソルを置いてください"
+busy = "Wordがほかの操作中です。ダイアログを閉じてからもう一度実行してください"
+
 [edit]
 title = "書誌情報の編集"
 authors = "著者（1行に1人、「姓, 名」の順）"

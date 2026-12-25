@@ -175,6 +175,29 @@ fn runs(text: &str) -> Vec<Run> {
 
 /// `csl` は、別の書式を指すだけのものではなく、書式の本体。
 pub fn format(papers: &[&Paper], csl: &[u8]) -> Result<Formatted> {
+    let ids = papers.iter().map(|p| p.id.to_string()).collect();
+    let mut d = format_document(&csl_json(papers), &[ids], csl)?;
+    Ok(Formatted {
+        citation: d.citations.pop().unwrap_or_default(),
+        entries: d.entries,
+    })
+}
+
+/// 整形した、文書全体の引用。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FormattedDocument {
+    /// 引用した場所ごとの文字。
+    pub citations: Vec<Vec<Run>>,
+    pub entries: Vec<Vec<Run>>,
+}
+
+/// 文書の中の引用をまとめて整形する。`places` は、引用した場所ごとの文献の `id`。文書に出てくる順。
+/// `items` はCSL-JSONの配列。
+pub fn format_document(
+    items: &Value,
+    places: &[Vec<String>],
+    csl: &[u8],
+) -> Result<FormattedDocument> {
     let limits = Limits::default();
     let style = match StyleFile::parse(csl, &limits).map_err(invalid)? {
         StyleFile::Independent(s) => s,
@@ -185,20 +208,45 @@ pub fn format(papers: &[&Paper], csl: &[u8]) -> Result<Formatted> {
         .map(|l| Locale::parse(l, &limits).map_err(invalid))
         .collect::<Result<Vec<_>>>()?;
     let locales: Vec<&Locale> = locales.iter().collect();
-    let items = serde_json::to_vec(&csl_json(papers)).map_err(invalid)?;
+    let items = serde_json::to_vec(items).map_err(invalid)?;
 
     let mut doc = Document::new(&style, None, &locales, OutputFormat::Runs, limits.clone());
     doc.add_references(Reference::parse_all(&items, &limits).map_err(invalid)?);
-    doc.push_citation(Citation {
-        cites: papers.iter().map(|p| Cite::new(p.id.to_string())).collect(),
-        note: 1,
-    })
-    .map_err(invalid)?;
+    for (i, ids) in places.iter().enumerate() {
+        doc.push_citation(Citation {
+            cites: ids.iter().map(Cite::new).collect(),
+            note: i as u32 + 1,
+        })
+        .map_err(invalid)?;
+    }
     doc.update().map_err(invalid)?;
-    Ok(Formatted {
-        citation: runs(doc.citation(0).unwrap_or_default()),
+    Ok(FormattedDocument {
+        citations: (0..places.len())
+            .map(|i| runs(doc.citation(i).unwrap_or_default()))
+            .collect(),
         entries: doc.bibliography().map(|e| runs(e.text)).collect(),
     })
+}
+
+/// 連番を `1–3` のようにまとめるかどうかを変えた書式。著者名と年で書く書式は変わらない。
+pub fn with_ranges(csl: &[u8], on: bool) -> Vec<u8> {
+    let Ok(text) = std::str::from_utf8(csl) else {
+        return csl.to_vec();
+    };
+    let Some(start) = text.find("<citation") else {
+        return csl.to_vec();
+    };
+    let end = text[start..].find('>').map_or(text.len(), |i| start + i);
+    let tag = &text[start..end];
+    let tag = if !on {
+        tag.replace(" collapse=\"citation-number\"", "")
+            .replace(" collapse='citation-number'", "")
+    } else if tag.contains(" collapse=") {
+        tag.to_owned()
+    } else {
+        tag.replacen("<citation", "<citation collapse=\"citation-number\"", 1)
+    };
+    format!("{}{tag}{}", &text[..start], &text[end..]).into_bytes()
 }
 
 // ---- 整形した引用の書き出し ----
@@ -375,7 +423,7 @@ fn kind(b: &Biblio) -> &str {
     b.csl_type.as_deref().unwrap_or("article-journal")
 }
 
-fn csl_json(papers: &[&Paper]) -> Value {
+pub fn csl_json(papers: &[&Paper]) -> Value {
     papers
         .iter()
         .map(|p| {

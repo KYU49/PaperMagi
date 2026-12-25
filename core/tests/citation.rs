@@ -249,3 +249,34 @@ fn selected_text_keeps_its_look() {
     assert!(citation::select(&rows, "ない文字").is_none());
     assert!(citation::select(&rows, " \n").is_none());
 }
+
+#[test]
+fn numbers_a_whole_document() {
+    let p = papers();
+    let ids: Vec<String> = (1..=4).map(|i| format!("p{i}")).collect();
+    // 同じ論文を、別の文献として4件にする
+    let mut items = citation::csl_json(&p.iter().take(1).collect::<Vec<_>>());
+    let one = items[0].take();
+    items = ids
+        .iter()
+        .map(|id| {
+            let mut v = one.clone();
+            v["id"] = id.as_str().into();
+            v
+        })
+        .collect();
+    let at = |n: &[usize]| n.iter().map(|i| ids[*i].clone()).collect::<Vec<_>>();
+    let places = [at(&[2]), at(&[0, 1, 3]), at(&[2, 0])];
+    let show = |style: &str, on| {
+        let csl = citation::with_ranges(citation::builtin_style(style).unwrap(), on);
+        let d = citation::format_document(&items, &places, &csl).unwrap();
+        assert_eq!(d.entries.len(), 4);
+        d.citations.iter().map(|c| plain(c)).collect::<Vec<_>>()
+    };
+    assert_eq!(show("nature", true), ["1", "2–4", "1,2"]);
+    assert_eq!(show("nature", false), ["1", "2,3,4", "1,2"]);
+    assert_eq!(show("ieee", true)[1], "[2]–[4]");
+    assert_eq!(show("ieee", false)[1], "[2], [3], [4]");
+    // 著者名と年の書式は、どちらでも同じ
+    assert_eq!(show("apa", true), show("apa", false));
+}

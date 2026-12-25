@@ -297,6 +297,19 @@ author_year = "Author and year"
 copy_number = "Copy reference number"
 copy_author_year = "Copy author and year"
 
+[word]
+title = "Word"
+insert = "Insert citation"
+list = "Insert references"
+update = "Update numbers"
+ranges = "Group consecutive numbers (1–3)"
+insert_command = "Insert citation in Word"
+list_command = "Insert references in Word"
+update_command = "Update citation numbers in Word"
+no_document = "Open a document in Word"
+main_text = "Place the cursor in the body text"
+busy = "Word is busy. Close any open dialog in Word and try again"
+
 [edit]
 title = "Edit details"
 authors = "Authors (one per line, as Family, Given)"

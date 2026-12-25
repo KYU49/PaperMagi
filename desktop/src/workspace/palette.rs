@@ -1,5 +1,7 @@
 //! コマンドパレット（Ctrl+K）。操作、分類、ラベル、論文を、名前で探して実行する。
 
+#[cfg(windows)]
+use super::cite::WordAction;
 use super::*;
 use gpui_component::input::{Escape, Input, MoveDown, MoveUp};
 use std::rc::Rc;
@@ -234,10 +236,24 @@ impl Workspace {
                 move |this, w, cx| this.translate(ids.clone(), false, w.window_handle(), cx),
             ));
         }
+        #[cfg(windows)]
+        let any = !ids.is_empty();
         if !ids.is_empty() {
             out.push(Item::new("quote", tr!("cite.title"), move |this, _, cx| {
                 this.open_cite(ids.clone(), cx)
             }));
+        }
+        #[cfg(windows)]
+        for (name, action, shown) in [
+            (tr!("word.insert_command"), WordAction::Cite, any),
+            (tr!("word.list_command"), WordAction::List, true),
+            (tr!("word.update_command"), WordAction::Update, true),
+        ] {
+            if shown {
+                out.push(Item::new("quote", name, move |this, _, cx| {
+                    this.word(action, false, cx)
+                }));
+            }
         }
         if let Some(d) = &self.detail {
             let paper = d.paper.clone();
