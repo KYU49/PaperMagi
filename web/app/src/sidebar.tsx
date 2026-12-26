@@ -115,12 +115,46 @@ const Toggle = ({ open, flip }: { open: boolean; flip: () => void }) => (
     tip={tr("label.toggle")}
     onClick={(e) => {
       e.stopPropagation();
+      unpin(e);
       flip();
     }}
   >
     <Arrow open={open} />
   </IconButton>
 );
+
+/** 上に固定する行の数。階層が深くても、ほかの行が見えなくならないようにする。 */
+const MAX_PINNED = 5;
+
+/** 数のままだと、pxが付いてしまう。 */
+const levelStyle = (level: number) => ({ "--level": String(level) });
+
+/** 見出しと、その下にあるもの。見出しは、下にあるものが見えている間は上に固定する。 */
+const Group = ({ level, head, class: extra, children }: GroupProps) => (
+  <div class={extra}>
+    <div class={cx(level < MAX_PINNED && "pinned")} style={levelStyle(level)}>
+      {head}
+    </div>
+    {children}
+  </div>
+);
+
+interface GroupProps {
+  level: number;
+  head: ComponentChildren;
+  class?: string;
+  children?: ComponentChildren;
+}
+
+/** 固定した行を閉じるとき、元の行がちょうどその位置に来るように戻す。 */
+function unpin(e: Event) {
+  const head = (e.currentTarget as Element).closest<HTMLElement>(".pinned");
+  const box = head?.closest(".scopes");
+  if (!head || !box) return;
+  const top = head.parentElement!.getBoundingClientRect().top;
+  if (head.getBoundingClientRect().top - top < 1) return;
+  box.scrollTop += top - box.getBoundingClientRect().top - parseFloat(getComputedStyle(head).top);
+}
 
 /** その下にラベルを追加するボタン。ラベルの行では、マウスを乗せたときだけ件数の代わりに出す。 */
 const AddLabel = ({ parent }: { parent: Id | null }) => (
@@ -139,14 +173,21 @@ const AddLabel = ({ parent }: { parent: Id | null }) => (
 function NameInput({ depth, value = "" }: { depth: number; value?: string }) {
   const ref = useRef<HTMLInputElement>(null);
   const finished = useRef(false);
-  useLayoutEffect(() => focusAll(ref.current), []);
+  useLayoutEffect(() => {
+    // 先にフォーカスを移すと、入力欄が真ん中に来るまで大きく動く
+    ref.current?.closest(".name-input")?.scrollIntoView({ block: "nearest" });
+    focusAll(ref.current);
+  }, []);
   const finish = (name: string) => {
     if (finished.current) return;
     finished.current = true;
     void finishNaming(name);
   };
   return (
-    <div class="name-input" style={{ paddingLeft: 14 * depth + 20 }}>
+    <div
+      class="name-input"
+      style={{ paddingLeft: 14 * depth + 20, ...levelStyle(Math.min(depth + 1, MAX_PINNED)) }}
+    >
       <div class="input">
         <input
           ref={ref}
@@ -187,48 +228,47 @@ function LabelRow({ label, depth, next }: { label: Label; depth: number; next: I
   // 自分や、自分の下には移せない
   const movable = (from: Id) =>
     from !== id && !labels.value.find((l) => l.id === from)?.descendants.includes(id);
-  const row =
-    n?.type === "rename" && n.id === id ? (
-      <NameInput depth={depth} value={label.name} />
-    ) : (
-      <div class="label-row">
-        <NavRow
-          depth={depth}
-          name={label.name}
-          count={counts.value.labels[id] ?? 0}
-          on={browsing({ type: "label", value: id })}
-          onClick={() => selectScope({ type: "label", value: id })}
-          onContextMenu={(e: MouseEvent) => {
-            e.preventDefault();
-            menu.value = { type: "label", label, x: e.clientX, y: e.clientY };
-          }}
-          {...dragSource(
-            () => ({ type: "label", id }),
-            () => label.name,
-          )}
-          {...dropTarget(
-            (d) => d.type === "papers" || movable(d.id),
-            (d) => {
-              if (d.type === "label") moveLabel(d.id, id, null);
-              else void change("add_label", { ids: d.ids, path: label.path });
-            },
-          )}
-          leading={hasChildren && <Toggle open={open} flip={() => setCollapsed(id, open)} />}
-          trailing={<AddLabel parent={id} />}
-        />
-        {/* 自動で並べているときは、間に落とせない */}
-        {manual && <Gap above accept={movable} drop={(from) => moveLabel(from, parent, id)} />}
-        {/* 開いているラベルのすぐ下は、その子の場所になる */}
-        {manual && !(hasChildren && open) && (
-          <Gap accept={movable} drop={(from) => moveLabel(from, parent, next)} />
+  const renaming = n?.type === "rename" && n.id === id;
+  const row = renaming ? (
+    <NameInput depth={depth} value={label.name} />
+  ) : (
+    <div class="label-row">
+      <NavRow
+        depth={depth}
+        name={label.name}
+        count={counts.value.labels[id] ?? 0}
+        on={browsing({ type: "label", value: id })}
+        onClick={() => selectScope({ type: "label", value: id })}
+        onContextMenu={(e: MouseEvent) => {
+          e.preventDefault();
+          menu.value = { type: "label", label, x: e.clientX, y: e.clientY };
+        }}
+        {...dragSource(
+          () => ({ type: "label", id }),
+          () => label.name,
         )}
-      </div>
-    );
+        {...dropTarget(
+          (d) => d.type === "papers" || movable(d.id),
+          (d) => {
+            if (d.type === "label") moveLabel(d.id, id, null);
+            else void change("add_label", { ids: d.ids, path: label.path });
+          },
+        )}
+        leading={hasChildren && <Toggle open={open} flip={() => setCollapsed(id, open)} />}
+        trailing={<AddLabel parent={id} />}
+      />
+      {/* 自動で並べているときは、間に落とせない */}
+      {manual && <Gap above accept={movable} drop={(from) => moveLabel(from, parent, id)} />}
+      {/* 開いているラベルのすぐ下は、その子の場所になる */}
+      {manual && !(hasChildren && open) && (
+        <Gap accept={movable} drop={(from) => moveLabel(from, parent, next)} />
+      )}
+    </div>
+  );
   return (
-    <>
-      {row}
+    <Group level={renaming ? MAX_PINNED : depth + 1} head={row}>
       {open && <Labels parent={id} depth={depth + 1} />}
-    </>
+    </Group>
   );
 }
 
@@ -292,54 +332,72 @@ export function Sidebar({ width }: { width: number }) {
               onClick={() => selectScope({ type })}
             />
           ))}
-        <NavRow
+        <Group
           class="section"
-          name={tr("mark.title")}
-          leading={<Arrow open={!marksClosed.value} />}
-          onClick={() => (marksClosed.value = !marksClosed.value)}
-        />
-        {!marksClosed.value &&
-          marks.value.map((m) => (
+          level={0}
+          head={
             <NavRow
-              key={m.id}
-              name={m.name}
-              leading={<MarkIcon mark={m} />}
-              count={c.marks[m.id] ?? 0}
-              on={browsing({ type: "mark", value: m.id })}
-              onClick={() => selectScope({ type: "mark", value: m.id })}
+              name={tr("mark.title")}
+              leading={<Arrow open={!marksClosed.value} />}
+              onClick={(e: MouseEvent) => {
+                unpin(e);
+                marksClosed.value = !marksClosed.value;
+              }}
+            />
+          }
+        >
+          {!marksClosed.value &&
+            marks.value.map((m) => (
+              <NavRow
+                key={m.id}
+                name={m.name}
+                leading={<MarkIcon mark={m} />}
+                count={c.marks[m.id] ?? 0}
+                on={browsing({ type: "mark", value: m.id })}
+                onClick={() => selectScope({ type: "mark", value: m.id })}
+                {...dropTarget(
+                  (d) => d.type === "papers",
+                  (d) =>
+                    d.type === "papers" && change("set_mark", { ids: d.ids, mark: m.id, on: true }),
+                )}
+              />
+            ))}
+        </Group>
+        <Group
+          class="section"
+          level={0}
+          head={
+            <NavRow
+              name={tr("label.title")}
+              leading={<Arrow open={!labelsClosed.value} />}
+              trailing={
+                <>
+                  <IconButton
+                    icon="sort"
+                    small
+                    tip={tr("label.sort")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      menu.value = { type: "label_sort", x: e.clientX, y: e.clientY };
+                    }}
+                  />
+                  <AddLabel parent={null} />
+                </>
+              }
+              onClick={(e: MouseEvent) => {
+                unpin(e);
+                labelsClosed.value = !labelsClosed.value;
+              }}
+              // 見出しに落とすと、一番上の階層の最後に移す
               {...dropTarget(
-                (d) => d.type === "papers",
-                (d) =>
-                  d.type === "papers" && change("set_mark", { ids: d.ids, mark: m.id, on: true }),
+                (d) => d.type === "label",
+                (d) => d.type === "label" && moveLabel(d.id, null, null),
               )}
             />
-          ))}
-        <NavRow
-          class="section"
-          name={tr("label.title")}
-          leading={<Arrow open={!labelsClosed.value} />}
-          trailing={
-            <>
-              <IconButton
-                icon="sort"
-                small
-                tip={tr("label.sort")}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  menu.value = { type: "label_sort", x: e.clientX, y: e.clientY };
-                }}
-              />
-              <AddLabel parent={null} />
-            </>
           }
-          onClick={() => (labelsClosed.value = !labelsClosed.value)}
-          // 見出しに落とすと、一番上の階層の最後に移す
-          {...dropTarget(
-            (d) => d.type === "label",
-            (d) => d.type === "label" && moveLabel(d.id, null, null),
-          )}
-        />
-        {!labelsClosed.value && <Labels parent={null} depth={0} />}
+        >
+          {!labelsClosed.value && <Labels parent={null} depth={0} />}
+        </Group>
       </div>
       <div class="sidebar-buttons">
         <IconButton icon="folder" tip={libraryPlace()} onClick={(e) => (menu.value = { type: "library", x: e.clientX, y: e.clientY })} />

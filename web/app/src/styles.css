@@ -705,7 +705,21 @@ main {
 .scopes {
   flex: 1;
   overflow-y: auto;
-  padding: 12px 8px;
+  padding: 0 8px 12px;
+}
+
+/* 固定する行の位置がずれないように、上の余白は中身に付ける */
+.scopes::before {
+  display: block;
+  height: 12px;
+  content: "";
+}
+
+.pinned {
+  position: sticky;
+  top: calc(28px * var(--level));
+  z-index: calc(5 - var(--level));
+  background: var(--side);
 }
 
 .sidebar .choice {
@@ -727,6 +741,9 @@ main {
 
 .section {
   margin-top: 14px;
+}
+
+.section > .pinned > .choice {
   font-weight: 700;
 }
 
@@ -795,6 +812,7 @@ main {
 
 .name-input {
   padding: 2px 0;
+  scroll-margin-top: calc(28px * var(--level));
 }
 
 .sidebar-buttons {

@@ -232,6 +232,9 @@ pub fn switch(
         .child(underlined(label, on, cx))
 }
 
+/// [`choice_row`] の高さ。
+pub const CHOICE_HEIGHT: f32 = 28.;
+
 /// 押して選ぶ行（左の分類、メニュー、候補）の土台。
 pub fn choice_row(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<Div> {
     let (hover, picked) = (cx.theme().list_hover, cx.theme().sidebar_accent);
@@ -240,7 +243,7 @@ pub fn choice_row(id: impl Into<ElementId>, selected: bool, cx: &App) -> Statefu
         .flex()
         .items_center()
         .flex_none()
-        .h(px(28.))
+        .h(px(CHOICE_HEIGHT))
         .rounded(cx.theme().radius)
         .cursor_pointer()
         .map(|d| match selected {

@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -49,6 +51,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,15 +59,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /** 許可がなくなっていれば、開かずに最初の画面を出す。 */
 fun canOpen(place: Place) = place is Place.Drive || Environment.isExternalStorageManager()
@@ -150,7 +160,13 @@ fun HomeScreen() {
     BackHandler(drawer.isOpen, close)
     ModalNavigationDrawer(
         drawerState = drawer,
-        drawerContent = { ModalDrawerSheet(Modifier.width(310.dp), drawerContainerColor = Side) { Sidebar(close) } },
+        drawerContent = {
+            ModalDrawerSheet(Modifier.width(310.dp), drawerContainerColor = Side) {
+                // 固定する行の位置を測りやすいように、余白とスクロールは外側に付ける
+                val scroll = rememberScrollState()
+                Box(Modifier.scrollbar(scroll).verticalScroll(scroll).padding(10.dp)) { Sidebar(scroll, close) }
+            }
+        },
     ) {
         Papers { scope.launch { drawer.open() } }
     }
@@ -159,16 +175,16 @@ fun HomeScreen() {
 // ---- 分類 ----
 
 @Composable
-private fun Sidebar(close: () -> Unit) {
+private fun Sidebar(scroll: ScrollState, close: () -> Unit) {
     var closed by remember { mutableStateOf(Prefs.closedLabels) }
     var folded by remember { mutableStateOf(Prefs.scopesClosed) }
-    val scroll = rememberScrollState()
+    val edge = with(LocalDensity.current) { 10.dp.roundToPx() }
     val counts = Store.counts
     val go = { s: Scope ->
         Store.choose(s)
         close()
     }
-    Column(Modifier.scrollbar(scroll).verticalScroll(scroll).padding(10.dp)) {
+    Column {
         Text(Store.place?.name.orEmpty(), Modifier.padding(14.dp, 10.dp), fontWeight = FontWeight.Bold, fontSize = 17.sp)
         for (type in listOf("all", "read_later", "recently_added", "recently_read", "unsorted", "metadata_only", "retracted", "duplicates", "trash")) {
             // ないことが多いので、あるときだけ出す
@@ -186,39 +202,86 @@ private fun Sidebar(close: () -> Unit) {
                 go(Scope(type))
             }
         }
-        Heading(tr("mark.title")) {
-            PicButton(R.drawable.ic_pencil, tr("mark.edit"), tint = Muted) {
-                close()
-                Store.open(Screen.Marks)
-            }
-        }
         val marks = counts.optJSONObject("marks") ?: JSONObject()
-        for (m in Store.marks) {
-            Entry(m.name, marks.optInt(m.id), Store.shown.value == m.id, { MarkPic(m.shape, m.color) }) {
-                go(Scope("mark", m.id))
-            }
-        }
-        Heading(tr("label.title")) {
-            LabelSortButton()
-            PicButton(R.drawable.ic_plus, tr("label.add"), tint = Muted) { Store.popup = Popup.NameLabel(null, null) }
-        }
         val labels = counts.optJSONObject("labels") ?: JSONObject()
-        var hiddenBelow = Int.MAX_VALUE
-        for (l in Store.labels) {
-            if (l.depth > hiddenBelow) continue
-            hiddenBelow = if (l.id in closed) l.depth else Int.MAX_VALUE
-            LabelEntry(l, labels.optInt(l.id), l.id in closed, {
-                closed = if (l.id in closed) closed - l.id else closed + l.id
-                Prefs.closedLabels = closed
-            }) {
-                go(Scope("label", l.id))
+
+        @Composable
+        fun Labels(parent: String?, at: Pinning) {
+            for (l in Store.labels) {
+                if (l.parent != parent) continue
+                Group(scroll, at, { unpin ->
+                    LabelEntry(l, labels.optInt(l.id), l.id in closed, {
+                        unpin()
+                        closed = if (l.id in closed) closed - l.id else closed + l.id
+                        Prefs.closedLabels = closed
+                    }) {
+                        go(Scope("label", l.id))
+                    }
+                }) { if (l.id !in closed) Labels(l.id, it) }
             }
         }
+        val start = Pinning({ edge }, { 0 })
+        Group(scroll, start, {
+            Heading(tr("mark.title")) {
+                PicButton(R.drawable.ic_pencil, tr("mark.edit"), tint = Muted) {
+                    close()
+                    Store.open(Screen.Marks)
+                }
+            }
+        }) {
+            for (m in Store.marks) {
+                Entry(m.name, marks.optInt(m.id), Store.shown.value == m.id, { MarkPic(m.shape, m.color) }) {
+                    go(Scope("mark", m.id))
+                }
+            }
+        }
+        Group(scroll, start, {
+            Heading(tr("label.title")) {
+                LabelSortButton()
+                PicButton(R.drawable.ic_plus, tr("label.add"), tint = Muted) { Store.popup = Popup.NameLabel(null, null) }
+            }
+        }) { Labels(null, it) }
         HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Line)
         Entry(tr("settings.title"), null, false, { Pic(R.drawable.ic_settings, tint = Muted, size = 18.dp) }) {
             close()
             Store.open(Screen.Settings)
         }
+    }
+}
+
+/** 固定する位置を決めるもの。`top` は並びの始まりの位置、`above` はその上に固定される行の高さ。 */
+private class Pinning(val top: () -> Int, val above: () -> Int)
+
+/** 見出しと、その下にあるもの。見出しは、下にあるものが見えている間は上に固定する。 */
+@Composable
+private fun Group(
+    scroll: ScrollState,
+    at: Pinning,
+    /** 固定した見出しを閉じるときは、先に `unpin` を呼ぶ。 */
+    head: @Composable (unpin: () -> Unit) -> Unit,
+    body: @Composable (Pinning) -> Unit,
+) {
+    var y by remember { mutableIntStateOf(0) }
+    var height by remember { mutableIntStateOf(0) }
+    var headHeight by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val inner = Pinning({ at.top() + y }, { at.above() + headHeight })
+    val shift = {
+        // 階層が深くても、ほかの行が見えなくならないようにする
+        if (inner.above() > scroll.viewportSize / 2) 0
+        else (scroll.value + at.above() - inner.top()).coerceIn(0, (height - headHeight).coerceAtLeast(0))
+    }
+    Column(Modifier.onPlaced { y = it.positionInParent().y.roundToInt() }.onSizeChanged { height = it.height }) {
+        Box(
+            Modifier.zIndex(1f).offset { IntOffset(0, shift()) }.background(Side).onSizeChanged { headHeight = it.height },
+        ) {
+            head {
+                // 元の行が、ちょうどその位置に来るように戻す
+                val home = inner.top() - at.above()
+                if (shift() > 0) scope.launch { scroll.scrollTo(home) }
+            }
+        }
+        body(inner)
     }
 }
 

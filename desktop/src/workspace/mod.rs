@@ -272,6 +272,7 @@ pub struct Workspace {
     label_naming: Option<sidebar::LabelInput>,
     /// ドラッグしているラベル。
     dragged_label: Option<Uuid>,
+    sidebar_scroll: ScrollHandle,
     /// 右クリックしたラベルと、メニューを出す位置。
     label_menu: Option<(Uuid, Point<Pixels>)>,
     /// ラベルの並べ替えのメニュー。
@@ -461,6 +462,7 @@ impl Workspace {
             marks: MarkSet::default(),
             label_naming: None,
             dragged_label: None,
+            sidebar_scroll: ScrollHandle::new(),
             label_menu: None,
             label_sort_menu: None,
             paper_menu: None,
