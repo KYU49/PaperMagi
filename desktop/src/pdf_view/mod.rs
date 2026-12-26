@@ -237,7 +237,7 @@ impl PdfView {
             awake: false,
         };
         // ウィンドウを閉じたときも、書き込んでから終わる
-        cx.on_release(|this, _| this.flush(true)).detach();
+        cx.on_release(|this, cx| this.save_all(cx)).detach();
         this
     }
 
@@ -429,6 +429,7 @@ impl PdfView {
     /// タブを閉じるときに呼ぶ。
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.save_position_now();
+        self.finish_edit(cx);
         self.flush(false);
         self.release_images(cx);
         self.generation += 1;
@@ -688,6 +689,7 @@ impl PdfView {
     pub fn select_file(&mut self, i: usize, cx: &mut Context<Self>) {
         if self.file != i {
             self.save_position_now();
+            self.finish_edit(cx);
             self.flush(false);
             self.file = i;
             self.load(cx);

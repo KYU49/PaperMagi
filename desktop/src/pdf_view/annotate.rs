@@ -401,6 +401,17 @@ pub async fn add_unseen(
     Ok(written.ok().flatten().map_or(set, |(_, set)| set))
 }
 
+/// 注釈を加えるか置き換える。保存の順番が入れ替わっても、新しい方を残す。
+fn keep_newer(set: &mut AnnotationSet, list: Vec<Annotation>) {
+    for a in list {
+        match set.annotations.iter_mut().find(|x| x.id == a.id) {
+            Some(x) if x.updated_at < a.updated_at => *x = a,
+            Some(_) => {}
+            None => set.annotations.push(a),
+        }
+    }
+}
+
 fn new_note(file: Uuid, page: u32, kind: AnnotationKind, color: &str, note: String) -> Annotation {
     let t = now();
     Annotation {
@@ -496,16 +507,7 @@ impl PdfView {
         self.ann.notes.extend(list.iter().cloned());
         let (session, paper) = (self.session.clone(), self.paper_id);
         let task = self.session.spawn(async move {
-            let save = |set: &mut AnnotationSet| {
-                for a in list {
-                    match set.annotations.iter_mut().find(|x| x.id == a.id) {
-                        // 保存の順番が入れ替わっても、新しい方を残す
-                        Some(x) if x.updated_at < a.updated_at => *x = a,
-                        Some(_) => {}
-                        None => set.annotations.push(a),
-                    }
-                }
-            };
+            let save = |set: &mut AnnotationSet| keep_newer(set, list);
             session.library.edit_annotations(paper, save).await
         });
         cx.spawn(async move |this, cx| {
@@ -774,7 +776,7 @@ impl PdfView {
     }
 
     /// 入力欄を閉じて保存する。
-    fn finish_edit(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn finish_edit(&mut self, cx: &mut Context<Self>) {
         let Some(e) = self.ann.editor.take() else {
             return;
         };
@@ -789,6 +791,32 @@ impl PdfView {
             self.change(&e.id, |a| a.note = text, cx);
         }
         cx.notify();
+    }
+
+    /// 終了するときに使う。書いている途中のコメントも保存し、終わるまで待つ。
+    pub fn save_all(&mut self, cx: &App) {
+        if let Some(e) = self.ann.editor.take()
+            && let Some(a) = self.ann.notes.iter_mut().find(|a| a.id == e.id)
+        {
+            let text = e.input.read(cx).value().trim().to_owned();
+            if text != a.note || text.is_empty() {
+                a.updated_at = touch(a.updated_at);
+                if text.is_empty() && matches!(a.kind, AnnotationKind::Pin { .. }) {
+                    a.deleted_at = Some(a.updated_at);
+                }
+                a.note = text;
+                self.ann.dirty = true;
+            }
+        }
+        if self.ann.dirty {
+            let (session, paper) = (self.session.clone(), self.paper_id);
+            let notes = self.ann.notes.clone();
+            self.session.block_on(async move {
+                let save = |set: &mut AnnotationSet| keep_newer(set, notes);
+                let _ = session.library.edit_annotations(paper, save).await;
+            });
+        }
+        self.flush(true);
     }
 
     // ---- マウス ----
@@ -1278,16 +1306,7 @@ impl PdfView {
                 .flex_col()
                 .gap_1()
                 .child(ime::field(&e.input, Textarea::new(&e.input)))
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .child(
-                            ui::button("save-note", tr!("common.save"), ui::Kind::Primary)
-                                .on_click(cx.listener(|this, _, _, cx| this.finish_edit(cx))),
-                        )
-                        .child(div().flex().child(go).child(delete)),
-                )
+                .child(div().flex().justify_end().child(go).child(delete))
                 .into_any_element();
         }
         let (hover, picked) = (cx.theme().border, cx.theme().sidebar_accent);

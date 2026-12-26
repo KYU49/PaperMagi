@@ -371,7 +371,7 @@ impl Workspace {
             // 終了する前に、書き込み待ちの注釈をPDFに書き込む
             cx.on_app_quit(|this, cx| {
                 for t in &this.tabs {
-                    t.view.update(cx, |v, _| v.flush(true));
+                    t.view.update(cx, |v, cx| v.save_all(cx));
                 }
                 this.save_memo_now(cx);
                 this.save_titles_now();

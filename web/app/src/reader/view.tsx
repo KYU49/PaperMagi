@@ -9,7 +9,6 @@ import { COLORS, HIGHLIGHTS, type IconName } from "../icons";
 import { Memo } from "../memo";
 import { copy, detail, detailWidth, side, spread, toggleSpread } from "../state";
 import {
-  Button,
   Choice,
   composing,
   cx,
@@ -613,9 +612,6 @@ function NoteEditor({ reader, note }: { reader: Reader; note: Annotation }) {
       />
       {/* 入力欄からフォーカスが外れて閉じる前に、押したことを受け取る */}
       <div class="row" onMouseDown={(e) => e.preventDefault()}>
-        <Button kind="primary" onClick={() => reader.finishEdit()}>
-          {tr("common.save")}
-        </Button>
         <div class="grow" />
         <IconButton icon="locate" tip={tr("note.go")} onClick={() => reader.showPlace(note.id)} />
         <IconButton
