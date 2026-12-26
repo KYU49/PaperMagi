@@ -3,11 +3,11 @@
 import { useComputed, useSignal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Annotation, Box, Reference } from "../api";
-import { Detail } from "../detail";
+import { Detail, DetailEdge } from "../detail";
 import { shortDate, tr } from "../i18n";
 import { COLORS, HIGHLIGHTS, type IconName } from "../icons";
 import { Memo } from "../memo";
-import { copy, detail, side, spread, toggleSpread } from "../state";
+import { copy, detail, detailWidth, side, spread, toggleSpread } from "../state";
 import {
   Button,
   Choice,
@@ -19,7 +19,7 @@ import {
   TextField,
   useDismiss,
 } from "../ui";
-import { anchorOf, boxesOf, GAP, LEADER_WIDTH, NOTES_WIDTH, rectToView } from "./geometry";
+import { anchorOf, boxesOf, GAP, rectToView } from "./geometry";
 import { CitedPopup } from "./cited";
 import {
   Reader,
@@ -53,9 +53,16 @@ export function ReaderView({ reader }: { reader: Reader }) {
       <div class="reader-body">
         {reader.showOutline.value && <Outline reader={reader} />}
         <Pages key={reader.paper} reader={reader} />
-        {side.value === "info" && (
-          <div class="reader-side">
-            <Detail />
+        {side.value === "info" ? (
+          <>
+            <DetailEdge />
+            <div class="side-pane" style={{ width: detailWidth.value }}>
+              <Detail />
+            </div>
+          </>
+        ) : (
+          <div class="notes-edge" style={{ right: detailWidth.value }}>
+            <DetailEdge />
           </div>
         )}
       </div>
@@ -314,7 +321,10 @@ function Pages({ reader }: { reader: Reader }) {
       reader.setZoom(reader.zoom.value * Math.exp(-e.deltaY / 500));
     };
     el.addEventListener("wheel", wheel, { passive: false });
-    const resized = new ResizeObserver(() => reader.updateNear());
+    const resized = new ResizeObserver(() => {
+      reader.measure();
+      reader.updateNear();
+    });
     resized.observe(el);
     // ページの外でボタンを離したときも、操作を終える
     const move = (e: MouseEvent) => reader.mouseMove(e);
@@ -358,13 +368,18 @@ function Pages({ reader }: { reader: Reader }) {
         void reader.mouseDown(e);
       }}
     >
-      <div class="content" style={{ width: layout.width, height: layout.height }}>
-        {layout.pages.map((_, i) => (
-          <Page key={i} reader={reader} index={i} />
-        ))}
+      <div
+        class="content"
+        style={{ minWidth: layout.width, height: `max(${layout.height}px, 100%)` }}
+      >
+        <div class="sheets" style={{ width: layout.width }}>
+          {layout.pages.map((_, i) => (
+            <Page key={i} reader={reader} index={i} />
+          ))}
+          <ParagraphMenu reader={reader} />
+          <NoteMenu reader={reader} />
+        </div>
         {side.value === "notes" && <Notes reader={reader} />}
-        <ParagraphMenu reader={reader} />
-        <NoteMenu reader={reader} />
       </div>
     </div>
   );
@@ -468,6 +483,10 @@ function Notes({ reader }: { reader: Reader }) {
   const { pages: sizes } = reader.pdf.value!;
   const editing = reader.editing.value;
 
+  const panelLeft = reader.panelLeft.value;
+  // 引き出し線の終わり。注釈の文字の少し手前
+  const tip = panelLeft + 18;
+
   // メモのないハイライトは、本文の色だけで分かるので並べない
   const listed = reader.current.value
     .filter((a) => (a.note?.trim() || a.id === editing) && layout.pages[a.page - 1])
@@ -478,8 +497,9 @@ function Notes({ reader }: { reader: Reader }) {
       return {
         a,
         y: page.top + anchorOf(sizes[a.page - 1], a) * layout.scale,
-        right: page.left + page.width,
-        edge: end.left + end.width,
+        // ページの端が欄に隠れているときは、欄の端から出す
+        right: Math.min(page.left + page.width, panelLeft - 5),
+        edge: Math.min(end.left + end.width, panelLeft - GAP),
       };
     })
     .sort((p, q) => p.y - q.y);
@@ -494,8 +514,6 @@ function Notes({ reader }: { reader: Reader }) {
   };
   useLayoutEffect(measure);
 
-  const left = layout.pagesWidth + LEADER_WIDTH - 14;
-  const width = NOTES_WIDTH - LEADER_WIDTH - 4;
   const paper = detail.value?.paper.id === reader.paper ? detail.value.paper : null;
   // 一番上は、論文全体へのコメント
   const start = paper ? GAP + (heights.memo ?? 80) + 14 : 0;
@@ -523,26 +541,25 @@ function Notes({ reader }: { reader: Reader }) {
   const placed = listed.map((n, i) => ({ ...n, top: tops[i], shown: tops[i] >= start }));
   return (
     <>
-      <div class="notes-side" style={{ width: NOTES_WIDTH }} />
-      <svg class="leaders" width={layout.width} height={layout.height}>
+      <svg class="sheets leaders" width={layout.width} height={layout.height}>
         {placed.map(({ a, y, right, edge, top, shown }) => (
           <g key={a.id}>
             <path
               visibility={shown ? "visible" : "hidden"}
-              d={`M${edge + 5} ${y}H${edge + 14}L${left - 18} ${top + 11}H${left - 6}`}
+              d={`M${edge + 5} ${y}H${edge + 14}L${tip - 12} ${top + 11}H${tip}`}
               class={cx("leader", a.id === picked && "on")}
             />
             <rect x={right} y={y - 7} width={5} height={14} fill={a.color} />
           </g>
         ))}
       </svg>
-      <div ref={ref}>
+      <div ref={ref} class="notes-side" style={{ width: reader.panel.value }}>
         {paper && (
           <div
             key="memo"
             data-id="memo"
             class="note paper-memo"
-            style={{ left, top: GAP, width }}
+            style={{ top: GAP }}
             onMouseDown={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
             onInput={measure}
@@ -555,7 +572,7 @@ function Notes({ reader }: { reader: Reader }) {
             key={a.id}
             data-id={a.id}
             class="note"
-            style={{ left, top, width, visibility: shown ? "visible" : "hidden" }}
+            style={{ top, visibility: shown ? "visible" : "hidden" }}
             onMouseDown={(e) => e.stopPropagation()}
           >
             {a.id === editing ? (

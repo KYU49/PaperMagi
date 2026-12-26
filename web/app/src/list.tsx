@@ -5,7 +5,7 @@ import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Row, SortKey } from "./api";
 import { save, stored } from "./config";
-import { Detail } from "./detail";
+import { Detail, DetailEdge } from "./detail";
 import { shortDate, shortTime, tr } from "./i18n";
 import {
   chooseFiles,
@@ -13,6 +13,7 @@ import {
   chosen,
   clickRow,
   detail,
+  detailWidth,
   findPdfs,
   importFiles,
   labels,
@@ -34,7 +35,7 @@ import {
   restoreSelected,
   titlesTranslated,
 } from "./state";
-import { Button, cx, dragSource, Grip, Icon, IconButton, MarkIcon, Splitter, Tag, TextField } from "./ui";
+import { Button, cx, dragSource, Grip, Icon, IconButton, MarkIcon, Tag, TextField } from "./ui";
 
 /** 行の高さ。`styles.css` の `.paper` に合わせる。 */
 const ROW_HEIGHT = 54;
@@ -43,15 +44,13 @@ const MARKS_IN_ROW = 4;
 
 export const LIST_SEARCH = "list-search";
 
-const detailWidth = signal(stored.detailWidth ?? 320);
-
 /** 著者、年、雑誌名、追加日、最終閲覧の列の幅。 */
 const COLUMNS = [180, 54, 140, 74, 74];
 /** ここから右は日付の列。 */
 const DATES = 3;
 const MIN_COLUMN = 40;
 const columns = signal(stored.columns?.length === COLUMNS.length ? stored.columns : COLUMNS);
-effect(() => save({ columns: columns.value, detailWidth: detailWidth.value }));
+effect(() => save({ columns: columns.value }));
 
 /** 列の境目を動かす。題名との境目では著者の列だけを、ほかでは左右の列の幅を変える。 */
 function resizeColumn(right: number, before: number[], moved: number) {
@@ -326,14 +325,8 @@ export function PaperList() {
       </div>
       {detail.value && (
         <>
-          <Splitter
-            side="right"
-            size={detailWidth.value}
-            min={240}
-            max={560}
-            onSize={(w) => (detailWidth.value = w)}
-          />
-          <div class="list-side" style={{ width: detailWidth.value }}>
+          <DetailEdge />
+          <div class="side-pane" style={{ width: detailWidth.value }}>
             <Detail />
           </div>
         </>

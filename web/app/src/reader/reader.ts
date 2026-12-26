@@ -20,7 +20,7 @@ import {
 } from "../api";
 import { save, stored } from "../config";
 import { COLORS, HIGHLIGHTS } from "../icons";
-import { copy, detail, fail, failReading, modal, reason, side, spread } from "../state";
+import { copy, detail, detailWidth, fail, failReading, modal, reason, side, spread } from "../state";
 import {
   boxesOf,
   columnsOf,
@@ -153,7 +153,19 @@ export class Reader {
   readonly layout = computed(() => {
     const pages = this.pdf.value?.pages ?? [];
     const columns = columnsOf(pages, spread.value);
-    return layOut(pages, this.zoom.value, columns, side.value === "notes");
+    return layOut(pages, this.zoom.value, columns, this.panel.value);
+  });
+  /** 表示している範囲の幅、縦のスクロールバーの幅、横に動かした量。 */
+  private readonly view = signal({ width: 0, bar: 0, left: 0 });
+  /** 注釈の欄の幅。右の欄をほかのものに切り替えても、スクロールバーまで含めて同じ幅にする。 */
+  readonly panel = computed(() =>
+    side.value === "notes" ? detailWidth.value - this.view.value.bar : 0,
+  );
+  /** ページを並べた範囲の左端から見た、注釈の欄の左端。 */
+  readonly panelLeft = computed(() => {
+    const { width, left } = this.view.value;
+    const room = width - this.layout.value.width;
+    return width + Math.min(left, Math.max(-room, 0)) - Math.max(room / 2, 0) - this.panel.value;
   });
   /** 今表示しているPDFの、削除されていない注釈。 */
   readonly current = computed(() => {
@@ -378,6 +390,7 @@ export class Reader {
     if (!el && this.scroller) this.jump = this.position();
     this.scroller = el;
     if (!el) return;
+    this.measure();
     this.fitIfNeeded();
     this.restore();
   }
@@ -404,7 +417,7 @@ export class Reader {
 
   private fitting(columns: number) {
     const width = this.scroller?.clientWidth ?? 0;
-    return fittingZoom(this.pdf.value?.pages ?? [], width, columns, side.value === "notes");
+    return fittingZoom(this.pdf.value?.pages ?? [], width, columns, this.panel.value);
   }
 
   private fitIfNeeded() {
@@ -493,7 +506,20 @@ export class Reader {
     return this.scroller !== null && y > this.scroller.scrollTop + this.scroller.clientHeight;
   }
 
+  /** 表示している範囲を測り直す。 */
+  measure() {
+    const el = this.scroller;
+    if (!el) return;
+    const [width, left] = [el.clientWidth, el.scrollLeft];
+    const bar = el.offsetWidth - width;
+    const old = this.view.peek();
+    if (old.width !== width || old.bar !== bar || old.left !== left) {
+      this.view.value = { width, bar, left };
+    }
+  }
+
   scrolled() {
+    this.measure();
     this.updateNear();
     this.page.value = this.position().page + 1;
     clearTimeout(this.saveTimer);
@@ -653,12 +679,14 @@ export class Reader {
     const top = pages[hit.page].top + y;
     const left = margin + pages[hit.page].left + x;
     // すでに見えていれば動かさない
-    const { scrollTop, scrollLeft, clientHeight, clientWidth } = view;
+    const { scrollTop, scrollLeft, clientHeight } = view;
+    // 注釈の欄に隠れるところは、見えていないものとする
+    const shown = view.clientWidth - this.panel.value;
     if (top < scrollTop + 20 || top + h > scrollTop + clientHeight - 20) {
       view.scrollTop = top - clientHeight / 3;
     }
-    if (left < scrollLeft + 10 || left + w > scrollLeft + clientWidth - 20) {
-      view.scrollLeft = left - clientWidth / 2;
+    if (left < scrollLeft + 10 || left + w > scrollLeft + shown - 20) {
+      view.scrollLeft = left - shown / 2;
     }
   }
 
@@ -945,6 +973,8 @@ export class Reader {
     const { first, last } = this.near.value;
     for (let page = Math.max(first, 0); page <= last; page++) {
       const s = this.onPage(page, e);
+      const { pages, scale } = this.layout.value;
+      if (this.panel.value && pages[page].left + s.x * scale >= this.panelLeft.value) return null;
       const [w, h] = pdf.pages[page];
       if (inside([0, 0, w, h], s.x, s.y)) return s;
     }

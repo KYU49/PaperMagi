@@ -11,6 +11,9 @@ use gpui_component::{
 pub const SIDEBAR_WIDTH: f32 = 212.;
 /// 右の欄の幅。書誌情報と注釈で同じにして、切り替えてもPDFがずれないようにする。
 pub const DETAIL_WIDTH: f32 = 320.;
+pub const DETAIL_RANGE: std::ops::RangeInclusive<f32> = 240.0..=560.0;
+/// 右の欄の、左右の余白。
+pub const DETAIL_PADDING: f32 = 20.;
 pub const TAB_HEIGHT: f32 = 42.;
 pub const TOOLBAR_HEIGHT: f32 = 46.;
 /// 論文リストの1行。題名を2行まで出す。

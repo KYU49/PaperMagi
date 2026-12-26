@@ -41,7 +41,7 @@ impl Workspace {
             .id("detail")
             .size_full()
             .bg(cx.theme().group_box)
-            .px_5()
+            .px(px(ui::DETAIL_PADDING))
             .py_3()
             .child(content)
             .overflow_y_scrollbar()

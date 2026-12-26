@@ -172,6 +172,16 @@ export const active = signal<Reader | null>(null);
 export const spread = signal(stored.spread ?? false);
 export const side = signal<"notes" | "info">("notes");
 
+export const DETAIL_RANGE = [240, 560] as const;
+const windowWidth = signal(innerWidth);
+addEventListener("resize", () => (windowWidth.value = innerWidth));
+export const chosenWidth = signal(stored.detailWidth ?? 320);
+effect(() => save({ detailWidth: chosenWidth.value }));
+/** 右の欄の幅。一覧でも論文を読むときも同じ。狭いウィンドウでは、4割までにする。 */
+export const detailWidth = computed(() =>
+  Math.min(chosenWidth.value, Math.max(windowWidth.value * 0.4, DETAIL_RANGE[0])),
+);
+
 export const modal = signal<Modal | null>(null);
 export const menu = signal<Menu | null>(null);
 export const palette = signal(false);

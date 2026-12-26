@@ -37,12 +37,11 @@ use uuid::Uuid;
 actions!(pdf, [CopySelection, Undo, ClearSelection]);
 
 const GAP: f32 = 14.0;
-/// ページの右に注釈を並べる幅。
-const NOTES_WIDTH: f32 = ui::DETAIL_WIDTH;
 /// 論文全体へのコメントの高さを覚えておく名前。
 const MEMO: &str = "memo";
-/// ページの端から注釈の文字までの、引き出し線の長さ。
-const LEADER_WIDTH: f32 = 56.0;
+/// ページと右の欄の間の、注釈の引き出し線を通すすき間。
+/// 右の欄を切り替えてもページが動かないように、注釈を出していなくても空けておく。
+const GUTTER: f32 = 24.0;
 /// 倍率1.0で、1ptを何論理ピクセルにするか。
 const PX_PER_PT: f32 = 96.0 / 72.0;
 /// 移動先を点滅させる時間と回数。
@@ -151,6 +150,8 @@ pub struct PdfView {
     ann: Annotating,
     focus: FocusHandle,
     show_notes: bool,
+    /// 注釈の欄の幅。
+    notes_width: f32,
     /// 注釈の一番上に出す、論文全体へのコメントの入力欄。
     memo: Option<Entity<TextareaState>>,
     /// 注釈の表示の高さ。描画してみないと分からないので、描画のたびに記録する。
@@ -215,6 +216,7 @@ impl PdfView {
             ann: Annotating::default(),
             focus: cx.focus_handle(),
             show_notes: true,
+            notes_width: ui::DETAIL_WIDTH,
             memo: None,
             note_heights: HashMap::new(),
             fit_on_open: false,
@@ -508,7 +510,7 @@ impl PdfView {
 
     fn fitting_zoom(&self) -> f32 {
         let view = f32::from(self.scroll.bounds().size.width);
-        let available = view - self.notes_width() - self.gaps() - 8.0;
+        let available = view - self.beside_pages() - self.gaps() - 8.0;
         available / (self.widest() * PX_PER_PT)
     }
 
@@ -549,13 +551,33 @@ impl PdfView {
         cx.notify();
     }
 
-    fn notes_width(&self) -> f32 {
-        if self.show_notes { NOTES_WIDTH } else { 0.0 }
+    /// 注釈の欄の幅。出していなければ0。
+    fn panel_width(&self) -> f32 {
+        if self.show_notes {
+            self.notes_width
+        } else {
+            0.0
+        }
+    }
+
+    /// ページの右に空ける幅。
+    fn beside_pages(&self) -> f32 {
+        GUTTER + self.panel_width()
+    }
+
+    /// 中身の左端から見た、注釈の欄の左端。横に動かしても、いつも画面の右端に置く。
+    fn panel_left(&self) -> f32 {
+        let (view, content) = (
+            f32::from(self.scroll.bounds().size.width),
+            self.content_width(),
+        );
+        let moved = -f32::from(self.scroll.offset().x);
+        view + moved.clamp(0.0, (content - view).max(0.0)) - self.margin() - self.panel_width()
     }
 
     /// ページと注釈を合わせた、中身全体の幅。
     fn content_width(&self) -> f32 {
-        self.widest() * self.scale() + self.gaps() + self.notes_width()
+        self.widest() * self.scale() + self.gaps() + self.beside_pages()
     }
 
     fn content_height(&self) -> f32 {
@@ -729,8 +751,14 @@ impl PdfView {
     }
 
     /// `memo` があれば、ページの横に注釈と並べて出す。
-    pub fn set_notes_panel(&mut self, memo: Option<Entity<TextareaState>>, cx: &mut Context<Self>) {
-        if self.memo != memo {
+    pub fn set_notes_panel(
+        &mut self,
+        memo: Option<Entity<TextareaState>>,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) {
+        if self.memo != memo || self.notes_width != width {
+            self.notes_width = width;
             self.show_notes = memo.is_some();
             self.memo = memo;
             cx.notify();
@@ -882,6 +910,8 @@ impl PdfView {
         let view = self.scroll.bounds().size;
         let (view_w, view_h) = (f32::from(view.width), f32::from(view.height));
         let content = self.content_width().max(view_w);
+        // 注釈の欄に隠れるところは、見えていないものとする
+        let shown = view_w - self.panel_width();
         let left = self.margin() + self.page_left(page) + r.x * s;
         let top = self.page_top(page) + r.y * s;
 
@@ -892,9 +922,9 @@ impl PdfView {
             offset.y = px(-(top - view_h / 3.0).max(0.0));
         }
         let x = -f32::from(offset.x);
-        if left < x + 10.0 || left + r.width * s > x + view_w - 20.0 {
+        if left < x + 10.0 || left + r.width * s > x + shown - 20.0 {
             let max = (content - view_w).max(0.0);
-            offset.x = px(-(left - view_w / 2.0).clamp(0.0, max));
+            offset.x = px(-(left - shown / 2.0).clamp(0.0, max));
         }
         self.scroll.set_offset(offset);
     }
@@ -1059,7 +1089,8 @@ impl PdfView {
             })
             .collect();
         notes.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let left = self.gaps() + self.widest() * s + LEADER_WIDTH - GAP;
+        let panel_left = self.panel_left();
+        let left = panel_left + ui::DETAIL_PADDING;
         let (mut leaders, mut out) = (vec![], vec![]);
         let mut floor = 0.0_f32;
         if let Some(memo) = &self.memo {
@@ -1100,6 +1131,8 @@ impl PdfView {
             let on = picked == Some(i);
             // 上へずらしたものが、論文全体へのコメントに重なるなら出さない
             let text_y = (top >= start).then_some(top + 11.0);
+            // ページの端が欄に隠れているときは、欄の端から出す
+            let (right, edge) = (right.min(panel_left - 5.0), edge.min(panel_left - GAP));
             leaders.push((y, right, edge, text_y, theme::parse(&a.color), on));
             if text_y.is_none() {
                 continue;
@@ -1132,18 +1165,21 @@ impl PdfView {
         .top_0()
         .left_0()
         .size_full();
-        // 注釈の欄。ページと色を分け、画面の右端まで広げる
-        let (width, view) = (self.content_width(), self.scroll.bounds().size);
-        let margin = ((f32::from(view.width) - width) / 2.0).max(0.0);
+        let height = px(self.content_height()).max(self.scroll.bounds().size.height);
+        let view = cx.entity();
         let panel = div()
             .absolute()
             .top_0()
-            .left(px(left - 14.0))
-            .w(px(width + margin - left + 14.0))
-            .h(px(self.content_height()).max(view.height))
+            .left(px(panel_left))
+            .w(px(self.notes_width))
+            .h(height)
             .bg(cx.theme().group_box)
-            .border_l_1()
-            .border_color(cx.theme().border);
+            .on_prepaint(move |_, window, cx| {
+                // 表示する広さが変わった直後は、前の広さで置いているので、描き直す
+                if (view.read(cx).panel_left() - panel_left).abs() > 0.5 {
+                    window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
+                }
+            });
         out.insert(0, panel.into_any_element());
         out.insert(1, lines.into_any_element());
         out
@@ -1163,7 +1199,7 @@ impl PdfView {
             .absolute()
             .left(px(left))
             .top(px(top))
-            .w(px(NOTES_WIDTH - LEADER_WIDTH - 4.0))
+            .w(px(self.notes_width - ui::DETAIL_PADDING * 2.0))
             .child(content)
             .on_prepaint(move |bounds, window, cx| {
                 let h = f32::from(bounds.size.height);

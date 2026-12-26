@@ -6,9 +6,11 @@ import type { Annotation, Box, NoteKind, PageSize, PdfRect } from "../api";
 const PX_PER_PT = 96 / 72;
 /** ページの間と端のすき間。 */
 export const GAP = 14;
-/** 右側の注釈の幅と、そのうち引き出し線の幅。 */
-export const NOTES_WIDTH = 320;
-export const LEADER_WIDTH = 56;
+/**
+ * ページと右の欄の間の、注釈の引き出し線を通すすき間。
+ * 右の欄を切り替えてもページが動かないように、注釈を出していなくても空けておく。
+ */
+const GUTTER = 24;
 /** ピンの大きさ（pt）。coreの `annotations::PIN_SIZE` と同じ。 */
 const PIN_SIZE = 18;
 
@@ -62,8 +64,7 @@ export interface Layout {
   scale: number;
   columns: number;
   pages: { left: number; top: number; width: number; height: number }[];
-  /** ページの部分と、注釈も合わせた全体の幅。 */
-  pagesWidth: number;
+  /** 注釈の欄も合わせた、全体の幅。 */
   width: number;
   height: number;
 }
@@ -82,7 +83,8 @@ function widest(pages: PageSize[], columns: number) {
 export const columnsOf = (pages: PageSize[], spread: boolean) =>
   spread && pages.length > 1 ? 2 : 1;
 
-export function layOut(pages: PageSize[], zoom: number, columns: number, notes: boolean): Layout {
+/** ページを並べる。`panel` は、注釈の欄の幅。 */
+export function layOut(pages: PageSize[], zoom: number, columns: number, panel: number): Layout {
   const scale = zoom * PX_PER_PT;
   const wide = widest(pages, columns);
   const out: Layout["pages"] = [];
@@ -95,13 +97,12 @@ export function layOut(pages: PageSize[], zoom: number, columns: number, notes: 
     }
     top += Math.max(...row.map((p) => p[1])) * scale + GAP;
   }
-  const pagesWidth = wide * scale + GAP * (columns + 1);
-  const width = pagesWidth + (notes ? NOTES_WIDTH : 0);
-  return { scale, columns, pages: out, pagesWidth, width, height: top };
+  const width = wide * scale + GAP * (columns + 1) + GUTTER + panel;
+  return { scale, columns, pages: out, width, height: top };
 }
 
 /** ページと注釈の両方が、横に収まる倍率。 */
-export function fittingZoom(pages: PageSize[], view: number, columns: number, notes: boolean) {
-  const available = view - (notes ? NOTES_WIDTH : 0) - GAP * (columns + 1) - 8;
+export function fittingZoom(pages: PageSize[], view: number, columns: number, panel: number) {
+  const available = view - GUTTER - panel - GAP * (columns + 1) - 8;
   return available / (widest(pages, columns) * PX_PER_PT);
 }

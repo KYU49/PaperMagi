@@ -616,7 +616,10 @@ impl PdfView {
     /// ウィンドウ上の位置にあるページ。
     fn locate(&self, at: Point<Pixels>) -> Option<Spot> {
         let doc = self.doc.as_ref()?;
-        let y = self.content_point(at).1;
+        let (x, y) = self.content_point(at);
+        if self.show_notes && x >= self.panel_left() {
+            return None;
+        }
         let row = self.rows().find(|r| y <= r.top + r.height)?;
         row.pages.map(|page| self.on_page(page, at)).find(|spot| {
             let size = doc.info.pages[spot.page];

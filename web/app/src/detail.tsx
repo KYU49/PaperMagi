@@ -13,7 +13,10 @@ import {
   attachWaiting,
   change,
   chooseAttachments,
+  chosenWidth,
   detail,
+  DETAIL_RANGE,
+  detailWidth,
   downloadAttachment,
   findPdfs,
   labels,
@@ -21,7 +24,7 @@ import {
   modal,
   openPaper,
 } from "./state";
-import { Button, FieldTitle, Icon, IconButton, TextField } from "./ui";
+import { Button, FieldTitle, Icon, IconButton, Splitter, TextField } from "./ui";
 
 const authorName = (a: Author) => a.literal ?? [a.family, a.given].filter(Boolean).join(" ");
 
@@ -37,6 +40,17 @@ export function journalLine(b: Biblio): string {
   if (b.page) s += `, ${b.page}`;
   return s;
 }
+
+/** 右の欄の境目。 */
+export const DetailEdge = () => (
+  <Splitter
+    side="right"
+    size={detailWidth.value}
+    min={DETAIL_RANGE[0]}
+    max={DETAIL_RANGE[1]}
+    onSize={(w) => (chosenWidth.value = w)}
+  />
+);
 
 /** 抄録の見出し。訳文があれば、原文と切り替えるボタンを付ける。 */
 export const AbstractTitle = ({ translated }: { translated: string | null }) => (

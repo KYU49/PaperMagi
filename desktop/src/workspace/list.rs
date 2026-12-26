@@ -46,9 +46,8 @@ fn split_authors(authors: &str) -> (Option<&str>, &str) {
 impl Workspace {
     /// 一覧の左右の欄の幅。
     pub(super) fn side_widths(&self) -> f32 {
-        let detail = self.config.detail_width.unwrap_or(ui::DETAIL_WIDTH);
         self.config.sidebar_width.unwrap_or(ui::SIDEBAR_WIDTH)
-            + self.detail.as_ref().map_or(0., |_| detail)
+            + self.detail.as_ref().map_or(0., |_| self.detail_width)
     }
 
     /// 見出しと行で、列の幅をそろえる。
@@ -627,20 +626,10 @@ impl Workspace {
             .child(self.render_list_toolbar(searching, cx))
             .child(header)
             .child(body);
-        // 右の欄が隠れている間に決まった幅を引き継がない
-        h_resizable(if self.detail.is_some() {
-            "list-panes"
-        } else {
-            "list-alone"
-        })
-        .child(resizable_panel().child(table))
-        .child(
-            resizable_panel()
-                .visible(self.detail.is_some())
-                .size(px(self.config.detail_width.unwrap_or(ui::DETAIL_WIDTH)))
-                .size_range(px(240.)..px(560.))
-                .child(self.render_detail(cx)),
-        )
-        .on_resize(self.remember_width(1, |c| &mut c.detail_width, cx))
+        if self.detail.is_none() {
+            return table;
+        }
+        let detail = self.render_detail(cx).into_any_element();
+        self.beside(table, Some(detail), cx)
     }
 }

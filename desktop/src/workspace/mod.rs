@@ -38,7 +38,7 @@ use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme,
     input::{Escape, InputEvent, InputState, TextareaState},
-    resizable::{ResizableState, h_resizable, resizable_panel},
+    resizable::{ResizableState, h_resizable, resizable_panel, resize_handle},
     scroll::ScrollableElement,
 };
 use models::Download;
@@ -244,6 +244,15 @@ impl Render for DraggedLabel {
     }
 }
 
+/// ドラッグしている、右の欄の境目。
+struct DetailEdge;
+
+impl Render for DetailEdge {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
 pub struct Workspace {
     config: Config,
     runtime: Handle,
@@ -279,6 +288,10 @@ pub struct Workspace {
     anchor: Option<usize>,
     list_scroll: UniformListScrollHandle,
     column_drag: Option<list::ColumnDrag>,
+    /// 右の欄の幅を変えている間か。
+    detail_drag: bool,
+    /// 右の欄の、今の幅。
+    detail_width: f32,
     /// 論文リストが狭いので、日付の列を出さない。
     narrow: bool,
 
@@ -459,6 +472,8 @@ impl Workspace {
             anchor: None,
             list_scroll: UniformListScrollHandle::new(),
             column_drag: None,
+            detail_drag: false,
+            detail_width: ui::DETAIL_WIDTH,
             narrow: false,
             tabs: vec![],
             active: None,
@@ -499,23 +514,56 @@ impl Workspace {
         this
     }
 
-    /// 欄の幅を変え終えたら、次に開いたときのために残す。
-    fn remember_width(
+    /// 左の欄の幅を変え終えたら、次に開いたときのために残す。
+    fn remember_sidebar(
         &self,
-        panel: usize,
-        field: fn(&mut Config) -> &mut Option<f32>,
         cx: &mut Context<Self>,
     ) -> impl Fn(&Entity<ResizableState>, &mut Window, &mut App) + 'static {
         let this = cx.entity();
         move |state, _, cx| {
-            let width = state.read(cx).sizes().get(panel).copied();
+            let width = state.read(cx).sizes().first().copied();
             if let Some(width) = width {
                 this.update(cx, |this, _| {
-                    *field(&mut this.config) = Some(width.into());
+                    this.config.sidebar_width = Some(width.into());
                     this.config.save();
                 });
             }
         }
+    }
+
+    /// 右の欄の幅。一覧でも論文を読むときも同じ。狭いウィンドウでは、残りの半分までにする。
+    fn fit_detail(&self, window: &Window) -> f32 {
+        let sidebar = self.config.sidebar_width.unwrap_or(ui::SIDEBAR_WIDTH);
+        let (min, max) = ui::DETAIL_RANGE.into_inner();
+        let room = (f32::from(window.viewport_size().width) - sidebar) / 2.;
+        let width = self.config.detail_width.unwrap_or(ui::DETAIL_WIDTH);
+        width.clamp(min, max.min(room).max(min))
+    }
+
+    /// `main` の右に、幅を変えられる欄を置く。`side` がなければ、境目だけを重ねる。
+    fn beside(
+        &self,
+        main: impl IntoElement,
+        side: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let pane = || div().w(px(self.detail_width)).h_full().flex_none();
+        let edge = resize_handle("detail-edge", Axis::Horizontal)
+            .on_drag(DetailEdge, |_, _, _, cx| cx.new(|_| DetailEdge));
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<DetailEdge>, _, cx| {
+                let width = f32::from(e.bounds.right() - e.event.position.x);
+                let (min, max) = ui::DETAIL_RANGE.into_inner();
+                this.config.detail_width = Some(width.clamp(min, max));
+                this.detail_drag = true;
+                cx.notify();
+            }))
+            .child(div().flex_1().min_w_0().h_full().child(main))
+            .children(side.map(|side| pane().child(side)))
+            .child(pane().absolute().top_0().right_0().child(edge))
     }
 
     fn set_appearance(&mut self, to: Appearance, window: &Window, cx: &mut Context<Self>) {
@@ -1943,10 +1991,14 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.detail_width = self.fit_detail(window);
         self.narrow = f32::from(window.viewport_size().width) - self.side_widths() < list::NARROW;
         if !cx.has_active_drag() {
             self.dragged_label = None;
             if self.column_drag.take().is_some() {
+                self.config.save();
+            }
+            if std::mem::take(&mut self.detail_drag) {
                 self.config.save();
             }
         }
@@ -1976,7 +2028,7 @@ impl Render for Workspace {
                             .child(div().flex_1().min_h_0().child(main)),
                     ),
                 )
-                .on_resize(self.remember_width(0, |c| &mut c.sidebar_width, cx))
+                .on_resize(self.remember_sidebar(cx))
                 .into_any_element()
         };
         let theme = cx.theme();

@@ -1,6 +1,6 @@
 /* 色と大きさは、デスクトップ版の `theme.rs` と `ui.rs` に合わせる。 */
 :root {
-  --sans: "BIZ UDPGothic", "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI",
+  --sans: "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", "BIZ UDPGothic", "Yu Gothic UI",
     system-ui, sans-serif;
   /* 上のタブの帯、左の欄、操作の帯と右の欄、表の見出し、一覧 */
   --bar: #d5dbde;
@@ -985,7 +985,8 @@ main {
   touch-action: none;
 }
 
-.list-side {
+/* 一覧でも論文を読むときも、同じ幅の右の欄 */
+.side-pane {
   flex: none;
 }
 
@@ -1225,15 +1226,19 @@ main {
 }
 
 .reader-body {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
 }
 
-.reader-side {
-  flex: none;
-  width: 320px;
-  border-left: 1px solid var(--line);
+/* 注釈の欄に重ねる境目 */
+.notes-edge {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  bottom: 0;
+  display: flex;
 }
 
 .outline {
@@ -1314,15 +1319,25 @@ main {
   user-select: none;
 }
 
-/* 注釈の欄の下地。スクロールの範囲を広げずに、右と下の余りまで塗る */
+/* 注釈の欄。縦にはページと一緒に動き、横には動かない */
 .notes-side {
-  position: absolute;
-  inset: 0 0 0 auto;
-  border-image: linear-gradient(var(--panel) 0 0) fill 0 / 0 / 0 100vw 100vh 0;
+  position: sticky;
+  right: 0;
+  height: 100%;
+  margin-left: auto;
+  background: var(--panel);
 }
 
 .content {
   position: relative;
+}
+
+/* ページを並べる範囲。余裕があれば中央に置く */
+.sheets {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
   margin: 0 auto;
 }
 
@@ -1432,8 +1447,8 @@ main {
 }
 
 .leaders {
-  position: absolute;
-  inset: 0;
+  z-index: 1;
+  overflow: visible;
   pointer-events: none;
 }
 
@@ -1449,6 +1464,8 @@ main {
 
 .note {
   position: absolute;
+  right: 24px;
+  left: 24px;
   cursor: auto;
 }
 

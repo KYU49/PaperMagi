@@ -30,7 +30,8 @@ impl Workspace {
         // 注釈は、PDFの位置に合わせて並べるので、PDFの方で描く
         let notes = self.reader_side == ReaderSide::Notes;
         let memo = notes.then(|| self.memo.input.clone());
-        view.update(cx, |v, cx| v.set_notes_panel(memo, cx));
+        let width = self.detail_width;
+        view.update(cx, |v, cx| v.set_notes_panel(memo, width, cx));
         let side = match self.reader_side {
             ReaderSide::Notes => None,
             ReaderSide::Info => Some(self.render_detail(cx).into_any_element()),
@@ -46,17 +47,7 @@ impl Workspace {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .flex()
-                    .child(div().flex_1().min_w_0().h_full().child(view.clone()))
-                    .children(side.map(|side| {
-                        div()
-                            .w(px(ui::DETAIL_WIDTH))
-                            .flex_none()
-                            .h_full()
-                            .border_l_1()
-                            .border_color(cx.theme().border)
-                            .child(side)
-                    })),
+                    .child(self.beside(view.clone(), side, cx)),
             )
     }
 
