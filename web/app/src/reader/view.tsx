@@ -613,7 +613,7 @@ function NoteEditor({ reader, note }: { reader: Reader; note: Annotation }) {
       {/* 入力欄からフォーカスが外れて閉じる前に、押したことを受け取る */}
       <div class="row" onMouseDown={(e) => e.preventDefault()}>
         <div class="grow" />
-        <IconButton icon="locate" tip={tr("note.go")} onClick={() => reader.showPlace(note.id)} />
+        <IconButton icon="arrowLeft" tip={tr("note.go")} onClick={() => reader.showPlace(note.id)} />
         <IconButton
           icon="trash"
           tip={tr("note.delete")}

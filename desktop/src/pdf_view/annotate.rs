@@ -1298,7 +1298,7 @@ impl PdfView {
                         }),
                     )
             };
-            let go = action("go", "locate-fixed", tr!("note.go"), Self::show_place);
+            let go = action("go", "arrow-left", tr!("note.go"), Self::show_place);
             let delete = action("delete", "trash", tr!("note.delete"), Self::ask_delete);
             return div()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
