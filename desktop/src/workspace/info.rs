@@ -227,6 +227,7 @@ impl Workspace {
         )));
 
         out = out
+            .child(ui::band(cx))
             .child(ui::field_title(tr!("paper.memo")))
             .child(ime::field(
                 &self.memo.input,
@@ -247,7 +248,11 @@ impl Workspace {
 
         out = out
             .children(self.render_waiting(d, cx))
+            .child(ui::band(cx))
             .child(self.render_files(p, cx));
+        if b.abstract_text.is_some() || !b.keywords.is_empty() {
+            out = out.child(ui::band(cx));
+        }
         if let Some(a) = &b.abstract_text {
             let a = self.abstract_of(Some(p), a);
             let translated = a.translated;

@@ -129,21 +129,7 @@ private fun Body(p: Paper) {
         }
     }
 
-    val waiting = p.notes.filter { it.waiting }
-    if (waiting.isNotEmpty()) FieldTitle(tr("note.waiting")) {
-        if (p.files.any { it.main }) Sub(tr("note.place")) { Store.attachWaiting(p.id) }
-    }
-    for (a in waiting.sortedWith(compareBy({ it.page }, { it.created }))) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { NoteLine(a) }
-            PicButton(R.drawable.ic_x, tr("note.delete"), tint = Muted) {
-                Store.popup = Popup.Confirm(tr("note.delete_title"), null, tr("note.delete")) {
-                    Store.change("delete_waiting", "id" to p.id, "note" to a.id)
-                }
-            }
-        }
-    }
-
+    Band()
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         Store.addFiles(p.id, it)
     }
@@ -167,6 +153,7 @@ private fun Body(p: Paper) {
         }
     }
 
+    Band()
     FieldTitle(tr("label.title"))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (l in Store.labels) if (l.id in p.labels) {
@@ -186,6 +173,7 @@ private fun Body(p: Paper) {
         }
     }
 
+    Band()
     Memo(p)
 
     val notes = p.notes.filter { a -> !a.deleted && a.text.isNotBlank() && p.files.any { it.id == a.file } }
@@ -195,6 +183,22 @@ private fun Body(p: Paper) {
         Store.openPdf(p, file)
         (Store.screens.last() as Screen.Pdf).reader.showWhenReady(a)
     }
+    val waiting = p.notes.filter { it.waiting }
+    if (waiting.isNotEmpty()) FieldTitle(tr("note.waiting")) {
+        if (p.files.any { it.main }) Sub(tr("note.place")) { Store.attachWaiting(p.id) }
+    }
+    for (a in waiting.sortedWith(compareBy({ it.page }, { it.created }))) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { NoteLine(a) }
+            PicButton(R.drawable.ic_x, tr("note.delete"), tint = Muted) {
+                Store.popup = Popup.Confirm(tr("note.delete_title"), null, tr("note.delete")) {
+                    Store.change("delete_waiting", "id" to p.id, "note" to a.id)
+                }
+            }
+        }
+    }
+
+    if (p.abstract != null || p.keywords.isNotEmpty()) Band()
     p.abstract?.let { Abstract(it, p.abstractTranslated) }
     if (p.keywords.isNotEmpty()) {
         FieldTitle(tr("paper.keywords"))

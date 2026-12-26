@@ -213,6 +213,7 @@ export function Detail() {
         }}
       />
 
+      <hr class="band" />
       <Memo key={id} id={id} text={paper.memo?.text ?? ""} />
 
       {notes.length > 0 && <FieldTitle>{tr("reader.notes")}</FieldTitle>}
@@ -250,6 +251,7 @@ export function Detail() {
         </div>
       ))}
 
+      <hr class="band" />
       <FieldTitle
         action={
           <IconButton
@@ -303,6 +305,7 @@ export function Detail() {
         </div>
       ))}
 
+      {(b.abstract || b.keywords) && <hr class="band" />}
       {b.abstract && (
         <>
           <AbstractTitle translated={abstract_ja} />

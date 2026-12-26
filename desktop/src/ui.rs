@@ -363,7 +363,19 @@ pub fn divider(cx: &App) -> Div {
     div().h(px(1.)).my(px(6.)).bg(cx.theme().border)
 }
 
-/// 書誌情報などの、項目の見出し。
+/// 右の欄の、内容のまとまりを分ける帯。欄の端から端まで引く。
+pub fn band(cx: &App) -> Div {
+    let line = cx.theme().border;
+    div()
+        .h(px(8.))
+        .flex_none()
+        .mt_4()
+        .mx(px(-DETAIL_PADDING))
+        .border_t_1()
+        .border_color(line)
+        .bg(cx.theme().muted)
+}
+
 /// 保管庫に入れたパスワードなどの欄。中身の代わりに、消すボタン `delete` を置く。
 pub fn saved_secret(delete: impl IntoElement) -> Div {
     div()
@@ -374,6 +386,7 @@ pub fn saved_secret(delete: impl IntoElement) -> Div {
         .child(delete)
 }
 
+/// 書誌情報などの、項目の見出し。
 pub fn field_title(text: impl Into<SharedString>) -> Div {
     div()
         .pt_4()

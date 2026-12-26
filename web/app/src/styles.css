@@ -1018,6 +1018,15 @@ main {
   overflow-wrap: anywhere;
 }
 
+/* 内容のまとまりを分ける帯。欄の端から端まで引く */
+.band {
+  height: 8px;
+  margin: 16px -24px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: var(--desk);
+}
+
 .detail-actions {
   display: flex;
   align-items: center;

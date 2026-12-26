@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -65,6 +66,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -354,15 +356,30 @@ fun Modifier.scrollbar(state: LazyListState) = bar {
     else (state.firstVisibleItemIndex * each + state.firstVisibleItemScrollOffset) / all to height / all
 }
 
+private val SCROLL_SIDE = 18.dp
+
 /** 縦に並べて、はみ出したらスクロールする部分。 */
 @Composable
 fun Scroll(content: @Composable ColumnScope.() -> Unit) {
     val state = rememberScrollState()
     Column(
         Modifier.fillMaxSize().imePadding().scrollbar(state).verticalScroll(state).navigationBarsPadding()
-            .padding(horizontal = 18.dp, vertical = 14.dp),
+            .padding(horizontal = SCROLL_SIDE, vertical = 14.dp),
         content = content,
     )
+}
+
+/** 内容のまとまりを分ける帯。[Scroll] の中で、画面の端から端まで引く。 */
+@Composable
+fun Band() = Column(
+    Modifier.padding(top = 18.dp).layout { measurable, limits ->
+        val side = SCROLL_SIDE.roundToPx()
+        val band = measurable.measure(limits.copy(minWidth = limits.maxWidth + side * 2, maxWidth = limits.maxWidth + side * 2))
+        layout(limits.maxWidth, band.height) { band.place(-side, 0) }
+    },
+) {
+    HorizontalDivider(color = Line)
+    Box(Modifier.fillMaxWidth().height(8.dp).background(Desk))
 }
 
 @Composable
