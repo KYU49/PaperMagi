@@ -8,6 +8,9 @@ default-members = ["core", "pdf", "app", "cli", "mcp"]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.94"
+license = "AGPL-3.0-only"
+repository = "https://github.com/KYU49/PaperMagi"
+publish = false
 
 [profile.dev.package."*"]
 opt-level = 2

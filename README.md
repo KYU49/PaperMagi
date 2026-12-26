@@ -4,6 +4,12 @@
 
 画面での整理、PDFの表示と検索、ハイライトとメモができます。論文の内容について、手元のAI（llama-server、LM Studio、Ollamaなど）に質問できます。本文を日本語に翻訳して、PDF上で原文と切り替えられます。論文リストの題名と、抄録も翻訳できます。引用のコピー、Wordへの引用と文献一覧の挿入（Windows）、BibTeX・RIS・CSL-JSONの取り込みと書き出し、Mendeley Desktopからのハイライトとコメントごとの引っ越しもできます。Excelなど、PDF以外のファイルも論文に付けられます。ハイライトとメモはPDF自体に書き込むので、他のアプリでも見られます。進み具合は [docs/roadmap.md](docs/roadmap.md)、仕様は [docs/spec.md](docs/spec.md) にあります。
 
+## ダウンロード
+
+[Releases](https://github.com/KYU49/PaperMagi/releases/latest) から `PaperMagi-<版>.zip` をダウンロードし、好きな場所に展開して `PaperMagi.exe` を開きます（Windows 10・11の64ビット版）。署名のないアプリなので、初めて開くときにWindowsの警告が出たら「詳細情報」→「実行」を押します。
+
+ほかのOSで使うときや、自分で作るときは、次の手順でビルドします。
+
 ## デスクトップ版を動かす
 
 Rust 1.100以降（`rustup update stable`）とPythonが必要です。**最初は、同期フォルダではなく試験用の空のフォルダで試してください。**
@@ -96,3 +102,16 @@ claude mcp add papermagi "<このフォルダ>/target/release/papermagi-mcp" -s 
 cargo test
 cargo clippy --all-targets -- -D warnings
 ```
+
+公開用のファイルは `python tools/release.py` で作ります。
+
+## ライセンス
+
+[AGPL-3.0](LICENSE)。使っているものには、それぞれのライセンスがあります。
+
+- 引用の書式（`core/assets/csl/`）: [Citation Style Language](https://citationstyles.org/) プロジェクトによるもので、CC BY-SA 3.0
+- PDFium（PDFの表示）: BSD-3-ClauseとApache-2.0
+- Lucide（アイコン）: ISC
+- そのほかの部品: MIT、Apache-2.0、MPL-2.0など。配布用のzipの `licenses/` に全文を入れています
+
+翻訳とAIチャットのモデルは含まれていません。アプリからダウンロードするときに、それぞれの利用条件に従ってください。
