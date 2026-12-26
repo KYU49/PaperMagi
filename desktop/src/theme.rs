@@ -3,7 +3,7 @@
 use crate::config::Appearance;
 use gpui::*;
 use gpui_component::{Theme, ThemeMode, scroll::ScrollbarMode};
-use std::{borrow::Cow, sync::OnceLock};
+use std::sync::OnceLock;
 
 /// 明るい配色と暗い配色。画面では、[`apply`] が移した先の `cx.theme()` の色を使う。
 struct Palette {
@@ -90,22 +90,24 @@ pub const INK: u32 = LIGHT.ink;
 pub const SELECTION: u32 = 0x2468cc;
 /// 注釈の引き出し線。
 pub const LEADER: u32 = 0x858b90;
-/// 日本語の書体。
-const EMBEDDED: &str = "Zen Kaku Gothic New";
 /// OSに入っている、読みやすい日本語の書体。WindowsはBIZ UDPゴシック、macOSはヒラギノ、LinuxはNoto。
-const INSTALLED: [&str; 6] = [
+/// 日本語版ではないWindowsには、BIZ UDPゴシックがないことがある。
+const INSTALLED: [&str; 7] = [
     "BIZ UDPGothic",
     "BIZ UDPゴシック",
+    "Yu Gothic UI",
     "Hiragino Sans",
     "ヒラギノ角ゴシック",
     "Noto Sans CJK JP",
     "Noto Sans JP",
 ];
+/// OSの標準の書体。上のどれもないときに使う。
+const SYSTEM: &str = ".SystemUIFont";
 static JAPANESE: OnceLock<&str> = OnceLock::new();
 
 /// 日本語と英語の書体。
 pub fn japanese() -> &'static str {
-    JAPANESE.get().copied().unwrap_or(EMBEDDED)
+    JAPANESE.get().copied().unwrap_or(SYSTEM)
 }
 
 pub fn color(hex: u32) -> Hsla {
@@ -125,19 +127,10 @@ pub fn parse(s: &str) -> Hsla {
 }
 
 pub fn init(cx: &mut App) {
-    let fonts: [&'static [u8]; 3] = [
-        include_bytes!("../assets/fonts/ZenKakuGothicNew-Regular.ttf"),
-        include_bytes!("../assets/fonts/ZenKakuGothicNew-Medium.ttf"),
-        include_bytes!("../assets/fonts/ZenKakuGothicNew-Bold.ttf"),
-    ];
-    // 読み込めなくても、OSの書体で表示できる
-    let _ = cx
-        .text_system()
-        .add_fonts(fonts.into_iter().map(Cow::Borrowed).collect());
     // 名前は、OSの言語で返る
     let names = cx.text_system().all_font_names();
     let found = INSTALLED.into_iter().find(|u| names.iter().any(|n| n == u));
-    let _ = JAPANESE.set(found.unwrap_or(EMBEDDED));
+    let _ = JAPANESE.set(found.unwrap_or(SYSTEM));
     apply(false, cx);
 }
 
