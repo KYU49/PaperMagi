@@ -1,0 +1,13 @@
+// Web版を https://papermagi.ejapon.icu で公開する設定。`tools/deploy_web.py` が使う。
+// 静的なファイルを置くだけで、論文のデータは送られない。
+{
+  "name": "papermagi",
+  "compatibility_date": "2026-12-01",
+  "main": "https.js",
+  // ドメイン全体の「常にHTTPS」は、ほかのサイトにも影響するので使わない
+  "assets": { "directory": "../target/site", "binding": "ASSETS", "run_worker_first": ["/"] },
+  "routes": [{ "pattern": "papermagi.ejapon.icu", "custom_domain": true }],
+  // ブラウザは許可と設定をアドレスごとに覚えるので、入口を1つにする
+  "workers_dev": false,
+  "preview_urls": false
+}

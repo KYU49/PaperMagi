@@ -10,6 +10,7 @@
 - Web版: `python tools/build_web.py --dev` でRustの部分を作り、`cd web/app && npm run dev` で開く（http://127.0.0.1:5180/ 。`?opfs` を付けると、フォルダの代わりにブラウザの中の `test-library` を使う）。wasm32に対応したclangが必要（Android NDKのものを自動で探す）
 - Android版: `python tools/build_android.py --dev --install` で作り、つないだ端末に入れる（`docs/decisions/0022-android.md`）。Android SDKとNDK、Android Studioが必要。`cargo test` の対象には入らないので、変更したら `cargo clippy -p papermagi-android -- -D warnings` も実行する
 - Google Driveの確認: `node tools/fake_google.ts` で、模擬のGoogleを手元で動かす（使い方はファイルの先頭）
+- Web版の公開: `python tools/deploy_web.py` で https://papermagi.ejapon.icu に出す（設定は `web/wrangler.jsonc`、`docs/decisions/0031-web-site.md`）
 - Artifact版: `python tools/build_web.py --artifact` で `web/app/dist-artifact` に作る（`docs/decisions/0019-artifact.md`）
 - Web版向けの確認: `cargo check -p papermagi-core --no-default-features --target wasm32-unknown-unknown`、`cd web/app && npm run check`。`core`、`pdf`、`web` を変えたら `build_web.py` も通す
 - **GitHub Actionsを使わない。** 使用量を節約するため、テストは手元で実行する。`.github/workflows` を追加しない。

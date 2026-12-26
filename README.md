@@ -27,6 +27,8 @@ Linuxでは、`libxkbcommon-dev` `libxkbcommon-x11-dev` `libwayland-dev` `libfon
 
 ## Web版を動かす
 
+https://papermagi.ejapon.icu を、PC版のChromeかEdgeで開くと使えます。論文のデータは、このサイトには送られません。自分で動かすときは、次のようにします。
+
 デスクトップ版と同じ同期フォルダを、PC版のChromeかEdgeで開けます。フォルダを開けないブラウザでは、Google Driveに直接つなぎます。AIチャットと翻訳の実行はできません（デスクトップ版で作った、本文・題名・抄録の訳文は表示できます）。
 
 ビルドには、Rust、Python、Node.jsと、wasm32に対応したclang（LLVMかAndroid NDK）が必要です。

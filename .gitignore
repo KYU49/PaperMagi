@@ -19,3 +19,4 @@ node_modules/
 /web/app/dist-artifact/
 /web/app/.env*.local
 /web/app/src/worker/pkg/
+/web/.wrangler/
