@@ -1763,6 +1763,15 @@ impl Library {
             .await
     }
 
+    /// ラベルと、その下位のラベルを論文から外す。そのラベルの一覧に出なくなる。
+    pub async fn leave_label(&self, id: Uuid, label: Uuid) -> Result<Paper> {
+        let labels = self.repo.labels().await?;
+        let mut all = labels.descendants(label);
+        all.push(label);
+        self.update_paper(id, |p| p.label_ids.retain(|l| !all.contains(l)))
+            .await
+    }
+
     pub async fn trash(&self, id: Uuid) -> Result<Paper> {
         self.update_paper(id, |p| p.deleted_at = p.deleted_at.or_else(|| Some(now())))
             .await

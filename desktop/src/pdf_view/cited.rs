@@ -3,7 +3,7 @@
 use super::{PdfEvent, PdfView};
 use crate::ui::{self, Kind};
 use gpui::{prelude::*, *};
-use gpui_component::{ActiveTheme, Disableable, scroll::ScrollableElement as _};
+use gpui_component::{ActiveTheme, scroll::ScrollableElement as _};
 use papermagi_core::{
     Error,
     cited::{Cited, search_url},
@@ -169,18 +169,16 @@ impl PdfView {
         let workspace = self.workspace.upgrade()?;
         let a = workspace.read(cx).abstract_of(owned, &source);
         let paper = owned.map(|p| p.id);
-        let action = a.action.map(|label| {
-            ui::button("cited-translate", label, Kind::Outline)
-                .disabled(a.waiting)
-                .on_click(cx.listener(move |_, _, window, cx| {
-                    cx.emit(PdfEvent::Abstract {
-                        paper,
-                        source: source.clone(),
-                        translated: a.translated,
-                        window: window.window_handle(),
-                    })
-                }))
+        let translated = a.translated;
+        let click = cx.listener(move |_, _: &ClickEvent, window, cx| {
+            cx.emit(PdfEvent::Abstract {
+                paper,
+                source: source.clone(),
+                translated,
+                window: window.window_handle(),
+            })
         });
+        let action = a.button("cited-translate", cx, click);
         let text = div().id("cited-abstract").max_h(px(ABSTRACT_HEIGHT));
         let text = text.pr_3().child(a.text).overflow_y_scrollbar();
         let head = ui::section(tr!("paper.abstract"), div().children(action));

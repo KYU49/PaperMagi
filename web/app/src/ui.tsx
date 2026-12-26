@@ -109,6 +109,25 @@ export const Choice = ({
   <div class={cx("choice", on && "on", extra as string)} role="button" {...rest} />
 );
 
+/** 選んでいるものにチェックが付く、メニューの項目。 */
+export const CheckItem = ({
+  symbol,
+  name,
+  on,
+  onClick,
+}: {
+  symbol?: ComponentChildren;
+  name: string;
+  on: boolean;
+  onClick: () => void;
+}) => (
+  <Choice class="check-item" onClick={onClick}>
+    {symbol}
+    <span class="grow">{name}</span>
+    {on && <Icon small name="check" />}
+  </Choice>
+);
+
 /** `action` は、見出しの右端に置く操作。 */
 export const FieldTitle = ({
   children,

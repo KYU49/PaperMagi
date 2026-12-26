@@ -12,6 +12,7 @@ import {
   change,
   counts,
   labels,
+  labelSort,
   libraryPlace,
   marks,
   menu,
@@ -29,11 +30,13 @@ type Naming = { type: "new"; parent: Id | null } | { type: "rename"; id: Id };
 
 const naming = signal<Naming | null>(null);
 const collapsed = signal<ReadonlySet<Id>>(new Set(stored.collapsed));
+const scopesClosed = signal(stored.scopesClosed ?? false);
 const marksClosed = signal(stored.marksClosed ?? false);
 const labelsClosed = signal(stored.labelsClosed ?? false);
 effect(() =>
   save({
     collapsed: [...collapsed.value],
+    scopesClosed: scopesClosed.value,
     marksClosed: marksClosed.value,
     labelsClosed: labelsClosed.value,
   }),
@@ -105,6 +108,20 @@ const Arrow = ({ open }: { open: boolean }) => (
   <Icon small name={open ? "chevronDown" : "chevronRight"} />
 );
 
+/** 行の先頭に置く、下にあるものを畳む矢印。 */
+const Toggle = ({ open, flip }: { open: boolean; flip: () => void }) => (
+  <IconButton
+    small
+    tip={tr("label.toggle")}
+    onClick={(e) => {
+      e.stopPropagation();
+      flip();
+    }}
+  >
+    <Arrow open={open} />
+  </IconButton>
+);
+
 /** その下にラベルを追加するボタン。ラベルの行では、マウスを乗せたときだけ件数の代わりに出す。 */
 const AddLabel = ({ parent }: { parent: Id | null }) => (
   <IconButton
@@ -166,6 +183,7 @@ function LabelRow({ label, depth, next }: { label: Label; depth: number; next: I
   const n = naming.value;
   const hasChildren = label.descendants.length > 0;
   const open = !collapsed.value.has(id);
+  const manual = labelSort.value === "manual";
   // 自分や、自分の下には移せない
   const movable = (from: Id) =>
     from !== id && !labels.value.find((l) => l.id === from)?.descendants.includes(id);
@@ -195,25 +213,13 @@ function LabelRow({ label, depth, next }: { label: Label; depth: number; next: I
               else void change("add_label", { ids: d.ids, path: label.path });
             },
           )}
-          leading={
-            hasChildren && (
-              <IconButton
-                small
-                tip={tr("label.toggle")}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setCollapsed(id, open);
-                }}
-              >
-                <Arrow open={open} />
-              </IconButton>
-            )
-          }
+          leading={hasChildren && <Toggle open={open} flip={() => setCollapsed(id, open)} />}
           trailing={<AddLabel parent={id} />}
         />
-        <Gap above accept={movable} drop={(from) => moveLabel(from, parent, id)} />
+        {/* 自動で並べているときは、間に落とせない */}
+        {manual && <Gap above accept={movable} drop={(from) => moveLabel(from, parent, id)} />}
         {/* 開いているラベルのすぐ下は、その子の場所になる */}
-        {!(hasChildren && open) && (
+        {manual && !(hasChildren && open) && (
           <Gap accept={movable} drop={(from) => moveLabel(from, parent, next)} />
         )}
       </div>
@@ -266,15 +272,26 @@ export function Sidebar({ width }: { width: number }) {
   return (
     <nav class="sidebar" style={{ width }}>
       <div class="scopes">
-        {scopes.map(([name, count, type]) => (
-          <NavRow
-            key={type}
-            name={name}
-            count={count}
-            on={browsing({ type })}
-            onClick={() => selectScope({ type })}
-          />
-        ))}
+        {scopes
+          // 開いているものは、畳んでも残す
+          .filter(([, , type]) => !scopesClosed.value || type === "all" || scope.value.type === type)
+          .map(([name, count, type]) => (
+            <NavRow
+              key={type}
+              name={name}
+              leading={
+                type === "all" && (
+                  <Toggle
+                    open={!scopesClosed.value}
+                    flip={() => (scopesClosed.value = !scopesClosed.value)}
+                  />
+                )
+              }
+              count={count}
+              on={browsing({ type })}
+              onClick={() => selectScope({ type })}
+            />
+          ))}
         <NavRow
           class="section"
           name={tr("mark.title")}
@@ -301,7 +318,20 @@ export function Sidebar({ width }: { width: number }) {
           class="section"
           name={tr("label.title")}
           leading={<Arrow open={!labelsClosed.value} />}
-          trailing={<AddLabel parent={null} />}
+          trailing={
+            <>
+              <IconButton
+                icon="sort"
+                small
+                tip={tr("label.sort")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  menu.value = { type: "label_sort", x: e.clientX, y: e.clientY };
+                }}
+              />
+              <AddLabel parent={null} />
+            </>
+          }
           onClick={() => (labelsClosed.value = !labelsClosed.value)}
           // 見出しに落とすと、一番上の階層の最後に移す
           {...dropTarget(

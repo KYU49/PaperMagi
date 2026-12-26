@@ -312,6 +312,23 @@ pub fn menu_item(
     choice_row(id, false, cx).px_2().child(text.into())
 }
 
+/// 選んでいるものにチェックが付く、メニューの項目。
+pub fn check_item(
+    id: impl Into<ElementId>,
+    symbol: Option<Svg>,
+    name: impl Into<SharedString>,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let check = icon("check", cx.theme().foreground).size(px(14.));
+    choice_row(id, false, cx)
+        .gap(px(10.))
+        .px_2()
+        .children(symbol)
+        .child(div().flex_1().child(name.into()))
+        .when(on, |d| d.child(check))
+}
+
 /// ドラッグしている間、マウスに付いてくる札。
 pub fn drag_tag(text: impl Into<SharedString>, cx: &App) -> Div {
     div()

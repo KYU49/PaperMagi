@@ -32,6 +32,8 @@ pub enum PdfEvent {
     Notes(AnnotationSet),
     /// PDFに書き込めなかった理由。
     Failed(SharedString),
+    /// 注釈をPDFに書き込めなかった。`refused` は、書き込めない形のPDF。
+    NotWritten { refused: bool, detail: String },
     /// メモのある注釈を押した。
     Picked,
     /// 注釈を削除しようとしている。確認してから [`PdfView::delete`] を呼ぶ。
@@ -402,11 +404,17 @@ impl PdfView {
                     Ok(Ok(None)) => {}
                     Ok(Err(Error::Pdf(e))) => {
                         this.ann.refused = true;
-                        cx.emit(PdfEvent::Failed(tr!("note.refused", detail = e)));
+                        cx.emit(PdfEvent::NotWritten {
+                            refused: true,
+                            detail: e.to_string(),
+                        });
                     }
                     Ok(Err(e)) => {
                         this.ann.dirty = true;
-                        cx.emit(PdfEvent::Failed(tr!("note.write_failed", detail = e)));
+                        cx.emit(PdfEvent::NotWritten {
+                            refused: false,
+                            detail: e.to_string(),
+                        });
                     }
                     Err(e) => cx.emit(PdfEvent::Failed(e.to_string().into())),
                 }

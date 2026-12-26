@@ -300,17 +300,27 @@ impl Workspace {
                     cx,
                 ))
             }
-            Modal::RemoveLabel { paper, label, name } => {
-                let (paper, label) = (*paper, *label);
+            Modal::RemoveLabel {
+                papers,
+                label,
+                below,
+                name,
+            } => {
+                let (papers, label, below) = (papers.clone(), *label, *below);
+                let children = below && !self.labels.descendants(label).is_empty();
                 card.child(self.confirm(
                     tr!("label.remove_title", name = name),
-                    None,
+                    children.then(|| tr!("label.remove_children")),
                     button("ok", tr!("label.remove"), Kind::Primary),
                     move |this, cx| {
                         this.change_papers(
-                            vec![paper],
+                            papers.clone(),
                             move |s, id| async move {
-                                s.library.remove_label(id, label).await.map(drop)
+                                if below {
+                                    s.library.leave_label(id, label).await.map(drop)
+                                } else {
+                                    s.library.remove_label(id, label).await.map(drop)
+                                }
                             },
                             cx,
                         );
@@ -624,6 +634,8 @@ impl Workspace {
             self.library_menu.take().is_some(),
             self.file_menu.take().is_some(),
             self.label_menu.take().is_some(),
+            self.label_sort_menu.take().is_some(),
+            self.paper_menu.take().is_some(),
         ];
         if !menu.contains(&true) {
             match &self.modal {

@@ -1,6 +1,6 @@
 // 1つの論文の書誌情報、ラベル、メモ。一覧の右の欄と、PDFの右側の両方で使う。
 
-import { useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Annotation, Author, Biblio, Paper, PartialDate } from "./api";
 import { tr } from "./i18n";
 import { Marks } from "./list";
@@ -21,7 +21,7 @@ import {
   modal,
   openPaper,
 } from "./state";
-import { Button, FieldTitle, IconButton, TextField } from "./ui";
+import { Button, FieldTitle, Icon, IconButton, TextField } from "./ui";
 
 const authorName = (a: Author) => a.literal ?? [a.family, a.given].filter(Boolean).join(" ");
 
@@ -43,15 +43,47 @@ export const AbstractTitle = ({ translated }: { translated: string | null }) => 
   <FieldTitle
     action={
       translated && (
-        <Button kind="outlined" onClick={() => (abstractOriginal.value = !abstractOriginal.value)}>
-          {abstractOriginal.value ? tr("translate.show") : tr("translate.original")}
-        </Button>
+        <IconButton
+          icon="translate"
+          on={!abstractOriginal.value}
+          tip={abstractOriginal.value ? tr("translate.show") : tr("translate.original")}
+          onClick={() => (abstractOriginal.value = !abstractOriginal.value)}
+        />
       )
     }
   >
     {tr("paper.abstract")}
   </FieldTitle>
 );
+
+/** 著者名。2行に収まらなければ、続きを畳んでおく。 */
+function Authors({ names }: { names: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  useLayoutEffect(() => {
+    // 全て出している間は、測っても分からない
+    if (open) return;
+    const el = ref.current!;
+    const measure = () => setLong(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const resized = new ResizeObserver(measure);
+    resized.observe(el);
+    return () => resized.disconnect();
+  }, [names, open]);
+  return (
+    <div class="authors">
+      <div ref={ref} class={open ? "" : "two-lines"}>
+        {names}
+      </div>
+      {long && (
+        <IconButton small aria-expanded={open} onClick={() => setOpen(!open)}>
+          <Icon small name={open ? "chevronDown" : "chevronRight"} />
+        </IconButton>
+      )}
+    </div>
+  );
+}
 
 function dateText(date: PartialDate | undefined): string {
   if (!date) return "";
@@ -133,7 +165,7 @@ export function Detail() {
       <h1>{b.title}</h1>
       {title_ja && <div class="title-ja">{title_ja}</div>}
       <Retraction {...paper} />
-      <div>{authorNames(b)}</div>
+      <Authors names={authorNames(b)} />
       <div class="muted">{journalLine(b)}</div>
       <div class="muted">{dateText(b.issued)}</div>
       <Link name="DOI" value={b.doi} base="https://doi.org/" />
@@ -150,7 +182,7 @@ export function Detail() {
                 icon="x"
                 small
                 tip={tr("label.remove")}
-                onClick={() => (modal.value = { type: "remove_label", paper: id, label: found })}
+                onClick={() => (modal.value = { type: "remove_label", papers: [id], label: found })}
               />
             </div>
           )

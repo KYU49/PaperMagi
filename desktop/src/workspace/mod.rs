@@ -43,7 +43,7 @@ use gpui_component::{
 };
 use models::Download;
 use papermagi_core::{
-    cache::{Counts, ListQuery, PaperRow, Scope, SortKey},
+    cache::{Counts, LabelSort, ListQuery, PaperRow, Scope, SortKey},
     identifiers,
     library::{
         ImportAction, ImportCandidate, KnownReference, LinkedPdf, Loading, MissingFile, OpenLink,
@@ -124,6 +124,16 @@ struct Status {
     error: bool,
     /// 「一覧」を押すと出す内容。
     problems: Option<Rc<Problems>>,
+    /// この論文を読んでいる間だけ出す。
+    paper: Option<Uuid>,
+}
+
+/// 知らせの中に入れる、論文のタイトル。
+fn shorten(title: &str) -> String {
+    match title.char_indices().nth(TITLE_IN_MESSAGE) {
+        Some((end, _)) => format!("{}…", title[..end].trim_end()),
+        None => title.to_owned(),
+    }
 }
 
 /// 取り込めなかったもの。
@@ -160,6 +170,8 @@ const SETTLE: Duration = Duration::from_secs(1);
 const SYNC_INTERVAL: Duration = Duration::from_secs(5);
 /// 開いてから最初の同期の間に、読めた論文を画面に出す間隔。
 const LOADING_INTERVAL: Duration = Duration::from_secs(1);
+/// 知らせに入れるタイトルの長さ。
+const TITLE_IN_MESSAGE: usize = 40;
 /// 並べ替えの初期状態（追加した日の新しい順）。
 const DEFAULT_SORT: (SortKey, bool) = (SortKey::AddedAt, false);
 
@@ -179,8 +191,10 @@ enum Modal {
     Problems(Rc<Problems>),
     ConfirmPurge(Vec<Uuid>),
     RemoveLabel {
-        paper: Uuid,
+        papers: Vec<Uuid>,
         label: Uuid,
+        /// 下位のラベルも外す。
+        below: bool,
         name: SharedString,
     },
     DeleteLabel(Uuid),
@@ -251,6 +265,14 @@ pub struct Workspace {
     dragged_label: Option<Uuid>,
     /// 右クリックしたラベルと、メニューを出す位置。
     label_menu: Option<(Uuid, Point<Pixels>)>,
+    /// ラベルの並べ替えのメニュー。
+    label_sort_menu: Option<Point<Pixels>>,
+    /// 一覧の論文を右クリックしたときのメニュー。選んでいる論文に効く。
+    paper_menu: Option<Point<Pixels>>,
+    /// 書誌情報の著者名が、2行に収まらないか。
+    authors_long: bool,
+    /// 著者名を全て出しているか。論文を変えたら閉じる。
+    authors_open: bool,
     sort: (SortKey, bool),
     search_all: bool,
     selected: Vec<Uuid>,
@@ -427,6 +449,10 @@ impl Workspace {
             label_naming: None,
             dragged_label: None,
             label_menu: None,
+            label_sort_menu: None,
+            paper_menu: None,
+            authors_long: false,
+            authors_open: false,
             sort: DEFAULT_SORT,
             search_all: false,
             selected: vec![],
@@ -552,6 +578,7 @@ impl Workspace {
             text: text.into(),
             error: false,
             problems: None,
+            paper: None,
         });
         self.status_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(6)).await;
@@ -570,6 +597,7 @@ impl Workspace {
             text: text.to_string().into(),
             error: true,
             problems: None,
+            paper: None,
         });
         self.status_timer = None;
         cx.notify();
@@ -1030,7 +1058,11 @@ impl Workspace {
                 })
             },
             |this, result, cx| {
+                let before = this.detail.take().map(|d| d.paper.id);
                 this.detail = result.ok();
+                if before != this.detail.as_ref().map(|d| d.paper.id) {
+                    this.authors_open = false;
+                }
                 this.show_memo(cx);
                 if let (Some(d), Some(v)) = (&this.detail, this.active_view())
                     && v.read(cx).paper_id == d.paper.id
@@ -1436,6 +1468,20 @@ impl Workspace {
                 }
             }
             PdfEvent::Failed(text) => this.fail(text, cx),
+            PdfEvent::NotWritten { refused, detail } => {
+                let id = view.read(cx).paper_id;
+                let tab = this.tabs.iter().find(|t| t.paper_id == id);
+                let title = tab.map(|t| shorten(&t.title)).unwrap_or_default();
+                let text = if *refused {
+                    tr!("note.refused", title = title, detail = detail)
+                } else {
+                    tr!("note.write_failed", title = title, detail = detail)
+                };
+                this.fail(text, cx);
+                if let Some(s) = &mut this.status {
+                    s.paper = Some(id);
+                }
+            }
             PdfEvent::Open { id, has_pdf: true } => this.open_paper(*id, None, cx),
             // PDFがなければ、一覧で書誌情報を見せる
             PdfEvent::Open { id, .. } => {
@@ -1505,6 +1551,43 @@ impl Workspace {
         );
     }
 
+    /// いくつもの論文を、それぞれのタブで開く。PDFのない論文は開かない。
+    fn open_papers(&mut self, ids: Vec<Uuid>, cx: &mut Context<Self>) {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        let (session, wanted) = (s.clone(), ids.clone());
+        self.run(
+            async move {
+                let mut found = vec![];
+                for id in ids {
+                    found.push(s.library.repository().paper(id).await?);
+                }
+                Ok::<_, papermagi_core::Error>(found)
+            },
+            move |this, result, cx| match result {
+                Ok(papers) => {
+                    if !this.shows(&session) {
+                        return;
+                    }
+                    for p in papers {
+                        let open = this.tabs.iter().any(|t| t.paper_id == p.id);
+                        if !open && p.active_files().next().is_some() {
+                            this.add_tab(session.clone(), &p, None, cx);
+                        }
+                    }
+                    let place = |id: &Uuid| this.tabs.iter().position(|t| t.paper_id == *id);
+                    match wanted.iter().find_map(place) {
+                        None => this.say(tr!("reader.no_pdf"), cx),
+                        first => this.activate_tab(first, cx),
+                    }
+                }
+                Err(e) => this.fail(e, cx),
+            },
+            cx,
+        );
+    }
+
     /// PDFを他のアプリに渡す。
     fn with_pdf_path(
         &mut self,
@@ -1556,8 +1639,17 @@ impl Workspace {
         );
     }
 
+    /// 知らせが、読んでいる論文か、全体についてのものか。
+    fn concerns_view(&self, s: &Status) -> bool {
+        let reading = self.active.and_then(|i| self.tabs.get(i));
+        s.paper.is_none() || s.paper == reading.map(|t| t.paper_id)
+    }
+
     fn activate_tab(&mut self, tab: Option<usize>, cx: &mut Context<Self>) {
         self.active = tab;
+        if self.status.as_ref().is_some_and(|s| !self.concerns_view(s)) {
+            self.status = None;
+        }
         if let Some(i) = tab {
             self.tabs[i].view.update(cx, |v, cx| v.wake(cx));
         }
@@ -1634,6 +1726,18 @@ impl Workspace {
     }
 
     // ---- 一覧の選択 ----
+
+    /// 右クリックした論文を選び、メニューを開く。選んである論文なら、選択を変えない。
+    fn open_paper_menu(&mut self, ix: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let id = self.rows[ix].id;
+        if !self.selected.contains(&id) {
+            self.selected = vec![id];
+            self.anchor = Some(ix);
+            self.load_detail(cx);
+        }
+        self.paper_menu = Some(at);
+        cx.notify();
+    }
 
     fn click_row(&mut self, ix: usize, e: &ClickEvent, cx: &mut Context<Self>) {
         let id = self.rows[ix].id;
@@ -1736,7 +1840,8 @@ impl Workspace {
     }
 
     fn render_message(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let (text, error, problems) = match &self.status {
+        let status = self.status.as_ref().filter(|s| self.concerns_view(s));
+        let (text, error, problems) = match status {
             Some(s) => (s.text.clone(), s.error, s.problems.clone()),
             None if self.busy > 0 && self.session.is_none() && !self.opening => {
                 (tr!("common.working"), false, None)
@@ -1920,6 +2025,8 @@ impl Render for Workspace {
             .children(self.render_library_menu(cx))
             .children(self.render_file_menu(cx))
             .children(self.render_label_menu(cx))
+            .children(self.render_label_sort_menu(cx))
+            .children(self.render_paper_menu(cx))
             .children(
                 self.modal
                     .as_ref()

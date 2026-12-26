@@ -19,9 +19,8 @@ import {
   type TranslationText,
 } from "../api";
 import { save, stored } from "../config";
-import { tr } from "../i18n";
 import { COLORS, HIGHLIGHTS } from "../icons";
-import { copy, detail, fail, modal, reason, side, spread } from "../state";
+import { copy, detail, fail, failReading, modal, reason, side, spread } from "../state";
 import {
   boxesOf,
   columnsOf,
@@ -818,14 +817,14 @@ export class Reader {
         if (!r) return;
         if ("refused" in r) {
           this.refused = true;
-          return fail(tr("note.refused", { detail: r.refused }));
+          return failReading(this, "note.refused", r.refused);
         }
         if (generation !== this.generation) return void run("close_pdf", { doc: r.doc });
         this.accept(r);
       } catch (e) {
         // 書き込めなくても、JSONには残っている。次に開いたときに書き込む
         this.dirty = true;
-        if (reopen) fail(tr("note.write_failed", { detail: reason(e) }));
+        if (reopen) failReading(this, "note.write_failed", reason(e));
       }
     };
     this.writing = work();

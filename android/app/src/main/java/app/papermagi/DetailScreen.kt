@@ -78,6 +78,25 @@ fun DetailScreen(id: String) {
     }
 }
 
+/** 著者名。2行に収まらなければ、続きを畳んでおく。 */
+@Composable
+private fun Authors(id: String, names: String) {
+    var open by remember(id) { mutableStateOf(false) }
+    var long by remember(id) { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp).clickable(long) { open = !open },
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        Text(
+            names, Modifier.weight(1f),
+            maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+            // 全て出している間は、測っても分からない
+            onTextLayout = { if (!open) long = it.hasVisualOverflow },
+        )
+        if (long) Pic(if (open) R.drawable.ic_chevron_up else R.drawable.ic_chevron_down, tint = Muted, size = 20.dp)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Body(p: Paper) {
@@ -90,7 +109,7 @@ private fun Body(p: Paper) {
         if (r.doi == null) Text(text, Modifier.padding(vertical = 4.dp), color = Danger)
         else Link(text, Danger) { context.show("https://doi.org/${r.doi}") }
     }
-    Text(p.authors, Modifier.padding(top = 8.dp))
+    Authors(p.id, p.authors)
     val rest = listOf(p.journal, p.issued).filter { it.isNotBlank() }
     if (rest.isNotEmpty()) Text(rest.joinToString("  "), color = Muted)
     p.doi?.let { Link("DOI $it") { context.show("https://doi.org/$it") } }
@@ -273,7 +292,7 @@ fun Abstract(source: String, translated: String?) {
     var original by remember { mutableStateOf(Prefs.abstractOriginal) }
     if (translated == null) FieldTitle(tr("paper.abstract"))
     else FieldTitle(tr("paper.abstract")) {
-        Sub(tr(if (original) "translate.show" else "translate.original")) {
+        PicButton(R.drawable.ic_translate, tr(if (original) "translate.show" else "translate.original"), on = !original, tint = Muted) {
             original = !original
             Prefs.abstractOriginal = original
         }

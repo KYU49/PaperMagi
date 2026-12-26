@@ -109,7 +109,8 @@ const Tabs = () => (
 );
 
 function Status() {
-  const s = status.value;
+  const now = status.value;
+  const s = now?.reader && now.reader !== active.value ? null : now;
   if (signedOut.value && folder.value?.type === "drive" && !modal.value) {
     return (
       <div class="status">

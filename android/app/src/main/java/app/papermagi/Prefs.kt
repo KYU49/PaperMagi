@@ -47,6 +47,16 @@ object Prefs {
         get() = saved.getBoolean("abstract_original", false)
         set(v) = saved.edit { putBoolean("abstract_original", v) }
 
+    /** 左の欄の「すべて」の下を閉じているか。 */
+    var scopesClosed
+        get() = saved.getBoolean("scopes_closed", false)
+        set(v) = saved.edit { putBoolean("scopes_closed", v) }
+
+    /** ラベルの並び順。値は `core/src/cache.rs` の `LabelSort`。 */
+    var labelSort
+        get() = text("label_sort") ?: "manual"
+        set(v) = put("label_sort", v)
+
     /** 左の欄で閉じているラベル。 */
     var closedLabels: Set<String>
         get() = saved.getStringSet("closed_labels", null).orEmpty().toSet()

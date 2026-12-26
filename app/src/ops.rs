@@ -7,7 +7,7 @@ use crate::{App, Doc, page_size};
 use papermagi_core::{
     Error, Result,
     annotations::{self, Reconciled},
-    cache::{ListQuery, SortKey},
+    cache::{LabelSort, ListQuery, SortKey},
     citation::{self, ExportFormat},
     filename,
     form::Form,
@@ -15,7 +15,8 @@ use papermagi_core::{
     library::{ImportAction, SyncReport},
     metadata,
     model::{
-        Annotation, AnnotationKind, AnnotationSet, Biblio, FileRole, LabelSet, Mark, MarkSet, now,
+        Annotation, AnnotationKind, AnnotationSet, Biblio, FileRole, Label, LabelSet, Mark,
+        MarkSet, now,
     },
     pdf::sha256_hex,
     references,
@@ -48,7 +49,10 @@ pub enum Op {
     /// 同期フォルダのID。
     LibraryId,
     /// 件数、ラベル、マーク。
-    State,
+    State {
+        #[serde(default)]
+        label_sort: LabelSort,
+    },
     List(ListQuery),
     Paper {
         id: Uuid,
@@ -73,6 +77,11 @@ pub enum Op {
     },
     RemoveLabel {
         id: Uuid,
+        label: Uuid,
+    },
+    /// 下位のラベルも外す。
+    LeaveLabel {
+        ids: Vec<Uuid>,
         label: Uuid,
     },
     Trash {
@@ -312,12 +321,20 @@ fn mark_name(m: &Mark) -> String {
 }
 
 /// 上から順に並べたラベル。
-fn flatten(set: &LabelSet, parent: Option<Uuid>, depth: usize, out: &mut Vec<Value>) {
+fn flatten(
+    set: &LabelSet,
+    order: &dyn Fn(&mut [&Label]),
+    parent: Option<Uuid>,
+    depth: usize,
+    out: &mut Vec<Value>,
+) {
     // 別々の端末での編集が重なって循環しても止まるようにする
     if depth > 20 {
         return;
     }
-    for l in set.children(parent) {
+    let mut children = set.children(parent);
+    order(&mut children);
+    for l in children {
         out.push(json!({
             "id": l.id,
             "name": l.name,
@@ -326,7 +343,7 @@ fn flatten(set: &LabelSet, parent: Option<Uuid>, depth: usize, out: &mut Vec<Val
             "path": set.path(l.id),
             "descendants": set.descendants(l.id),
         }));
-        flatten(set, Some(l.id), depth + 1, out);
+        flatten(set, order, Some(l.id), depth + 1, out);
     }
 }
 
@@ -353,17 +370,19 @@ impl App {
             }
             Op::Loading => json!(lib.loading()),
             Op::LibraryId => json!(lib.repository().open_library().await?.library_id),
-            Op::State => {
+            Op::State { label_sort } => {
                 let labels = lib.repository().labels().await?;
                 let marks: MarkSet = lib.repository().marks().await?;
+                let counts = lib.counts()?;
+                let order = |l: &mut [&Label]| counts.sort_labels(l, label_sort);
                 let mut tree = vec![];
-                flatten(&labels, None, 0, &mut tree);
+                flatten(&labels, &order, None, 0, &mut tree);
                 let mark = |m: &Mark| {
                     let name = mark_name(m);
                     json!({ "id": m.id, "name": name, "shape": m.shape, "color": m.color })
                 };
                 json!({
-                    "counts": lib.counts()?,
+                    "counts": counts,
                     "labels": tree,
                     "marks": marks.active().into_iter().map(mark).collect::<Vec<_>>(),
                 })
@@ -414,6 +433,12 @@ impl App {
             }
             Op::RemoveLabel { id, label } => {
                 lib.remove_label(id, label).await?;
+                Value::Null
+            }
+            Op::LeaveLabel { ids, label } => {
+                for id in ids {
+                    lib.leave_label(id, label).await?;
+                }
                 Value::Null
             }
             Op::Trash { ids } => {

@@ -156,7 +156,7 @@ data class Spot(val page: Int, val x: Float, val y: Float)
 
 enum class Tool { Read, Area, Pin }
 
-class Reader(val paper: String, val file: PaperFile) {
+class Reader(val paper: String, val title: String, val file: PaperFile) {
     private val scope get() = Store.scope
 
     var pdf by mutableStateOf<OpenedPdf?>(null)
@@ -816,7 +816,7 @@ class Reader(val paper: String, val file: PaperFile) {
                     ?: return@launch
                 r.text("refused")?.let {
                     refused = true
-                    return@launch Store.fail(tr("note.refused", "detail" to it))
+                    return@launch Store.fail(this@Reader, "note.refused", it)
                 }
                 val o = OpenedPdf(r)
                 if (closed) release(o) else accept(o)
@@ -825,7 +825,7 @@ class Reader(val paper: String, val file: PaperFile) {
             } catch (e: Exception) {
                 // 書き込めなくても、JSONには残っている。次に開いたときに書き込む
                 dirty = true
-                if (reopen) Store.fail(tr("note.write_failed", "detail" to reason(e)))
+                if (reopen) Store.fail(this@Reader, "note.write_failed", reason(e))
             }
         }
         writing = work

@@ -63,7 +63,27 @@ pub(crate) struct Abstract {
     /// 翻訳や、原文との切り替えのボタン。日本語の抄録では `None`。
     pub action: Option<SharedString>,
     pub translated: bool,
+    /// 訳文を出しているか。
+    pub shown: bool,
     pub waiting: bool,
+}
+
+impl Abstract {
+    /// 見出しの右端に置く、訳文と原文を切り替えるボタン。
+    pub fn button(
+        &self,
+        id: &'static str,
+        cx: &App,
+        click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Option<Stateful<Div>> {
+        let label = self.action.clone()?;
+        Some(if self.waiting {
+            let muted = cx.theme().muted_foreground;
+            div().id(id).text_xs().text_color(muted).child(label)
+        } else {
+            ui::toggle_button(id, "languages", self.shown, label, cx).on_click(click)
+        })
+    }
 }
 
 type Queue = Arc<Mutex<VecDeque<Job>>>;
@@ -480,6 +500,7 @@ impl Workspace {
                 .unwrap_or_else(|| source.to_owned().into()),
             action,
             translated,
+            shown: translated && !original,
             waiting,
         }
     }

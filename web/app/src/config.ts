@@ -1,6 +1,6 @@
 // このブラウザだけの設定。同期フォルダには入れない。
 
-import type { Id, Scope } from "./api";
+import type { Id, LabelSort, Scope } from "./api";
 import { store } from "./idb";
 
 const KEY = "papermagi";
@@ -60,9 +60,11 @@ export interface Config {
   sidebarWidth?: number;
   detailWidth?: number;
   /** 左の欄で閉じているもの。 */
+  scopesClosed?: boolean;
   marksClosed?: boolean;
   labelsClosed?: boolean;
   collapsed?: string[];
+  labelSort?: LabelSort;
   /** 題名の訳文があれば、一覧に出す。 */
   titlesTranslated?: boolean;
   /** 抄録の訳文があっても、原文を出す。 */

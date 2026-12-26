@@ -14,6 +14,7 @@ import {
   type Id,
   type Imported,
   type Label,
+  type LabelSort,
   type Mark,
   type OpenLink,
   type Ops,
@@ -55,6 +56,10 @@ const RETRACTION_INTERVAL = 1500;
 const CRASH_INTERVAL = 20_000;
 /** 成功の知らせを出しておく時間（ミリ秒）。 */
 const STATUS_TIME = 6_000;
+/** 知らせに入れるタイトルの長さ。 */
+const TITLE_IN_MESSAGE = 40;
+/** まとめて開ける論文の数。間違えて全ての論文を選んだまま開かないようにする。 */
+export const MAX_OPEN = 50;
 
 export interface Sort {
   key: SortKey;
@@ -74,7 +79,8 @@ export type Modal =
   | { type: "problems"; list: string[] }
   | { type: "merge"; ids: Id[] }
   | { type: "purge"; ids: Id[] }
-  | { type: "remove_label"; paper: Id; label: Label }
+  /** `below` なら、下位のラベルも外す。 */
+  | { type: "remove_label"; papers: Id[]; label: Label; below?: boolean }
   | { type: "delete_label"; label: Label }
   | { type: "trash_file"; paper: Id; file: PaperFile }
   | { type: "trash_attachment"; paper: Id; file: Attachment }
@@ -90,6 +96,9 @@ export type Modal =
 export type Menu = { x: number; y: number } & (
   | { type: "marks"; ids: Id[] }
   | { type: "label"; label: Label }
+  | { type: "label_sort" }
+  /** 選んでいる論文。 */
+  | { type: "papers" }
   | { type: "file"; paper: Id; file: PaperFile }
   | { type: "attachment"; paper: Id; file: Attachment }
   | { type: "import" }
@@ -137,6 +146,7 @@ const NO_COUNTS: Counts = {
 };
 export const counts = signal<Counts>(NO_COUNTS);
 export const labels = signal<Label[]>([]);
+export const labelSort = signal<LabelSort>(stored.labelSort ?? "manual");
 export const marks = signal<Mark[]>([]);
 
 export const scope = signal<Scope>({ type: "all" });
@@ -170,6 +180,8 @@ export const status = signal<{
   error: boolean;
   /** 取り込めなかったもの。一覧で出す。 */
   problems?: string[];
+  /** この論文を読んでいる間だけ出す。 */
+  reader?: Reader;
 } | null>(null);
 
 export const searching = computed(() => search.value.trim() !== "");
@@ -233,6 +245,14 @@ export const reason = (e: unknown) => (e instanceof Error ? e.message : String(e
 export function fail(e: unknown) {
   clearTimeout(statusTimer);
   status.value = { text: reason(e), error: true };
+}
+
+/** 読んでいる論文についての失敗。離れたら消す。 */
+export function failReading(reader: Reader, key: string, detail: string) {
+  const title = reader.title.value;
+  const short = title.length > TITLE_IN_MESSAGE ? `${title.slice(0, TITLE_IN_MESSAGE).trimEnd()}…` : title;
+  clearTimeout(statusTimer);
+  status.value = { text: tr(key, { title: short, detail }), error: true, reader };
 }
 
 /** 失敗したら知らせる。成功したら `true`。 */
@@ -525,7 +545,7 @@ whenChanged(syncIfVisible);
 document.addEventListener("visibilitychange", syncIfVisible);
 
 export async function refreshState() {
-  const s = await run("state", {});
+  const s = await run("state", { label_sort: labelSort.value });
   batch(() => {
     counts.value = s.counts;
     labels.value = s.labels;
@@ -626,6 +646,23 @@ export function clickRow(row: Row, e: MouseEvent) {
   void loadDetail();
 }
 
+/** 右クリックした論文を選び、メニューを開く。選んである論文なら、選択を変えない。 */
+export function openPaperMenu(row: Row, e: MouseEvent) {
+  e.preventDefault();
+  if (!selected.value.includes(row.id)) {
+    selected.value = [row.id];
+    anchor = row.id;
+    void loadDetail();
+  }
+  menu.value = { type: "papers", x: e.clientX, y: e.clientY };
+}
+
+export function sortLabels(sort: LabelSort) {
+  labelSort.value = sort;
+  save({ labelSort: sort });
+  void attempt(refreshState);
+}
+
 /** 一覧で1つの論文を選ぶ。 */
 export function showInList(id: Id) {
   selectScope({ type: "all" });
@@ -636,6 +673,12 @@ export function showInList(id: Id) {
 export async function toTrash(ids: Id[]) {
   selected.value = [];
   await change("trash", { ids });
+}
+
+export async function restoreSelected() {
+  const ids = selected.value;
+  selected.value = [];
+  await change("restore", { ids });
 }
 
 // ---- 撤回の確認と、公開版のPDF ----
@@ -740,6 +783,8 @@ export function activate(reader: Reader | null) {
   if (active.value === reader) return;
   reader?.wake();
   active.value = reader;
+  const about = status.value?.reader;
+  if (about && about !== reader) status.value = null;
   void loadDetail();
 }
 
@@ -758,6 +803,24 @@ export async function openPaper(id: Id, file?: Id) {
     const reader = new Reader(paper, activeFiles(paper), file);
     tabs.value = [...tabs.value, reader];
     activate(reader);
+  });
+}
+
+/** いくつもの論文を、それぞれのタブで開く。PDFのない論文は開かない。 */
+export async function openPapers(ids: Id[]) {
+  await attempt(async () => {
+    const opened = folder.value;
+    const found = await Promise.all(ids.map((id) => run("paper", { id })));
+    if (folder.value !== opened) return;
+    const isOpen = (id: Id) => tabs.value.some((t) => t.paper === id);
+    const readers = found
+      .map((d) => d.paper)
+      .filter((p) => !isOpen(p.id) && activeFiles(p).length > 0)
+      .map((p) => new Reader(p, activeFiles(p)));
+    tabs.value = [...tabs.value, ...readers];
+    const first = ids.map((id) => tabs.value.find((t) => t.paper === id)).find(Boolean);
+    if (first) activate(first);
+    else say(tr("reader.no_pdf"));
   });
 }
 

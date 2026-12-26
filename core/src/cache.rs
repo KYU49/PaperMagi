@@ -150,7 +150,50 @@ pub struct Counts {
     pub trash: usize,
     /// 子孫のラベルが付いた論文も含む。1件もないラベルは入らない。
     pub labels: HashMap<Uuid, usize>,
+    /// ラベルの並べ替えに使う日時。`labels` と同じ論文から求める。
+    #[serde(skip)]
+    pub label_dates: HashMap<Uuid, LabelDates>,
     pub marks: HashMap<Uuid, usize>,
+}
+
+/// ラベルが付いた論文のうち、一番新しい日時。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LabelDates {
+    pub read: Option<String>,
+    pub edited: String,
+    pub added: String,
+}
+
+/// 左の欄でのラベルの並び順。日時は新しい順。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelSort {
+    /// 利用者が並べた順。
+    #[default]
+    Manual,
+    Name,
+    LastRead,
+    LastEdited,
+    LastAdded,
+}
+
+impl Counts {
+    /// `labels` を並べ替える。日時が同じか、分からなければ、元の順のままにする。
+    pub fn sort_labels(&self, labels: &mut [&Label], sort: LabelSort) {
+        let date = |l: &Label| {
+            let d = self.label_dates.get(&l.id)?;
+            match sort {
+                LabelSort::LastRead => d.read.as_deref(),
+                LabelSort::LastEdited => Some(d.edited.as_str()),
+                _ => Some(d.added.as_str()),
+            }
+        };
+        match sort {
+            LabelSort::Manual => {}
+            LabelSort::Name => labels.sort_by_cached_key(|l| l.name.to_lowercase()),
+            _ => labels.sort_by(|a, b| date(b).cmp(&date(a))),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -840,6 +883,31 @@ impl Cache {
                 .query_row(&sql, params_from_iter(args), |r| r.get(0))?;
             Ok(n as usize)
         };
+        // UNIONは同じ組を2度たどらないので、ラベルの親子が循環していても止まる
+        let mut s = self.db.prepare_cached(
+            "WITH RECURSIVE t(top, id) AS (
+               SELECT id, id FROM labels
+               UNION SELECT t.top, l.id FROM labels l JOIN t ON l.parent_id = t.id)
+             SELECT t.top, count(DISTINCT x.paper_id),
+               max(p.last_read_at), max(p.updated_at), max(p.added_at) FROM t
+             JOIN paper_labels x ON x.label_id = t.id JOIN papers p ON p.id = x.paper_id
+             WHERE p.deleted_at IS NULL GROUP BY t.top",
+        )?;
+        let (mut labels, mut label_dates) = (HashMap::new(), HashMap::new());
+        let mut rows = s.query([])?;
+        while let Some(r) = rows.next()? {
+            let id = parse_id(&r.get::<_, String>(0)?)?;
+            labels.insert(id, r.get::<_, i64>(1)? as usize);
+            let (read, edited, added) = (r.get(2)?, r.get(3)?, r.get(4)?);
+            label_dates.insert(
+                id,
+                LabelDates {
+                    read,
+                    edited,
+                    added,
+                },
+            );
+        }
         let grouped = |sql: &str| -> Result<HashMap<Uuid, usize>> {
             let mut s = self.db.prepare_cached(sql)?;
             let rows = s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
@@ -859,15 +927,8 @@ impl Cache {
             retracted: count(Scope::Retracted)?,
             duplicates: self.duplicate_groups()?.iter().map(|g| g.ids.len()).sum(),
             trash: count(Scope::Trash)?,
-            // UNIONは同じ組を2度たどらないので、ラベルの親子が循環していても止まる
-            labels: grouped(
-                "WITH RECURSIVE t(top, id) AS (
-                   SELECT id, id FROM labels
-                   UNION SELECT t.top, l.id FROM labels l JOIN t ON l.parent_id = t.id)
-                 SELECT t.top, count(DISTINCT x.paper_id) FROM t
-                 JOIN paper_labels x ON x.label_id = t.id JOIN papers p ON p.id = x.paper_id
-                 WHERE p.deleted_at IS NULL GROUP BY t.top",
-            )?,
+            labels,
+            label_dates,
             marks: grouped(
                 "SELECT x.mark_id, count(*) FROM paper_marks x JOIN papers p ON p.id = x.paper_id
                  WHERE p.deleted_at IS NULL GROUP BY x.mark_id",

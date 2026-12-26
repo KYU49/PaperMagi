@@ -71,8 +71,16 @@ sealed interface Popup {
     data class NameLabel(val label: Label?, val parent: String?) : Popup
 }
 
-/** `problems` は取り込めなかったもの。一覧で出す。 */
-data class Status(val text: String, val error: Boolean, val problems: List<String> = emptyList())
+/** `problems` は取り込めなかったもの。一覧で出す。`reader` があれば、そのPDFを読んでいる間だけ出す。 */
+data class Status(
+    val text: String,
+    val error: Boolean,
+    val problems: List<String> = emptyList(),
+    val reader: Reader? = null,
+)
+
+/** 知らせに入れるタイトルの長さ。 */
+private const val TITLE_IN_MESSAGE = 40
 
 data class Sort(val key: String, val ascending: Boolean)
 
@@ -154,6 +162,13 @@ object Store {
         status = Status(text, true, problems)
     }
 
+    /** 読んでいる論文についての失敗。離れたら消す。 */
+    fun fail(reader: Reader, key: String, detail: String) {
+        val title = reader.title.run { if (length > TITLE_IN_MESSAGE) take(TITLE_IN_MESSAGE).trimEnd() + "…" else this }
+        hiding?.cancel()
+        status = Status(tr(key, "title" to title, "detail" to detail), true, reader = reader)
+    }
+
     /** ログインが切れていたら、画面の上に出す。 */
     fun noticeSignedOut() {
         if (core?.signedOut() == true) signedOut = true
@@ -191,10 +206,13 @@ object Store {
     fun back() {
         if (screens.size == 1) return
         when (val s = screens.removeAt(screens.lastIndex)) {
-            is Screen.Pdf -> scope.launch {
-                s.reader.close()
-                // 開いた日や注釈が変わっている
-                reload()
+            is Screen.Pdf -> {
+                if (status?.reader === s.reader) status = null
+                scope.launch {
+                    s.reader.close()
+                    // 開いた日や注釈が変わっている
+                    reload()
+                }
             }
             is Screen.Detail -> detail = null
             else -> {}
@@ -351,7 +369,7 @@ object Store {
     }
 
     suspend fun refreshState() {
-        val s = run("state") as JSONObject
+        val s = run("state", "label_sort" to Prefs.labelSort) as JSONObject
         counts = s.getJSONObject("counts")
         labels = s.getJSONArray("labels").map(::Label)
         marks = s.getJSONArray("marks").map(::Mark)
@@ -436,7 +454,7 @@ object Store {
         launch { loadDetail(id) }
     }
 
-    fun openPdf(paper: Paper, file: PaperFile) = open(Screen.Pdf(Reader(paper.id, file)))
+    fun openPdf(paper: Paper, file: PaperFile) = open(Screen.Pdf(Reader(paper.id, paper.title, file)))
 
     fun toTrash(ids: List<String>) {
         selected = emptySet()

@@ -1,6 +1,10 @@
 //! この端末だけの設定（同期しない）。
 
-use papermagi_core::{cache::Scope, chat, paths, storage::drive::DriveFolder};
+use papermagi_core::{
+    cache::{LabelSort, Scope},
+    chat, paths,
+    storage::drive::DriveFolder,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{collections::HashSet, path::PathBuf};
 use uuid::Uuid;
@@ -142,9 +146,11 @@ pub struct Config {
     /// 左右の欄の幅。
     pub sidebar_width: Option<f32>,
     pub detail_width: Option<f32>,
-    /// 左の欄の「マーク」「ラベル」を畳んでいるか。
+    /// 左の欄の「すべて」の下、「マーク」「ラベル」を畳んでいるか。
+    pub scopes_closed: bool,
     pub marks_closed: bool,
     pub labels_closed: bool,
+    pub label_sort: LabelSort,
     /// 左の欄で畳んでいるラベル。
     pub collapsed: HashSet<Uuid>,
     /// 論文リストの題名を、訳文で表示する。

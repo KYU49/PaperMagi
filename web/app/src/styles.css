@@ -450,7 +450,7 @@ textarea {
   min-width: 140px;
 }
 
-.menu:has(.mark-item) {
+.menu:has(.check-item) {
   min-width: 196px;
 }
 
@@ -460,7 +460,7 @@ textarea {
   border-top: 1px solid var(--line);
 }
 
-.mark-item {
+.check-item {
   gap: 10px;
 }
 
@@ -831,10 +831,6 @@ main {
   background: var(--panel);
 }
 
-.list-toolbar .titles {
-  margin-right: 8px;
-}
-
 .list-search {
   flex: 0 1 300px;
   min-width: 140px;
@@ -1014,6 +1010,20 @@ main {
   padding-bottom: 8px;
   font-size: 19px;
   line-height: 1.4;
+}
+
+.authors {
+  display: flex;
+  align-items: flex-start;
+}
+
+.authors > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.authors .two-lines {
+  line-height: inherit;
 }
 
 .title-ja {

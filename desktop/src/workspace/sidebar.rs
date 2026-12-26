@@ -184,6 +184,26 @@ impl Workspace {
         );
     }
 
+    /// 行の先頭に置く、下にあるものを畳む矢印。
+    fn toggle(
+        &self,
+        open: bool,
+        f: impl Fn(&mut Config) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        ui::symbol_button("toggle", tr!("label.toggle"), cx)
+            .size(px(20.))
+            .min_w(px(20.))
+            .child(ui::arrow(open, cx))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                f(&mut this.config);
+                this.config.save();
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
     fn scope_item(
         &self,
         name: SharedString,
@@ -192,7 +212,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let selected = self.is_browsing(scope);
-        ui::nav_row(name.clone(), 0, None, name, Some(count), selected, cx)
+        let toggle = (scope == Scope::All).then(|| {
+            let open = !self.config.scopes_closed;
+            self.toggle(open, |c| c.scopes_closed ^= true, cx)
+        });
+        ui::nav_row(name.clone(), 0, toggle, name, Some(count), selected, cx)
             .on_click(cx.listener(move |this, _, _, cx| this.select_scope(scope, cx)))
     }
 
@@ -240,7 +264,9 @@ impl Workspace {
             return;
         }
         out.extend(self.label_input_row(Naming::New(parent), depth, cx));
-        let children = self.labels.children(parent);
+        let mut children = self.labels.children(parent);
+        let sort = self.config.label_sort;
+        self.counts.sort_labels(&mut children, sort);
         for (i, l) in children.iter().enumerate() {
             let id = l.id;
             let has_children = !self.labels.children(Some(id)).is_empty();
@@ -250,19 +276,12 @@ impl Workspace {
             let path = self.labels.path(id).unwrap_or_default();
             let drop = cx.theme().drop_target;
             let toggle = has_children.then(|| {
-                ui::symbol_button("toggle", tr!("label.toggle"), cx)
-                    .size(px(20.))
-                    .min_w(px(20.))
-                    .child(ui::arrow(open, cx))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.config.collapsed.remove(&id) {
-                            this.config.collapsed.insert(id);
-                        }
-                        this.config.save();
-                        cx.stop_propagation();
-                        cx.notify();
-                    }))
-                    .into_any_element()
+                let flip = move |c: &mut Config| {
+                    if !c.collapsed.remove(&id) {
+                        c.collapsed.insert(id);
+                    }
+                };
+                self.toggle(open, flip, cx)
             });
             // 自分や、自分の下には移せない
             let target = self
@@ -270,7 +289,8 @@ impl Workspace {
                 .filter(|d| *d != id && !self.labels.descendants(*d).contains(&id));
             // 開いているラベルのすぐ下は、その子の場所になる
             let below = (!(has_children && open)).then(|| children.get(i + 1).map(|n| n.id));
-            let gaps = target.map(|_| {
+            // 自動で並べているときは、間に落とせない
+            let gaps = target.filter(|_| sort == LabelSort::Manual).map(|_| {
                 let above = self.label_gap("above", parent, Some(id), cx).top_0();
                 let below = below.map(|b| self.label_gap("below", parent, b, cx).bottom_0());
                 [Some(above), below].into_iter().flatten()
@@ -371,6 +391,49 @@ impl Workspace {
             }))
     }
 
+    fn label_sort_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        // 開いているメニューに重ねない
+        let tip = match self.label_sort_menu {
+            Some(_) => SharedString::default(),
+            None => tr!("label.sort"),
+        };
+        icon_button("sort-labels", "arrow-up-down", None, tip, cx)
+            .size(px(20.))
+            .min_w(px(20.))
+            .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.label_sort_menu = Some(e.position());
+                cx.notify();
+            }))
+    }
+
+    pub(super) fn render_label_sort_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let at = self.label_sort_menu?;
+        let mut menu = ui::popup(cx).min_w(px(180.));
+        for (id, name, sort) in [
+            ("name", tr!("label.sort_name"), LabelSort::Name),
+            ("read", tr!("label.sort_read"), LabelSort::LastRead),
+            ("edited", tr!("label.sort_edited"), LabelSort::LastEdited),
+            ("added", tr!("label.sort_added"), LabelSort::LastAdded),
+            ("manual", tr!("label.sort_manual"), LabelSort::Manual),
+        ] {
+            let on = self.config.label_sort == sort;
+            menu = menu.child(ui::check_item(id, None, name, on, cx).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.label_sort_menu = None;
+                    this.config.label_sort = sort;
+                    this.config.save();
+                    cx.notify();
+                },
+            )));
+        }
+        let menu = menu.on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            this.label_sort_menu = None;
+            cx.notify();
+        }));
+        Some(ui::menu_at(at, menu))
+    }
+
     /// ラベルを右クリックしたときのメニュー。
     pub(super) fn render_label_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, at) = self.label_menu?;
@@ -447,7 +510,9 @@ impl Workspace {
         ] {
             // ないことが多いので、あるときだけ出す
             let rare = [Scope::Retracted, Scope::Duplicates].contains(&scope);
-            if rare && count == 0 && self.scope != scope {
+            let folded = self.config.scopes_closed && scope != Scope::All;
+            // 開いているものは、畳んでも残す
+            if (folded || rare && count == 0) && self.scope != scope {
                 continue;
             }
             items.push(self.scope_item(name, count, scope, cx));
@@ -470,7 +535,8 @@ impl Workspace {
         if let Some(row) = items.pop() {
             let drop = cx.theme().drop_target;
             items.push(
-                row.child(self.add_label_button(None, cx).mr(px(-6.)))
+                row.child(self.label_sort_button(cx))
+                    .child(self.add_label_button(None, cx).mr(px(-6.)))
                     // 見出しに落とすと、一番上の階層の最後に移す
                     .drag_over::<DraggedLabel>(move |s, _, _, _| s.bg(drop))
                     .on_drop(cx.listener(|this, d: &DraggedLabel, _, cx| {

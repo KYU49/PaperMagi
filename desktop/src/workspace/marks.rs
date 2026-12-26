@@ -81,7 +81,6 @@ impl Workspace {
 
     pub(super) fn render_mark_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (ids, at) = self.mark_menu.clone()?;
-        let foreground = cx.theme().foreground;
         // 複数の論文を選んでいるときは、全部に付いている場合だけチェックを出す
         let all = |f: &dyn Fn(&[Uuid], bool) -> bool| {
             ids.iter().all(|id| {
@@ -89,22 +88,14 @@ impl Workspace {
                 f(marks, later)
             })
         };
-        let item = |id: SharedString, symbol: Svg, name: SharedString, on: bool, cx: &App| {
-            ui::choice_row(id, false, cx)
-                .gap(px(10.))
-                .px_2()
-                .child(symbol)
-                .child(div().flex_1().child(name))
-                .when(on, |d| d.child(ui::icon("check", foreground).size(px(14.))))
-        };
         let mut menu = ui::popup(cx).min_w(px(196.)).flex().flex_col();
         for m in self.marks.active() {
             let (mark, ids) = (m.id, ids.clone());
             let on = all(&|marks, _| marks.contains(&mark));
             menu = menu.child(
-                item(
-                    mark.to_string().into(),
-                    ui::mark_icon(Some((&m.shape, &m.color)), cx),
+                ui::check_item(
+                    SharedString::from(mark.to_string()),
+                    Some(ui::mark_icon(Some((&m.shape, &m.color)), cx)),
                     locale::mark_name(m),
                     on,
                     cx,
@@ -118,9 +109,9 @@ impl Workspace {
         let menu = menu
             .child(ui::divider(cx))
             .child(
-                item(
-                    "read-later".into(),
-                    ui::icon("bookmark", foreground).size(px(14.)),
+                ui::check_item(
+                    "read-later",
+                    Some(ui::icon("bookmark", cx.theme().foreground).size(px(14.))),
                     tr!("scope.read_later"),
                     later,
                     cx,

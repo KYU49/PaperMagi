@@ -30,6 +30,9 @@ export type SortKey =
   | "last_read_at"
   | "relevance";
 
+/** 左の欄でのラベルの並び順。日時は新しい順。 */
+export type LabelSort = "manual" | "name" | "last_read" | "last_edited" | "last_added";
+
 export interface ListQuery {
   scope: Scope;
   search: string;
@@ -340,7 +343,7 @@ export interface Ops {
   sync: [{}, { changed: boolean; error: string | null }];
   loading: [{}, Progress | null];
   library_id: [{}, Id];
-  state: [{}, { counts: Counts; labels: Label[]; marks: Mark[] }];
+  state: [{ label_sort: LabelSort }, { counts: Counts; labels: Label[]; marks: Mark[] }];
   list: [ListQuery, Row[]];
   paper: [{ id: Id }, PaperDetail];
   set_mark: [{ ids: Id[]; mark: Id; on: boolean }, null];
@@ -348,6 +351,8 @@ export interface Ops {
   set_memo: [{ id: Id; text: string }, null];
   add_label: [{ ids: Id[]; path: string }, null];
   remove_label: [{ id: Id; label: Id }, null];
+  /** 下位のラベルも外す。 */
+  leave_label: [{ ids: Id[]; label: Id }, null];
   trash: [{ ids: Id[] }, null];
   restore: [{ ids: Id[] }, null];
   purge: [{ ids: Id[] }, null];

@@ -113,9 +113,14 @@ export function Modals() {
       return (
         <Confirm
           title={tr("label.remove_title", { name: m.label.path.replaceAll("/", " / ") })}
+          body={m.below && m.label.descendants.length > 0 && tr("label.remove_children")}
           ok={tr("label.remove")}
           close={close}
-          run={() => void change("remove_label", { id: m.paper, label: m.label.id })}
+          run={() =>
+            void (m.below
+              ? change("leave_label", { ids: m.papers, label: m.label.id })
+              : change("remove_label", { id: m.papers[0], label: m.label.id }))
+          }
         />
       );
     case "delete_label": {

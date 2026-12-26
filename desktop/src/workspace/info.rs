@@ -2,7 +2,7 @@
 
 use super::*;
 use gpui_component::{
-    Disableable, Sizable,
+    Sizable,
     input::{Input, Textarea},
     scroll::ScrollableElement,
 };
@@ -47,6 +47,61 @@ impl Workspace {
             .overflow_y_scrollbar()
             // 論文ごとに、先頭から表示する
             .id(SharedString::from(format!("detail-{id:?}")))
+    }
+
+    /// 著者名。2行に収まらなければ、続きを畳んでおく。
+    fn render_authors(&self, names: SharedString, cx: &mut Context<Self>) -> Div {
+        let this = cx.weak_entity();
+        // 全て出したときの高さを、見えないところで測る
+        let measure = canvas(
+            move |bounds, window, cx| {
+                let long = bounds.size.height > window.line_height() * 2.5;
+                cx.defer(move |cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.authors_long != long {
+                            this.authors_long = long;
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+            |_, _, _, _| {},
+        );
+        let whole = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .invisible()
+            .child(names.clone())
+            .child(measure.absolute().top_0().left_0().size_full());
+        let open = self.authors_open;
+        let text = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .when(!open, |d| d.line_clamp(2).text_ellipsis())
+                    .child(names),
+            )
+            .child(whole);
+        div()
+            .flex()
+            .items_start()
+            .child(text)
+            .when(self.authors_long, |d| {
+                d.child(
+                    ui::symbol_button("authors", "", cx)
+                        .size(px(20.))
+                        .min_w(px(20.))
+                        .child(ui::arrow(open, cx))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.authors_open ^= true;
+                            cx.notify();
+                        })),
+                )
+            })
     }
 
     fn render_info(&self, d: &Detail, cx: &mut Context<Self>) -> Div {
@@ -120,7 +175,7 @@ impl Workspace {
                     None => line.child(text),
                 }
             }))
-            .child(div().child(authors))
+            .child(self.render_authors(authors.into(), cx))
             .child(div().text_color(muted).child(journal))
             .children(issued.map(|v| div().text_color(muted).child(v)));
         for (name, value, base) in [
@@ -156,8 +211,9 @@ impl Workspace {
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.modal = Some(Modal::RemoveLabel {
-                                paper: id,
+                                papers: vec![id],
                                 label: l,
+                                below: false,
                                 name: name.clone(),
                             });
                             cx.notify();
@@ -194,13 +250,11 @@ impl Workspace {
             .child(self.render_files(p, cx));
         if let Some(a) = &b.abstract_text {
             let a = self.abstract_of(Some(p), a);
-            let action = a.action.map(|label| {
-                button("abstract-translate", label, Kind::Outline)
-                    .disabled(a.waiting)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.toggle_abstract(id, a.translated, window.window_handle(), cx)
-                    }))
+            let translated = a.translated;
+            let click = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.toggle_abstract(id, translated, window.window_handle(), cx)
             });
+            let action = a.button("abstract-translate", cx, click);
             out = out
                 .child(ui::section(tr!("paper.abstract"), div().children(action)))
                 .child(div().child(a.text));

@@ -1,28 +1,36 @@
 // 押した位置に開くメニュー。
 
-import type { Id } from "./api";
+import type { Id, LabelSort } from "./api";
 import { inArtifact } from "./artifact";
 import { tr } from "./i18n";
 import {
   change,
   chooseFolder,
+  chosen,
   detail,
+  labels,
+  labelSort,
   libraryName,
   makeMain,
   marks,
+  MAX_OPEN,
   menu,
   modal,
   openLibrary,
+  openPapers,
   otherDrive,
   readFolder,
+  restoreSelected,
   rows,
+  scope,
+  sortLabels,
   supported,
+  toTrash,
   writeZip,
   type Menu,
 } from "./state";
 import { renameLabel } from "./sidebar";
-import { Choice, Icon, MarkIcon, MenuAt } from "./ui";
-import type { ComponentChildren } from "preact";
+import { CheckItem, Choice, Icon, MarkIcon, MenuAt } from "./ui";
 
 const close = () => (menu.value = null);
 
@@ -47,10 +55,72 @@ export function Menus() {
   );
 }
 
+const LABEL_SORTS: [LabelSort, string][] = [
+  ["name", "label.sort_name"],
+  ["last_read", "label.sort_read"],
+  ["last_edited", "label.sort_edited"],
+  ["last_added", "label.sort_added"],
+  ["manual", "label.sort_manual"],
+];
+
+/** 選んでいる論文への操作。 */
+function PaperItems({ at: { x, y } }: { at: { x: number; y: number } }) {
+  const ids = chosen.value;
+  const n = ids.length;
+  const s = scope.value;
+  if (s.type === "trash") {
+    return (
+      <>
+        <Item text={tr("list.restore")} run={() => void restoreSelected()} />
+        <Item text={tr("list.purge")} run={() => (modal.value = { type: "purge", ids })} />
+      </>
+    );
+  }
+  const pdfs = rows.value.filter((r) => r.has_pdf && ids.includes(r.id)).map((r) => r.id);
+  const label = s.type === "label" && labels.value.find((l) => l.id === s.value);
+  return (
+    <>
+      {pdfs.length > 0 && pdfs.length <= MAX_OPEN && (
+        <Item
+          text={pdfs.length > 1 ? tr("list.open", { n: pdfs.length }) : tr("paper.open")}
+          run={() => void openPapers(pdfs)}
+        />
+      )}
+      <Item text={tr("mark.change")} run={() => (menu.value = { type: "marks", ids, x, y })} />
+      <Item text={tr("cite.title")} run={() => (modal.value = { type: "cite", ids })} />
+      <hr />
+      {label && (
+        <Item
+          text={tr("label.leave", { name: label.name })}
+          run={() => (modal.value = { type: "remove_label", papers: ids, label, below: true })}
+        />
+      )}
+      <Item
+        text={n > 1 ? tr("list.to_trash", { n }) : tr("paper.trash_file")}
+        run={() => void toTrash(ids)}
+      />
+    </>
+  );
+}
+
 function items(m: Menu) {
   switch (m.type) {
     case "marks":
       return <MarkItems ids={m.ids} />;
+    case "papers":
+      return <PaperItems at={m} />;
+    case "label_sort":
+      return LABEL_SORTS.map(([sort, name]) => (
+        <CheckItem
+          key={sort}
+          name={tr(name)}
+          on={labelSort.value === sort}
+          onClick={() => {
+            close();
+            sortLabels(sort);
+          }}
+        />
+      ));
     case "import":
       return inArtifact ? (
         <Item text={tr("artifact.read_folder")} run={() => void readFolder()} />
@@ -131,25 +201,27 @@ function MarkItems({ ids }: { ids: Id[] }) {
   // 複数の論文を選んでいるときは、全部に付いている場合だけチェックを出す
   const now = ids.map(marksOf);
   const later = now.every((m) => m.later);
-  const item = (key: string, symbol: ComponentChildren, name: string, on: boolean, f: () => void) => (
-    <Choice key={key} class="mark-item" onClick={f}>
-      {symbol}
-      <span class="grow">{name}</span>
-      {on && <Icon small name="check" />}
-    </Choice>
-  );
   return (
     <>
       {marks.value.map((m) => {
         const on = now.every((x) => x.marks.includes(m.id));
-        return item(m.id, <MarkIcon mark={m} />, m.name, on, () =>
-          change("set_mark", { ids, mark: m.id, on: !on }),
+        return (
+          <CheckItem
+            key={m.id}
+            symbol={<MarkIcon mark={m} />}
+            name={m.name}
+            on={on}
+            onClick={() => void change("set_mark", { ids, mark: m.id, on: !on })}
+          />
         );
       })}
       <hr />
-      {item("later", <Icon small name="bookmark" />, tr("scope.read_later"), later, () =>
-        change("set_read_later", { ids, on: !later }),
-      )}
+      <CheckItem
+        symbol={<Icon small name="bookmark" />}
+        name={tr("scope.read_later")}
+        on={later}
+        onClick={() => void change("set_read_later", { ids, on: !later })}
+      />
       <hr />
       <Choice
         class="muted"

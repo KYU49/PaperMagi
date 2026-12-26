@@ -12,6 +12,8 @@ const MARKS_IN_ROW: usize = 4;
 const MIN_TITLE: f32 = 240.;
 /// 一覧の幅がこれより狭いときは、題名と著者を優先して、日付の列を出さない。
 pub(super) const NARROW: f32 = 700.;
+/// まとめて開ける論文の数。間違えて全ての論文を選んだまま開かないようにする。
+const MAX_OPEN: usize = 50;
 /// ほかの列の幅の下限。
 const MIN_COLUMN: f32 = 40.;
 
@@ -243,6 +245,12 @@ impl Workspace {
                 }
             })
             .on_click(cx.listener(move |this, e, _, cx| this.click_row(ix, e, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    this.open_paper_menu(ix, e.position, cx)
+                }),
+            )
             .on_drag(dragged, |d, _, _, cx| cx.new(|_| d.clone()))
             .child(
                 self.cell(0).px(px(2.)).child(
@@ -280,7 +288,10 @@ impl Workspace {
                             .id("title")
                             .min_w_0()
                             .child(title)
-                            .tooltip(ui::long_tooltip(full)),
+                            // 開いているメニューに重ねない
+                            .when(self.paper_menu.is_none() && self.mark_menu.is_none(), |d| {
+                                d.tooltip(ui::long_tooltip(full))
+                            }),
                     ),
             )
             .child(
@@ -361,14 +372,14 @@ impl Workspace {
             })
             .child(div().flex_1());
         if self.scope != Scope::Trash {
-            let label = if self.config.titles_translated {
+            let on = self.config.titles_translated;
+            let label = if on {
                 tr!("translate.titles_original")
             } else {
                 tr!("translate.titles")
             };
             bar = bar.child(
-                button("titles", label, Kind::Outline)
-                    .mr_2()
+                ui::toggle_button("titles", "languages", on, label, cx)
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_titles(window, cx))),
             );
         }
@@ -385,16 +396,8 @@ impl Workspace {
         if n > 0 && self.scope == Scope::Trash {
             bar = bar
                 .child(
-                    button("restore", tr!("list.restore"), Kind::Quiet).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            let ids = std::mem::take(&mut this.selected);
-                            this.change_papers(
-                                ids,
-                                |s, id| async move { s.library.restore(id).await.map(drop) },
-                                cx,
-                            );
-                        },
-                    )),
+                    button("restore", tr!("list.restore"), Kind::Quiet)
+                        .on_click(cx.listener(|this, _, _, cx| this.restore_selected(cx))),
                 )
                 .child(
                     button("purge", tr!("list.purge"), Kind::Danger).on_click(cx.listener(
@@ -404,35 +407,13 @@ impl Workspace {
                         },
                     )),
                 );
-        } else if n > 0 {
-            if self.scope == Scope::MetadataOnly {
-                bar = bar.child(button("find-pdfs", tr!("pdf.find"), Kind::Quiet).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        let ids = this.chosen();
-                        this.find_pdfs(ids, cx);
-                    }),
-                ));
-            }
-            bar = bar.child(
-                button("cite-list", tr!("cite.title"), Kind::Quiet).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        let ids = this.chosen();
-                        this.open_cite(ids, cx);
-                    },
-                )),
-            );
-            bar = bar.child(
-                button("trash", tr!("list.to_trash", n = n), Kind::Quiet).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        let ids = std::mem::take(&mut this.selected);
-                        this.change_papers(
-                            ids,
-                            |s, id| async move { s.library.trash(id).await.map(drop) },
-                            cx,
-                        );
-                    },
-                )),
-            );
+        } else if n > 0 && self.scope == Scope::MetadataOnly {
+            bar = bar.child(button("find-pdfs", tr!("pdf.find"), Kind::Quiet).on_click(
+                cx.listener(|this, _, _, cx| {
+                    let ids = this.chosen();
+                    this.find_pdfs(ids, cx);
+                }),
+            ));
         }
         let arrow = ui::icon("chevron-down", muted).size(px(14.));
         bar.child(
@@ -449,6 +430,101 @@ impl Workspace {
                     cx.notify();
                 })),
         )
+    }
+
+    fn restore_selected(&mut self, cx: &mut Context<Self>) {
+        let ids = std::mem::take(&mut self.selected);
+        let restore = |s: Arc<Session>, id| async move { s.library.restore(id).await.map(drop) };
+        self.change_papers(ids, restore, cx);
+    }
+
+    /// 論文を右クリックしたときのメニュー。
+    pub(super) fn render_paper_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let at = self.paper_menu?;
+        let ids = self.chosen();
+        let n = ids.len();
+        let item = |id: &'static str, text: SharedString, cx: &mut Context<Self>| {
+            // どの項目でも、押したら閉じる
+            ui::menu_item(id, text, cx).on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.paper_menu = None;
+                    cx.notify();
+                }),
+            )
+        };
+        let mut menu = ui::popup(cx).min_w(px(180.));
+        if self.scope == Scope::Trash {
+            menu = menu
+                .child(
+                    item("restore", tr!("list.restore"), cx)
+                        .on_click(cx.listener(|this, _, _, cx| this.restore_selected(cx))),
+                )
+                .child(item("purge", tr!("list.purge"), cx).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.modal = Some(Modal::ConfirmPurge(ids.clone()));
+                        cx.notify();
+                    },
+                )));
+        } else {
+            let readable = |r: &&PaperRow| r.has_pdf && ids.contains(&r.id);
+            let pdfs: Vec<_> = self.rows.iter().filter(readable).map(|r| r.id).collect();
+            if (1..=MAX_OPEN).contains(&pdfs.len()) {
+                let text = match pdfs.len() {
+                    1 => tr!("paper.open"),
+                    n => tr!("list.open", n = n),
+                };
+                let open = cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.open_papers(pdfs.clone(), cx)
+                });
+                menu = menu.child(item("open", text, cx).on_click(open));
+            }
+            let (cited, marked, trashed) = (ids.clone(), ids.clone(), ids.clone());
+            menu = menu
+                .child(item("marks", tr!("mark.change"), cx).on_click(
+                    cx.listener(move |this, _, _, cx| this.open_mark_menu(marked.clone(), at, cx)),
+                ))
+                .child(
+                    item("cite", tr!("cite.title"), cx).on_click(
+                        cx.listener(move |this, _, _, cx| this.open_cite(cited.clone(), cx)),
+                    ),
+                )
+                .child(ui::divider(cx));
+            if let Scope::Label(label) = self.scope
+                && let Some(l) = self.labels.get(label)
+            {
+                let name = SharedString::from(l.name.clone());
+                let text = tr!("label.leave", name = name);
+                menu = menu.child(item("leave-label", text, cx).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.modal = Some(Modal::RemoveLabel {
+                            papers: ids.clone(),
+                            label,
+                            below: true,
+                            name: name.clone(),
+                        });
+                        cx.notify();
+                    },
+                )));
+            }
+            let text = match n {
+                1 => tr!("paper.trash_file"),
+                n => tr!("list.to_trash", n = n),
+            };
+            menu = menu.child(item("trash", text, cx).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.selected.clear();
+                    let trash =
+                        |s: Arc<Session>, id| async move { s.library.trash(id).await.map(drop) };
+                    this.change_papers(trashed.clone(), trash, cx);
+                },
+            )));
+        }
+        let menu = menu.on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            this.paper_menu = None;
+            cx.notify();
+        }));
+        Some(ui::menu_at(at, menu))
     }
 
     /// 追加のボタンの右の、下向きの矢印で開くメニュー。
@@ -551,15 +627,20 @@ impl Workspace {
             .child(self.render_list_toolbar(searching, cx))
             .child(header)
             .child(body);
-        h_resizable("list-panes")
-            .child(resizable_panel().child(table))
-            .child(
-                resizable_panel()
-                    .visible(self.detail.is_some())
-                    .size(px(self.config.detail_width.unwrap_or(ui::DETAIL_WIDTH)))
-                    .size_range(px(240.)..px(560.))
-                    .child(self.render_detail(cx)),
-            )
-            .on_resize(self.remember_width(1, |c| &mut c.detail_width, cx))
+        // 右の欄が隠れている間に決まった幅を引き継がない
+        h_resizable(if self.detail.is_some() {
+            "list-panes"
+        } else {
+            "list-alone"
+        })
+        .child(resizable_panel().child(table))
+        .child(
+            resizable_panel()
+                .visible(self.detail.is_some())
+                .size(px(self.config.detail_width.unwrap_or(ui::DETAIL_WIDTH)))
+                .size_range(px(240.)..px(560.))
+                .child(self.render_detail(cx)),
+        )
+        .on_resize(self.remember_width(1, |c| &mut c.detail_width, cx))
     }
 }

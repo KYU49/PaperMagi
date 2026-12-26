@@ -1,6 +1,6 @@
 use papermagi_core::{
     Error,
-    cache::{Cache, DuplicateReason, ListQuery, Scope, SortKey},
+    cache::{Cache, DuplicateReason, LabelSort, ListQuery, Scope, SortKey},
     library::{ImportAction, Library, PdfChange},
     model::*,
     repository::layout,
@@ -632,6 +632,50 @@ async fn label_counts_include_descendants() {
     let c = lib.counts().unwrap();
     assert_eq!((c.labels[&parent], c.labels[&child]), (2, 1));
     assert_eq!(c.unsorted, 0);
+}
+
+#[tokio::test]
+async fn sorts_labels_and_takes_papers_out() {
+    let s = memory();
+    let lib = device(&s).await;
+    let mut ids = vec![];
+    for (file, label) in [
+        ("paper.pdf", "beta"),
+        ("scan_red.pdf", "Alpha/child"),
+        ("scan_blue.pdf", "Alpha"),
+    ] {
+        // 日時はミリ秒までしか比べない
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let p = import(&lib, file).await;
+        lib.add_label(p.id, label).await.unwrap();
+        ids.push(p.id);
+        if ids.len() == 1 {
+            let file = p.files[0].id;
+            lib.save_position(p.id, file, 1, 0.0, 1.0).await.unwrap();
+        }
+    }
+    lib.create_label(None, "empty").await.unwrap();
+    let set = lib.repository().labels().await.unwrap();
+    let names = |sort| {
+        let mut labels = set.children(None);
+        lib.counts().unwrap().sort_labels(&mut labels, sort);
+        let names: Vec<_> = labels.iter().map(|l| l.name.clone()).collect();
+        names.join(" ")
+    };
+    assert_eq!(names(LabelSort::Manual), "beta Alpha empty");
+    assert_eq!(names(LabelSort::Name), "Alpha beta empty");
+    assert_eq!(names(LabelSort::LastRead), "beta Alpha empty");
+    // 下位のラベルの論文も数える
+    assert_eq!(names(LabelSort::LastAdded), "Alpha beta empty");
+    assert_eq!(names(LabelSort::LastEdited), "Alpha beta empty");
+
+    let alpha = set.children(None)[1].id;
+    for id in &ids[1..] {
+        lib.leave_label(*id, alpha).await.unwrap();
+        assert!(lib.paper(*id).await.unwrap().label_ids.is_empty());
+    }
+    lib.leave_label(ids[0], alpha).await.unwrap();
+    assert_eq!(lib.paper(ids[0]).await.unwrap().label_ids.len(), 1);
 }
 
 #[tokio::test]

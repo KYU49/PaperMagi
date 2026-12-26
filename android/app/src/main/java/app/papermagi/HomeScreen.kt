@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -160,6 +161,7 @@ fun HomeScreen() {
 @Composable
 private fun Sidebar(close: () -> Unit) {
     var closed by remember { mutableStateOf(Prefs.closedLabels) }
+    var folded by remember { mutableStateOf(Prefs.scopesClosed) }
     val scroll = rememberScrollState()
     val counts = Store.counts
     val go = { s: Scope ->
@@ -171,7 +173,18 @@ private fun Sidebar(close: () -> Unit) {
         for (type in listOf("all", "read_later", "recently_added", "recently_read", "unsorted", "metadata_only", "retracted", "duplicates", "trash")) {
             // ないことが多いので、あるときだけ出す
             if (type in listOf("retracted", "duplicates") && counts.optInt(type) == 0 && Store.shown.type != type) continue
-            Entry(tr("scope.$type"), counts.optInt(type), Store.shown.type == type) { go(Scope(type)) }
+            // 開いているものは、畳んでも残す
+            if (folded && type != "all" && Store.shown.type != type) continue
+            val fold: @Composable () -> Unit = {
+                val icon = if (folded) R.drawable.ic_chevron_right else R.drawable.ic_chevron_down
+                PicButton(icon, tr("label.toggle"), Modifier.size(24.dp), tint = Muted) {
+                    folded = !folded
+                    Prefs.scopesClosed = folded
+                }
+            }
+            Entry(tr("scope.$type"), counts.optInt(type), Store.shown.type == type, toggle = fold.takeIf { type == "all" }) {
+                go(Scope(type))
+            }
         }
         Heading(tr("mark.title")) {
             PicButton(R.drawable.ic_pencil, tr("mark.edit"), tint = Muted) {
@@ -186,6 +199,7 @@ private fun Sidebar(close: () -> Unit) {
             }
         }
         Heading(tr("label.title")) {
+            LabelSortButton()
             PicButton(R.drawable.ic_plus, tr("label.add"), tint = Muted) { Store.popup = Popup.NameLabel(null, null) }
         }
         val labels = counts.optJSONObject("labels") ?: JSONObject()
@@ -218,12 +232,38 @@ private fun Heading(text: String, button: @Composable () -> Unit) = Row(
 }
 
 @Composable
-private fun Entry(name: String, count: Int?, on: Boolean, icon: (@Composable () -> Unit)? = null, onClick: () -> Unit) =
+private fun Entry(
+    name: String,
+    count: Int?,
+    on: Boolean,
+    icon: (@Composable () -> Unit)? = null,
+    toggle: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit,
+) =
     Choice(on = on, onClick = onClick) {
         icon?.invoke()
         Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        toggle?.invoke()
         if (count != null) Text(count.toString(), color = Muted, style = MaterialTheme.typography.bodySmall)
     }
+
+@Composable
+private fun LabelSortButton() = Box {
+    var open by remember { mutableStateOf(false) }
+    PicButton(R.drawable.ic_sort, tr("label.sort"), tint = Muted) { open = true }
+    DropdownMenu(open, { open = false }) {
+        for ((key, name) in listOf(
+            "name" to "label.sort_name", "last_read" to "label.sort_read", "last_edited" to "label.sort_edited",
+            "last_added" to "label.sort_added", "manual" to "label.sort_manual",
+        )) {
+            Item(tr(name), { if (Prefs.labelSort == key) Pic(R.drawable.ic_check, size = 18.dp) }) {
+                open = false
+                Prefs.labelSort = key
+                Store.launch { Store.refreshState() }
+            }
+        }
+    }
+}
 
 @Composable
 private fun LabelEntry(l: Label, count: Int, closed: Boolean, toggle: () -> Unit, onClick: () -> Unit) = Box {
@@ -387,10 +427,33 @@ private fun SelectionBar() = Bar {
         }
         if (ids.size > 1) PicButton(R.drawable.ic_merge, tr("merge.merge")) { Store.askMerge(ids) }
         PicButton(R.drawable.ic_bookmark, tr("mark.change")) { Store.popup = Popup.MarksOf(ids) }
-        PicButton(R.drawable.ic_tag, tr("label.add")) { Store.popup = Popup.AddLabel(ids) }
+        LabelButton(ids, done)
         PicButton(R.drawable.ic_quote, tr("cite.title")) { Store.open(Screen.Cite(ids)) }
         PicButton(R.drawable.ic_trash, tr("list.to_trash", "n" to ids.size)) {
             Store.popup = Popup.Confirm(tr("list.to_trash", "n" to ids.size), null, tr("paper.trash_file")) { Store.toTrash(ids) }
+        }
+    }
+}
+
+/** 選んだ論文のラベル。ラベルの一覧を見ているときは、そのラベルを外すこともできる。 */
+@Composable
+private fun LabelButton(ids: List<String>, done: () -> Unit) = Box {
+    var open by remember { mutableStateOf(false) }
+    val add = { Store.popup = Popup.AddLabel(ids) }
+    val label = Store.labels.find { it.id == Store.shown.value }
+    PicButton(R.drawable.ic_tag, tr("label.title")) { if (label == null) add() else open = true }
+    if (label != null) DropdownMenu(open, { open = false }) {
+        Item(tr("label.add")) {
+            open = false
+            add()
+        }
+        Item(tr("label.leave", "name" to label.name)) {
+            open = false
+            val body = if (label.descendants > 0) tr("label.remove_children") else null
+            Store.popup = Popup.Confirm(tr("label.remove_title", "name" to label.shown), body, tr("label.remove")) {
+                done()
+                Store.change("leave_label", "ids" to ids, "label" to label.id)
+            }
         }
     }
 }

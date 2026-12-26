@@ -1,6 +1,7 @@
 // アイコンとマークの形。マークはデスクトップ版と同じファイルを使う。
 
 import folder from "../../../desktop/assets/icons/library-folder.svg?raw";
+import sort from "lucide-static/icons/arrow-up-down.svg?raw";
 import bookOpen from "lucide-static/icons/book-open.svg?raw";
 import bookmark from "lucide-static/icons/bookmark.svg?raw";
 import caseSensitive from "lucide-static/icons/case-sensitive.svg?raw";
@@ -76,6 +77,7 @@ export const icons = {
   scope,
   search,
   settings,
+  sort,
   tag,
   translate,
   trash,

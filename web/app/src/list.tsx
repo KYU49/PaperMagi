@@ -8,7 +8,6 @@ import { save, stored } from "./config";
 import { Detail } from "./detail";
 import { shortDate, shortTime, tr } from "./i18n";
 import {
-  change,
   chooseFiles,
   filling,
   chosen,
@@ -21,6 +20,7 @@ import {
   menu,
   modal,
   openPaper,
+  openPaperMenu,
   rows,
   scope,
   search,
@@ -31,8 +31,8 @@ import {
   sort,
   sortBy,
   refresh,
+  restoreSelected,
   titlesTranslated,
-  toTrash,
 } from "./state";
 import { Button, cx, dragSource, Grip, Icon, IconButton, MarkIcon, Splitter, Tag, TextField } from "./ui";
 
@@ -143,13 +143,12 @@ function Toolbar() {
       )}
       <div class="grow" />
       {rows.value.some((r) => r.title_ja) && (
-        <Button
-          kind="outlined"
-          class="titles"
+        <IconButton
+          icon="translate"
+          on={titlesTranslated.value}
+          tip={titlesTranslated.value ? tr("translate.titles_original") : tr("translate.titles")}
           onClick={() => (titlesTranslated.value = !titlesTranslated.value)}
-        >
-          {titlesTranslated.value ? tr("translate.titles_original") : tr("translate.titles")}
-        </Button>
+        />
       )}
       {((n > 1 && scope.value.type !== "trash") ||
         (scope.value.type === "duplicates" && rows.value.length > 0)) && (
@@ -157,38 +156,20 @@ function Toolbar() {
           {tr("merge.merge")}
         </Button>
       )}
-      {n > 0 &&
-        (scope.value.type === "trash" ? (
-          <>
-            <Button
-              onClick={() => {
-                const ids = selected.value;
-                selected.value = [];
-                void change("restore", { ids });
-              }}
-            >
-              {tr("list.restore")}
-            </Button>
-            <Button
-              kind="danger"
-              onClick={() => (modal.value = { type: "purge", ids: selected.value })}
-            >
-              {tr("list.purge")}
-            </Button>
-          </>
-        ) : (
-          <>
-            {scope.value.type === "metadata_only" && (
-              <Button onClick={() => void findPdfs(chosen.value)}>{tr("pdf.find")}</Button>
-            )}
-            <Button onClick={() => (modal.value = { type: "cite", ids: chosen.value })}>
-              {tr("cite.title")}
-            </Button>
-            <Button onClick={() => void toTrash(selected.value)}>
-              {tr("list.to_trash", { n })}
-            </Button>
-          </>
-        ))}
+      {n > 0 && scope.value.type === "trash" && (
+        <>
+          <Button onClick={() => void restoreSelected()}>{tr("list.restore")}</Button>
+          <Button
+            kind="danger"
+            onClick={() => (modal.value = { type: "purge", ids: selected.value })}
+          >
+            {tr("list.purge")}
+          </Button>
+        </>
+      )}
+      {n > 0 && scope.value.type === "metadata_only" && (
+        <Button onClick={() => void findPdfs(chosen.value)}>{tr("pdf.find")}</Button>
+      )}
       <IconButton icon="filePlus" tip={tr("import.files")} onClick={chooseFiles} />
       <IconButton
         class="narrow"
@@ -234,6 +215,7 @@ function PaperRow({ row }: { row: Row }) {
       class={cx("row", "paper", on && "on")}
       onClick={(e) => clickRow(row, e)}
       onDblClick={() => void openPaper(row.id)}
+      onContextMenu={(e) => openPaperMenu(row, e)}
       {...dragSource(
         () => ({ type: "papers", ids: target }),
         () =>
