@@ -60,6 +60,7 @@
 - [x] 論文全体のメモと、文献ファイルのキーワードとメモの取り込み
 - [x] MCPサーバー（`decisions/0014-mcp-server.md`）
 - [x] 論文ごとのAIチャット（`decisions/0015-ai-chat.md`）
+- [x] AIに頼んで、本文にハイライトとコメントを付ける
 - [ ] AIチャットの確認: LM Studio、Ollama、OpenAIとの接続（llama-serverとGemma 4 E4Bでは確認済み）
 - [x] MCPサーバーの確認: 手元のモデル（Gemma 4 E4B）が、自分で検索と本文の読み取りを選んで答えた
 - [ ] MCPサーバーの確認: Claude Codeでの会話（接続と、4つの道具の認識は確認済み）

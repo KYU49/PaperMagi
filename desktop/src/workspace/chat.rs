@@ -1,13 +1,13 @@
 //! 開いている論文について、AIに質問する欄。
 
 use super::*;
-use crate::{ai, llama};
+use crate::{ai, llama, pdf_view};
 use gpui_component::{
     input::Textarea,
     text::{TextView, TextViewState},
 };
 use papermagi_core::{
-    chat::{self, Delta, Finish, Message, Role},
+    chat::{self, Delta, Finish, Marked, Message, Role},
     repository::layout,
 };
 use std::cell::Cell;
@@ -41,13 +41,33 @@ struct Shown {
     message: Message,
     /// 回答を、Markdownとして表示する部品。
     view: Option<Entity<TextViewState>>,
+    /// 表示している長さ。
+    length: usize,
 }
 
 impl Shown {
     fn new(message: Message, cx: &mut App) -> Self {
-        let view = (message.role == Role::Assistant)
-            .then(|| cx.new(|cx| TextViewState::markdown(&message.text, cx)));
-        Self { message, view }
+        let mut length = 0;
+        let view = (message.role == Role::Assistant).then(|| {
+            let (text, _) = chat::read_marks(&message.text, true);
+            length = text.len();
+            cx.new(|cx| TextViewState::markdown(&text, cx))
+        });
+        Self {
+            message,
+            view,
+            length,
+        }
+    }
+
+    /// 増えた分を表示に加える。ハイライトの印は見せない。
+    fn update(&mut self, finished: bool, cx: &mut App) {
+        let Some(view) = &self.view else { return };
+        let (text, _) = chat::read_marks(&self.message.text, finished);
+        if let Some(new) = text.get(self.length..).filter(|t| !t.is_empty()) {
+            view.update(cx, |v, cx| v.push_str(new, cx));
+            self.length = text.len();
+        }
     }
 }
 
@@ -154,8 +174,8 @@ impl Workspace {
             return false;
         };
         if let Some(text) = question {
-            let role = Role::User;
-            chat.messages.push(Shown::new(Message { role, text }, cx));
+            chat.messages
+                .push(Shown::new(Message::new(Role::User, text), cx));
         }
         (chat.error, chat.step) = (None, None);
         let messages = chat.to_save();
@@ -214,6 +234,7 @@ impl Workspace {
             }
             let result = answer.await;
             let _ = this.update(cx, |this, cx| {
+                let answered = matches!(result, Ok(Ok(_)));
                 let error = match result {
                     Ok(Ok(Finish::Complete)) => None,
                     Ok(Ok(Finish::Truncated)) => Some(tr!("ai.truncated")),
@@ -221,6 +242,9 @@ impl Workspace {
                     Err(e) => Some(tr!("common.failed", detail = e)),
                 };
                 this.finish_answer(id, error, cx);
+                if answered {
+                    this.add_marks(id, cx);
+                }
             });
         });
         if let Some(chat) = self.chats.get_mut(&id) {
@@ -236,29 +260,100 @@ impl Workspace {
         let Some(chat) = self.chats.get_mut(&id) else {
             return;
         };
-        match chat.messages.last_mut() {
-            Some(Shown {
-                message,
-                view: Some(view),
-            }) => {
-                message.text.push_str(text);
-                view.update(cx, |v, cx| v.push_str(text, cx));
-            }
-            _ => {
-                let message = Message {
-                    role: Role::Assistant,
-                    text: text.into(),
-                };
-                chat.messages.push(Shown::new(message, cx));
-            }
+        if chat.messages.last().is_none_or(|m| m.view.is_none()) {
+            let message = Message::new(Role::Assistant, "");
+            chat.messages.push(Shown::new(message, cx));
+        }
+        if let Some(m) = chat.messages.last_mut() {
+            m.message.text.push_str(text);
+            m.update(false, cx);
         }
         cx.notify();
+    }
+
+    /// 頼まれたハイライトを、PDFに付ける。
+    fn add_marks(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let (Some(s), Some(chat)) = (self.session.clone(), self.chats.get(&id)) else {
+            return;
+        };
+        let messages = chat.to_save();
+        let Some(answer) = messages.last().filter(|m| m.role == Role::Assistant) else {
+            return;
+        };
+        let (shown, marks) = chat::read_marks(&answer.text, true);
+        if marks.is_empty() {
+            return;
+        }
+        let answer = answer.text.clone();
+        if !chat::asks_to_mark(&messages) {
+            // 付けたと答えているのに付けないときだけ、知らせる
+            if chat::mentions_marks(&shown) {
+                self.set_marked(id, &answer, Marked::default(), cx);
+            }
+            return;
+        }
+        let total = marks.len();
+        let find = s.clone();
+        self.run(
+            async move { pdf_view::place(&find, id, marks).await },
+            move |this, result, cx| {
+                let mut placed = match result {
+                    Ok(p) => p,
+                    Err(e) => return this.fail(e, cx),
+                };
+                let missing = std::mem::take(&mut placed.missing);
+                let added = total - missing.len();
+                let marked = Marked { added, missing };
+                let placed = match this.view_of(id) {
+                    Some(v) => v.update(cx, |v, cx| v.add_placed(placed, cx)),
+                    None => Err(placed),
+                };
+                match placed {
+                    Ok(()) => this.set_marked(id, &answer, marked, cx),
+                    Err(placed) => this.run(
+                        async move { pdf_view::add_unseen(&s, id, placed).await },
+                        move |this, result, cx| match result {
+                            Ok(set) => {
+                                if let Some(v) = this.view_of(id) {
+                                    let notes = set.annotations.clone();
+                                    v.update(cx, |v, cx| v.set_notes(notes, cx));
+                                }
+                                if let Some(d) = this.detail.as_mut().filter(|d| d.paper.id == id) {
+                                    d.notes = set;
+                                }
+                                this.set_marked(id, &answer, marked, cx);
+                            }
+                            Err(e) => this.fail(e, cx),
+                        },
+                        cx,
+                    ),
+                }
+            },
+            cx,
+        );
+    }
+
+    /// ハイライトを付けた結果を、その回答に残す。
+    fn set_marked(&mut self, id: Uuid, answer: &str, marked: Marked, cx: &mut Context<Self>) {
+        let chat = self.chats.get_mut(&id);
+        let message = chat.and_then(|c| {
+            let mut messages = c.messages.iter_mut().rev();
+            messages.find(|m| m.message.text == answer)
+        });
+        if let Some(m) = message {
+            m.message.marked = Some(marked);
+            self.save_chat(id, cx);
+            cx.notify();
+        }
     }
 
     fn finish_answer(&mut self, id: Uuid, error: Option<SharedString>, cx: &mut Context<Self>) {
         if let Some(chat) = self.chats.get_mut(&id) {
             chat.running = None;
             chat.error = error;
+            if let Some(m) = chat.messages.last_mut() {
+                m.update(true, cx);
+            }
             self.chat_idle = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(IDLE).await;
                 let _ = this.update(cx, |this, _| this.chat_server.stop());
@@ -355,10 +450,23 @@ impl Workspace {
                 );
             };
             let last = i + 1 == chat.messages.len();
+            let line = |text: SharedString| div().pt_1().text_color(muted).child(text);
             div()
                 .child(TextView::new(view).selectable(true))
+                .when_some(m.message.marked.as_ref(), |d, marked| {
+                    let (n, missing) = (marked.added, &marked.missing);
+                    d.when(n > 0, |d| d.child(line(tr!("ai.marked", n = n))))
+                        .when(n == 0 && missing.is_empty(), |d| {
+                            d.child(line(tr!("ai.not_marked")))
+                        })
+                        .when(!missing.is_empty(), |d| {
+                            d.child(line(tr!("ai.mark_missing", n = missing.len())))
+                                .children(missing.iter().map(|q| line(q.clone().into())))
+                        })
+                })
                 .when(!(running && last), |d| {
-                    let text = m.message.text.clone();
+                    let (text, _) = chat::read_marks(&m.message.text, true);
+                    let text = text.trim().to_owned();
                     d.child(
                         div().flex().child(
                             icon_button(("chat-copy", i), "copy", None, tr!("note.copy"), cx)

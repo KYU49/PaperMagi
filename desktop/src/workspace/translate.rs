@@ -726,7 +726,7 @@ impl Workspace {
         }
     }
 
-    fn view_of(&self, paper: Uuid) -> Option<Entity<PdfView>> {
+    pub(super) fn view_of(&self, paper: Uuid) -> Option<Entity<PdfView>> {
         let tab = self.tabs.iter().find(|t| t.paper_id == paper);
         tab.map(|t| t.view.clone())
     }

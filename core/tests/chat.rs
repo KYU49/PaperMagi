@@ -57,10 +57,7 @@ async fn answers_arrive_little_by_little() {
         "data: [DONE]\n\n".into(),
     ];
     let (server, task) = serve(parts).await;
-    let question = Message {
-        role: Role::User,
-        text: "why".into(),
-    };
+    let question = Message::new(Role::User, "why");
     let mut got = vec![];
     let finish = server
         .ask("PAPER", &[question], |d| got.push(d))

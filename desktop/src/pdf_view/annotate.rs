@@ -12,10 +12,11 @@ use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use papermagi_core::{
     Error,
     annotations::{self, Reconciled},
+    chat::Mark,
     model::{AnnotationSet, now, touch},
     sync::conflict::merge_annotations,
 };
-use papermagi_pdf::select;
+use papermagi_pdf::{quote::Quotes, select};
 
 /// 続けて付けることが多いので、最後の変更からこの時間がたってからPDFに書き込む。
 const WRITE_DELAY: Duration = Duration::from_millis(1500);
@@ -116,8 +117,8 @@ pub(super) struct Annotating {
     /// 操作のメニューを出しているハイライト。
     menu: Option<String>,
     editor: Option<Editor>,
-    /// 元に戻すための、変更前の注釈。`None` は、なかったこと。
-    undo: Vec<(String, Option<Annotation>)>,
+    /// 元に戻すための、変更前の注釈。`None` は、なかったこと。まとめて変えた分は、まとめて戻す。
+    undo: Vec<Vec<(String, Option<Annotation>)>>,
     /// 最後に使った色。
     color: Option<&'static str>,
     cursor: CursorStyle,
@@ -208,6 +209,141 @@ pub(super) async fn open(
     Some((set, result))
 }
 
+/// AIが選んだ文の、PDFでの場所。
+pub struct Placed {
+    pub file: Uuid,
+    /// 1から始まるページ番号、範囲、色、コメント。
+    list: Vec<(u32, AnnotationKind, &'static str, String)>,
+    pub missing: Vec<String>,
+}
+
+/// AIが選んだ文を、論文の本文のPDFから探す。
+pub async fn place(session: &Session, paper: Uuid, marks: Vec<Mark>) -> Result<Placed, Error> {
+    let missing = |what: String| Error::NotFound(what);
+    let repo = session.library.repository();
+    let entry = repo.paper(paper).await?;
+    let mut files = entry.active_files();
+    let file = files
+        .find(|f| f.role == FileRole::Main)
+        .ok_or_else(|| missing(t!("reader.no_pdf").into_owned()))?;
+    let engine = session
+        .pdf
+        .as_ref()
+        .ok_or_else(|| Error::Pdf(t!("reader.no_pdfium").into_owned()))?;
+    let pdf = |e: papermagi_pdf::PdfError| Error::Pdf(e.to_string());
+    let (data, _) = session.library.read_pdf(file).await?;
+    let doc = engine.open(data).await.map_err(pdf)?;
+    let mut pages = vec![];
+    for i in 0..doc.info.pages.len() {
+        pages.push(doc.text(i).await.map_err(pdf)?);
+    }
+    let mut quotes = Quotes::new(&pages);
+    let mut out = Placed {
+        file: file.id,
+        list: vec![],
+        missing: vec![],
+    };
+    for m in marks {
+        let found = quotes.find(&m.quote, m.page.map(|p| p.max(1) - 1));
+        if found.is_empty() {
+            out.missing.push(m.quote);
+            continue;
+        }
+        let mut note = m.note;
+        for f in found {
+            let (size, chars) = (&doc.info.pages[f.page], &pages[f.page]);
+            let parts: Vec<_> = f
+                .ranges
+                .into_iter()
+                .map(|r| select::select(chars, r))
+                .collect();
+            let rects = parts.iter().flat_map(|s| &s.rects);
+            let texts: Vec<&str> = parts.iter().map(|s| s.text.as_str()).collect();
+            let kind = AnnotationKind::Highlight {
+                quads: rects.map(|r| size.rect_to_pdf(r)).collect(),
+                text: texts.join(" "),
+            };
+            let color = HIGHLIGHTS[m.color.unwrap_or(0)];
+            // ページをまたぐ文では、コメントは最初の方にだけ付ける
+            let note = std::mem::take(&mut note);
+            out.list.push((f.page as u32 + 1, kind, color, note));
+        }
+    }
+    Ok(out)
+}
+
+impl Placed {
+    /// 付けるか変える注釈。同じ場所にもうあれば、コメントだけを書き足す。
+    fn changes(self, notes: &[Annotation]) -> Vec<Annotation> {
+        let mut out: Vec<Annotation> = vec![];
+        for (page, kind, color, note) in self.list {
+            let same = |a: &&Annotation| {
+                a.file_id == self.file
+                    && a.page == page
+                    && a.deleted_at.is_none()
+                    && annotations::same_place(&a.kind, &kind)
+            };
+            let made = out.iter().position(|a| same(&a));
+            let old = match made {
+                Some(i) => Some(out.remove(i)),
+                None => notes.iter().find(same).cloned(),
+            };
+            let Some(mut a) = old else {
+                out.push(new_note(self.file, page, kind, color, note));
+                continue;
+            };
+            if !a.note.contains(&note) {
+                if !a.note.is_empty() {
+                    a.note.push_str("\n\n");
+                }
+                a.note.push_str(&note);
+                a.updated_at = touch(a.updated_at);
+                out.push(a);
+            } else if made.is_some() {
+                out.push(a);
+            }
+        }
+        out
+    }
+}
+
+/// 表示していないPDFに付ける。
+pub async fn add_unseen(
+    session: &Session,
+    paper: Uuid,
+    placed: Placed,
+) -> Result<AnnotationSet, Error> {
+    let file = placed.file;
+    let add = |set: &mut AnnotationSet| {
+        for a in placed.changes(&set.annotations) {
+            set.annotations.retain(|x| x.id != a.id);
+            set.annotations.push(a);
+        }
+    };
+    let set = session.library.edit_annotations(paper, add).await?;
+    // PDFに書き込めなくても、JSONには残っている。次に開いたときに書き込む
+    let written = session.library.write_annotations(paper, file).await;
+    Ok(written.ok().flatten().map_or(set, |(_, set)| set))
+}
+
+fn new_note(file: Uuid, page: u32, kind: AnnotationKind, color: &str, note: String) -> Annotation {
+    let t = now();
+    Annotation {
+        id: Uuid::now_v7().to_string(),
+        file_id: file,
+        page,
+        kind,
+        color: color.into(),
+        note,
+        storage: AnnotationStorage::Pdf,
+        waiting_for: None,
+        created_at: t,
+        updated_at: t,
+        deleted_at: None,
+        extra: Default::default(),
+    }
+}
+
 /// 注釈の見た目が、PDFに書き込んであるものと同じか。
 fn drawn(a: &Annotation, in_pdf: &HashMap<String, (AnnotationKind, String)>) -> bool {
     in_pdf.get(&a.id).is_some_and(|(kind, color)| {
@@ -255,29 +391,44 @@ impl PdfView {
         self.ann.notes.iter().find(|a| a.id == id)
     }
 
-    /// 注釈を加えるか置き換え、保存する。
-    fn put(&mut self, a: Annotation, cx: &mut Context<Self>) {
-        let before = self.note(&a.id).cloned();
-        self.ann.undo.push((a.id.clone(), before));
-        self.store(a, cx);
+    /// AIが選んだ文にハイライトを付ける。別のPDFを表示しているときは、付けずに返す。
+    pub fn add_placed(&mut self, placed: Placed, cx: &mut Context<Self>) -> Result<(), Placed> {
+        let shown = self.files.get(self.file).map(|f| f.id);
+        if self.doc.is_none() || shown != Some(placed.file) {
+            return Err(placed);
+        }
+        let changes = placed.changes(&self.ann.notes);
+        if !changes.is_empty() {
+            self.put(changes, cx);
+        }
+        Ok(())
     }
 
-    fn store(&mut self, a: Annotation, cx: &mut Context<Self>) {
-        let delay = if self.ann.in_pdf.contains_key(&a.id) {
+    /// 注釈を加えるか置き換え、保存する。
+    fn put(&mut self, list: Vec<Annotation>, cx: &mut Context<Self>) {
+        let before = |a: &Annotation| (a.id.clone(), self.note(&a.id).cloned());
+        self.ann.undo.push(list.iter().map(before).collect());
+        self.store(list, cx);
+    }
+
+    fn store(&mut self, list: Vec<Annotation>, cx: &mut Context<Self>) {
+        let delay = if list.iter().any(|a| self.ann.in_pdf.contains_key(&a.id)) {
             REWRITE_DELAY
         } else {
             WRITE_DELAY
         };
-        self.ann.notes.retain(|x| x.id != a.id);
-        self.ann.notes.push(a.clone());
+        self.ann.notes.retain(|x| list.iter().all(|a| a.id != x.id));
+        self.ann.notes.extend(list.iter().cloned());
         let (session, paper) = (self.session.clone(), self.paper_id);
         let task = self.session.spawn(async move {
             let save = |set: &mut AnnotationSet| {
-                match set.annotations.iter_mut().find(|x| x.id == a.id) {
-                    // 保存の順番が入れ替わっても、新しい方を残す
-                    Some(x) if x.updated_at < a.updated_at => *x = a,
-                    Some(_) => {}
-                    None => set.annotations.push(a),
+                for a in list {
+                    match set.annotations.iter_mut().find(|x| x.id == a.id) {
+                        // 保存の順番が入れ替わっても、新しい方を残す
+                        Some(x) if x.updated_at < a.updated_at => *x = a,
+                        Some(_) => {}
+                        None => set.annotations.push(a),
+                    }
                 }
             };
             session.library.edit_annotations(paper, save).await
@@ -304,7 +455,7 @@ impl PdfView {
         f(&mut a);
         if a != before {
             a.updated_at = touch(before.updated_at);
-            self.put(a, cx);
+            self.put(vec![a], cx);
         }
     }
 
@@ -331,20 +482,22 @@ impl PdfView {
     }
 
     pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
-        let Some((id, before)) = self.ann.undo.pop() else {
+        let Some(changes) = self.ann.undo.pop() else {
             return;
         };
-        let Some(current) = self.note(&id).cloned() else {
-            return;
+        let back = |(id, before): (String, Option<Annotation>)| {
+            let current = self.note(&id)?.clone();
+            let updated_at = touch(current.updated_at);
+            let a = before.unwrap_or_else(|| Annotation {
+                deleted_at: Some(now()),
+                ..current
+            });
+            Some(Annotation { updated_at, ..a })
         };
-        let mut a = before.unwrap_or_else(|| Annotation {
-            deleted_at: Some(now()),
-            ..current.clone()
-        });
-        a.updated_at = touch(current.updated_at);
+        let list = changes.into_iter().filter_map(back).collect();
         self.ann.menu = None;
         self.ann.editor = None;
-        self.store(a, cx);
+        self.store(list, cx);
     }
 
     fn schedule_write(&mut self, delay: Duration, cx: &mut Context<Self>) {
@@ -464,24 +617,10 @@ impl PdfView {
         let Some(file) = self.files.get(self.file).map(|f| f.id) else {
             return;
         };
-        let t = now();
-        let a = Annotation {
-            id: Uuid::now_v7().to_string(),
-            file_id: file,
-            page: page as u32 + 1,
-            kind,
-            color: color.into(),
-            note: String::new(),
-            storage: AnnotationStorage::Pdf,
-            waiting_for: None,
-            created_at: t,
-            updated_at: t,
-            deleted_at: None,
-            extra: Default::default(),
-        };
+        let a = new_note(file, page as u32 + 1, kind, color, String::new());
         let id = a.id.clone();
         self.ann.selection = None;
-        self.put(a, cx);
+        self.put(vec![a], cx);
         if edit {
             self.edit(id, window, cx);
         }
@@ -1144,5 +1283,43 @@ pub(super) fn paint(bgra: &mut [u8], width: u32, page_width: f32, overlay: &Over
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // `gpui` の `test` と重なるので、`*` では取り込まない
+    use super::{AnnotationKind, HIGHLIGHTS, Placed, Uuid, new_note};
+
+    #[test]
+    fn comments_join_the_same_highlight() {
+        let file = Uuid::now_v7();
+        let at = |y0: f32| AnnotationKind::Highlight {
+            quads: vec![papermagi_core::model::Rect {
+                x0: 0.,
+                y0,
+                x1: 9.,
+                y1: y0 + 9.,
+            }],
+            text: String::new(),
+        };
+        let mine = new_note(file, 1, at(0.), HIGHLIGHTS[1], "自分のメモ".into());
+        let placed = |list: &[(u32, f32, &str)]| Placed {
+            file,
+            list: list
+                .iter()
+                .map(|(page, y, note)| (*page, at(*y), HIGHLIGHTS[0], note.to_string()))
+                .collect(),
+            missing: vec![],
+        };
+        let notes = [mine.clone()];
+        let out = placed(&[(1, 0., "AI"), (2, 0., "a"), (2, 0., "b")]).changes(&notes);
+        assert_eq!(out.len(), 2);
+        assert_eq!((&out[0].id, &out[0].color), (&mine.id, &mine.color));
+        assert_eq!(out[0].note, "自分のメモ\n\nAI");
+        assert!(out[0].updated_at > mine.updated_at);
+        assert_eq!(out[1].note, "a\n\nb");
+        // もう付いている場所を頼まれただけなら、何も変えない
+        assert!(placed(&[(1, 0., "")]).changes(&notes).is_empty());
     }
 }

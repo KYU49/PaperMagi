@@ -4,7 +4,7 @@ mod annotate;
 mod cited;
 mod translated;
 
-pub use annotate::{PdfEvent, Tool};
+pub use annotate::{PdfEvent, Tool, add_unseen, place};
 
 use crate::{ime, locale, session::Session, theme, ui, workspace::Workspace};
 use annotate::{Annotating, Overlay};

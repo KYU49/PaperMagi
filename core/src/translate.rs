@@ -228,20 +228,17 @@ fn plamo_prompt(before: &[(String, String)], text: &str) -> String {
 /// Hy-MTに渡す会話。頼み方は、配布元の説明に書かれているもの。
 #[cfg(feature = "native")]
 fn hy_messages(before: &[(String, String)], text: &str) -> Vec<Message> {
-    let ask = |source: &str| Message {
-        role: Role::User,
-        text: format!(
+    let ask = |source: &str| {
+        let text = format!(
             "Translate the following text into Japanese. Note that you should **only output \
              the translated result without any additional explanation**:\n\n{source}"
-        ),
+        );
+        Message::new(Role::User, text)
     };
     let mut out = vec![];
     for (source, target) in before {
         out.push(ask(source));
-        out.push(Message {
-            role: Role::Assistant,
-            text: target.clone(),
-        });
+        out.push(Message::new(Role::Assistant, target));
     }
     out.push(ask(text));
     out

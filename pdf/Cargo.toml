@@ -17,6 +17,7 @@ pdfium-render = { version = "0.9.8", default-features = false, features = ["pdfi
 regex = "1"
 rust-i18n = "4.2"
 thiserror = "2"
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 futures-executor = "0.3"

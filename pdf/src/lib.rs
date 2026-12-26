@@ -9,6 +9,7 @@
 mod engine;
 mod page;
 pub mod paragraphs;
+pub mod quote;
 pub mod references;
 pub mod search;
 pub mod select;
