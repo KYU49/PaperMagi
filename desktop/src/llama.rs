@@ -1,6 +1,6 @@
 //! 翻訳と質問に使う `llama-server` を探し、使う間だけ動かす。
 
-use crate::config::{TranslateConfig, data_dir};
+use crate::config::{Config, data_dir};
 use papermagi_core::{
     Error,
     chat::Server,
@@ -29,7 +29,7 @@ const START_LIMIT: Duration = Duration::from_secs(300);
 /// この端末にある、AIを動かすのに必要なもの。
 #[derive(Clone, Default)]
 pub struct Found {
-    /// 小さい順。
+    /// 用途ごとに、小さい順。
     pub models: Vec<(PathBuf, Kind)>,
     pub program: Option<PathBuf>,
 }
@@ -62,9 +62,35 @@ impl Found {
     }
 }
 
-pub fn models_dir(config: &TranslateConfig) -> PathBuf {
-    let dir = config.models_dir.clone();
-    dir.unwrap_or_else(|| data_dir().join("models"))
+/// モデルの保存先。選んでいなければ、アプリのデータの中。
+pub fn folder(chosen: &Option<PathBuf>) -> PathBuf {
+    let chosen = chosen.clone();
+    chosen.unwrap_or_else(|| data_dir().join("models"))
+}
+
+/// モデルを探す場所と、`llama-server` の場所。
+pub struct Places {
+    translate: PathBuf,
+    chat: PathBuf,
+    program: Option<PathBuf>,
+}
+
+impl Places {
+    pub fn new(config: &Config) -> Self {
+        Self {
+            translate: folder(&config.translate.models_dir),
+            chat: folder(&config.ai.models_dir),
+            program: config.translate.program.clone(),
+        }
+    }
+
+    /// その用途のモデルの保存先。
+    pub fn models(&self, kind: Kind) -> &Path {
+        match kind {
+            Kind::Translate(_) => &self.translate,
+            Kind::Chat => &self.chat,
+        }
+    }
 }
 
 /// `llama-server` のファイルか。
@@ -73,12 +99,17 @@ pub fn is_program(path: &Path) -> bool {
 }
 
 /// ファイルを調べるので、画面のスレッドでは呼ばない。
-pub fn find(config: &TranslateConfig) -> Found {
+pub fn find(places: &Places) -> Found {
     let name = format!("llama-server{}", std::env::consts::EXE_SUFFIX);
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let program = config.program.clone().filter(|p| is_program(p));
+    let program = places.program.clone().filter(|p| is_program(p));
+    // それぞれの保存先から、その用途のモデルだけを取る
+    let mut models = download::find_models(&places.translate);
+    models.retain(|m| m.1 != Kind::Chat);
+    let chat = download::find_models(&places.chat).into_iter();
+    models.extend(chat.filter(|m| m.1 == Kind::Chat));
     Found {
-        models: download::find_models(&models_dir(config)),
+        models,
         program: program.or_else(|| {
             let mut dirs = std::env::split_paths(&path);
             dirs.find_map(|d| Some(d.join(&name)).filter(|p| p.is_file()))
@@ -100,12 +131,12 @@ impl ChatServer {
     /// `tokens` を読める大きさで動かし、接続先を返す。
     pub async fn ready(
         &self,
-        config: TranslateConfig,
+        places: Places,
         chosen: Option<PathBuf>,
         tokens: usize,
     ) -> papermagi_core::Result<Server> {
         let invalid = |s: std::borrow::Cow<str>| Error::Invalid(s.into_owned());
-        let files = tokio::task::spawn_blocking(move || find(&config)).await;
+        let files = tokio::task::spawn_blocking(move || find(&places)).await;
         let found = files.map_err(|e| Error::Invalid(e.to_string()))?;
         let model = found.chat(chosen.as_ref());
         let model = model.ok_or_else(|| invalid(t!("error.ai_no_model")))?;

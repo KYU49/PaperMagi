@@ -159,7 +159,7 @@ impl Workspace {
         }
         (chat.error, chat.step) = (None, None);
         let messages = chat.to_save();
-        let (config, files) = (self.config.ai.clone(), self.config.translate.clone());
+        let (config, places) = (self.config.ai.clone(), llama::Places::new(&self.config));
         let local = self.chat_server.clone();
         self.chat_idle = None;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -172,7 +172,7 @@ impl Workspace {
                 let asked: usize = messages.iter().map(|m| llama::tokens(&m.text)).sum();
                 let needed = llama::tokens(&instructions) + asked + ANSWER;
                 let _ = tx.send(Step::Loading);
-                local.ready(files, config.local_model, needed).await?
+                local.ready(places, config.local_model, needed).await?
             } else {
                 ai::ready_server(config).await?
             };

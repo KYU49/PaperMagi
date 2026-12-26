@@ -22,9 +22,9 @@ pub(super) fn size_text(bytes: u64) -> String {
 impl Workspace {
     /// 端末にあるモデルと `llama-server` を調べる。
     pub(super) fn check_models(&mut self, cx: &mut Context<Self>) {
-        let config = self.config.translate.clone();
+        let places = llama::Places::new(&self.config);
         self.run(
-            async move { llama::find(&config) },
+            async move { llama::find(&places) },
             |this, found, _| {
                 if let Some(Modal::Settings { found: slot, .. }) = &mut this.modal {
                     *slot = Some(found);
@@ -50,7 +50,8 @@ impl Workspace {
         if self.downloads.contains_key(&i) {
             return;
         }
-        let dir = llama::models_dir(&self.config.translate);
+        let places = llama::Places::new(&self.config);
+        let dir = places.models(MODELS[i].kind).to_owned();
         let (tx, mut rx) = tokio::sync::watch::channel(0);
         let work = self.runtime.spawn(async move {
             let on = |n| {
@@ -229,11 +230,20 @@ impl Workspace {
                 )
                 .children(buttons)
         };
-        let dir = llama::models_dir(&self.config.translate);
+        let dir = if chat {
+            &self.config.ai.models_dir
+        } else {
+            &self.config.translate.models_dir
+        };
+        let dir = llama::folder(dir);
         let change = button("models-dir", tr!("translate.change"), Kind::Quiet).on_click(
-            cx.listener(|this, _, _, cx| {
-                let set = |this: &mut Self, path, _: &mut Context<Self>| {
-                    this.config.translate.models_dir = Some(path);
+            cx.listener(move |this, _, _, cx| {
+                let set = move |this: &mut Self, path, _: &mut Context<Self>| {
+                    if chat {
+                        this.config.ai.models_dir = Some(path);
+                    } else {
+                        this.config.translate.models_dir = Some(path);
+                    }
                 };
                 this.choose_path(true, set, cx);
             }),

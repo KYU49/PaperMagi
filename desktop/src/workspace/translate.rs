@@ -592,9 +592,9 @@ impl Workspace {
             return;
         }
         self.jobs.active = true;
-        let config = self.config.translate.clone();
+        let places = llama::Places::new(&self.config);
         self.run(
-            async move { llama::find(&config) },
+            async move { llama::find(&places) },
             move |this, found, cx| {
                 // 探している間に中止したか、別のフォルダを開いた
                 let same = this.session.as_ref().is_some_and(|x| Arc::ptr_eq(x, &s));

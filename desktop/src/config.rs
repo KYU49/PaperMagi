@@ -21,6 +21,8 @@ pub struct AiConfig {
     /// `local` のときに使うモデル。`None` は、保存先にあるものを使う。
     #[serde(default)]
     pub local_model: Option<PathBuf>,
+    /// 質問用のモデルの保存先。
+    pub models_dir: Option<PathBuf>,
     pub url: String,
     /// 空なら、使えるものを自動で選ぶ。
     pub model: String,
@@ -31,6 +33,7 @@ impl Default for AiConfig {
         Self {
             local: true,
             local_model: None,
+            models_dir: None,
             url: chat::DEFAULT_URL.into(),
             model: String::new(),
         }
@@ -41,7 +44,7 @@ impl Default for AiConfig {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TranslateConfig {
-    /// モデルの保存先。質問用のモデルにも使う。
+    /// 翻訳用のモデルの保存先。
     pub models_dir: Option<PathBuf>,
     /// 使うモデル。`None` は、保存先にあるものを使う。
     pub model: Option<PathBuf>,
@@ -181,8 +184,19 @@ impl Config {
     pub fn load() -> Self {
         std::fs::read(data_dir().join("desktop.json"))
             .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
+            .and_then(|b| Self::parse(&b))
             .unwrap_or_default()
+    }
+
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        let raw: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+        // 前の版では、質問用と翻訳用のモデルを同じ保存先に置いていた
+        let shared = raw["ai"].get("models_dir").is_none();
+        let mut config: Self = serde_json::from_value(raw).ok()?;
+        if shared {
+            config.ai.models_dir = config.translate.models_dir.clone();
+        }
+        Some(config)
     }
 
     /// 保存できなくても、使い続けるのに支障はない。
@@ -199,5 +213,29 @@ impl Config {
         self.search_history.insert(0, query.to_owned());
         self.search_history.truncate(MAX_HISTORY);
         self.save();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_folders_are_separate() {
+        // 前の版の設定では、翻訳用の保存先を引き継ぐ
+        let old = br#"{"ai":{"local":true},"translate":{"models_dir":"a"}}"#;
+        let mut config = Config::parse(old).unwrap();
+        assert_eq!(config.ai.models_dir, Some("a".into()));
+
+        // その後は、片方を変えてももう片方は変わらない
+        config.ai.models_dir = Some("b".into());
+        let config = Config::parse(&serde_json::to_vec(&config).unwrap()).unwrap();
+        assert_eq!(config.translate.models_dir, Some("a".into()));
+        assert_eq!(config.ai.models_dir, Some("b".into()));
+
+        let mut new = Config::default();
+        new.translate.models_dir = Some("a".into());
+        let new = Config::parse(&serde_json::to_vec(&new).unwrap()).unwrap();
+        assert_eq!(new.ai.models_dir, None);
     }
 }
