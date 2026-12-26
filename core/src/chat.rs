@@ -164,6 +164,10 @@ these tags. After your answer, write one line for each passage:
 Keep it to the relevant phrase or sentences.
   - Leave out <note>...</note> unless the user asks for comments. Write comments in the language \
 of the user's question.
+  - When passages are close together (the same paragraph or neighboring sentences), do not comment \
+on each of them. Write one short comment for all of them, after the last one:
+<highlight page=\"3\">passage A</highlight>
+<highlight page=\"3\">passage B</highlight><note>one comment on A and B</note>
   - Add color=\"yellow\", \"blue\", \"green\", \"pink\" or \"orange\" after the page only if the user \
 asks for colors.
   - The user cannot see the tags, so also say briefly in the answer what you highlight.

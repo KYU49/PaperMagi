@@ -289,7 +289,7 @@ fn near(a: f32, b: f32) -> bool {
     (a - b).abs() < 0.1
 }
 
-fn same_rect(a: &Rect, b: &Rect) -> bool {
+pub fn same_rect(a: &Rect, b: &Rect) -> bool {
     near(a.x0, b.x0) && near(a.y0, b.y0) && near(a.x1, b.x1) && near(a.y1, b.y1)
 }
 

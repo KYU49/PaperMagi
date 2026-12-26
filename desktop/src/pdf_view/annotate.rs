@@ -13,7 +13,7 @@ use papermagi_core::{
     Error,
     annotations::{self, Reconciled},
     chat::Mark,
-    model::{AnnotationSet, now, touch},
+    model::{AnnotationSet, Rect, now, touch},
     sync::conflict::merge_annotations,
 };
 use papermagi_pdf::{quote::Quotes, select};
@@ -212,10 +212,23 @@ pub(super) async fn open(
 /// AIが選んだ文の、PDFでの場所。
 pub struct Placed {
     pub file: Uuid,
-    /// 1から始まるページ番号、範囲、色、コメント。
-    list: Vec<(u32, AnnotationKind, &'static str, String)>,
+    list: Vec<Passage>,
     pub missing: Vec<String>,
 }
+
+struct Passage {
+    /// 1から始まるページ番号。
+    page: u32,
+    /// ページの中での、文字の順番。
+    chars: Range<usize>,
+    quads: Vec<Rect>,
+    text: String,
+    color: &'static str,
+    note: String,
+}
+
+/// コメントを1つにまとめる、文と文の間の文字数。2段組みの5行ほど。
+const NEAR: usize = 300;
 
 /// AIが選んだ文を、論文の本文のPDFから探す。
 ///
@@ -258,6 +271,10 @@ pub async fn place(
         }
         let mut note = m.note;
         for f in found {
+            let (Some(first), Some(last)) = (f.ranges.first(), f.ranges.last()) else {
+                continue;
+            };
+            let range = first.start..last.end;
             let (size, chars) = (&doc.info.pages[f.page], &pages[f.page]);
             let parts: Vec<_> = f
                 .ranges
@@ -266,49 +283,100 @@ pub async fn place(
                 .collect();
             let rects = parts.iter().flat_map(|s| &s.rects);
             let texts: Vec<&str> = parts.iter().map(|s| s.text.as_str()).collect();
-            let kind = AnnotationKind::Highlight {
+            out.list.push(Passage {
+                page: f.page as u32 + 1,
+                chars: range,
                 quads: rects.map(|r| size.rect_to_pdf(r)).collect(),
                 text: texts.join(" "),
-            };
-            let color = m.color.map_or(color, |i| HIGHLIGHTS[i]);
-            // ページをまたぐ文では、コメントは最初の方にだけ付ける
-            let note = std::mem::take(&mut note);
-            out.list.push((f.page as u32 + 1, kind, color, note));
+                color: m.color.map_or(color, |i| HIGHLIGHTS[i]),
+                // ページをまたぐ文では、コメントは最初の方にだけ付ける
+                note: std::mem::take(&mut note),
+            });
         }
     }
     Ok(out)
 }
 
+/// コメントを書き足す。もう書いてあれば、何もせず偽を返す。
+fn join_note(note: &mut String, more: &str) -> bool {
+    if note.contains(more) {
+        return false;
+    }
+    if !note.is_empty() {
+        note.push_str("\n\n");
+    }
+    note.push_str(more);
+    true
+}
+
+/// `more` の範囲が、全部 `quads` に含まれているか。
+fn covers(quads: &[Rect], more: &[Rect]) -> bool {
+    more.iter()
+        .all(|m| quads.iter().any(|q| annotations::same_rect(q, m)))
+}
+
 impl Placed {
     /// 付けるか変える注釈。同じ場所にもうあれば、コメントだけを書き足す。
+    ///
+    /// 近くに並ぶ文は、1つの注釈にまとめる。1文ごとに分けると、似たコメントが欄にいくつも並ぶため。
     fn changes(self, notes: &[Annotation]) -> Vec<Annotation> {
         let mut out: Vec<Annotation> = vec![];
-        for (page, kind, color, note) in self.list {
-            let same = |a: &&Annotation| {
-                a.file_id == self.file
-                    && a.page == page
-                    && a.deleted_at.is_none()
-                    && annotations::same_place(&a.kind, &kind)
-            };
-            let made = out.iter().position(|a| same(&a));
-            let old = match made {
-                Some(i) => Some(out.remove(i)),
-                None => notes.iter().find(same).cloned(),
-            };
-            let Some(mut a) = old else {
-                out.push(new_note(self.file, page, kind, color, note));
-                continue;
-            };
-            if !a.note.contains(&note) {
-                if !a.note.is_empty() {
-                    a.note.push_str("\n\n");
+        let mut groups: Vec<Vec<Passage>> = vec![];
+        let mut list = self.list;
+        list.sort_by_key(|s| (s.page, s.chars.start));
+        for spot in list {
+            let old = notes.iter().find(|a| {
+                let here = a.file_id == self.file && a.page == spot.page && a.deleted_at.is_none();
+                here && matches!(&a.kind, AnnotationKind::Highlight { quads, .. } if covers(quads, &spot.quads))
+            });
+            if let Some(old) = old {
+                let made = out.iter().position(|a| a.id == old.id);
+                let mut a = made.map_or_else(|| old.clone(), |i| out.remove(i));
+                if join_note(&mut a.note, &spot.note) {
+                    a.updated_at = touch(a.updated_at);
+                    out.push(a);
+                } else if made.is_some() {
+                    out.push(a);
                 }
-                a.note.push_str(&note);
-                a.updated_at = touch(a.updated_at);
-                out.push(a);
-            } else if made.is_some() {
-                out.push(a);
+                continue;
             }
+            let near = |g: &&mut Vec<Passage>| {
+                g.last().is_some_and(|last| {
+                    let end = g.iter().map(|s| s.chars.end).max().unwrap_or(0);
+                    (last.page, last.color) == (spot.page, spot.color)
+                        && spot.chars.start <= end + NEAR
+                })
+            };
+            match groups.iter_mut().rev().find(near) {
+                Some(g) => g.push(spot),
+                None => groups.push(vec![spot]),
+            }
+        }
+        for group in groups {
+            // コメントがなければ欄に並ばないので、1つずつ消せるように分けておく
+            let apart = group.iter().all(|s| s.note.is_empty());
+            let mut merged: Vec<Passage> = vec![];
+            for s in group {
+                match merged.last_mut() {
+                    Some(m) if covers(&m.quads, &s.quads) => {
+                        join_note(&mut m.note, &s.note);
+                    }
+                    Some(m) if !apart => {
+                        m.quads.extend(s.quads);
+                        m.text.push('\n');
+                        m.text.push_str(&s.text);
+                        join_note(&mut m.note, &s.note);
+                    }
+                    _ => merged.push(s),
+                }
+            }
+            out.extend(merged.into_iter().map(|s| {
+                let kind = AnnotationKind::Highlight {
+                    quads: s.quads,
+                    text: s.text,
+                };
+                new_note(self.file, s.page, kind, s.color, s.note)
+            }));
         }
         out
     }
@@ -1314,37 +1382,84 @@ pub(super) fn paint(bgra: &mut [u8], width: u32, page_width: f32, overlay: &Over
 #[cfg(test)]
 mod tests {
     // `gpui` の `test` と重なるので、`*` では取り込まない
-    use super::{AnnotationKind, HIGHLIGHTS, Placed, Uuid, new_note};
+    use super::{Annotation, AnnotationKind, HIGHLIGHTS, Passage, Placed, Rect, Uuid, new_note};
+
+    fn rect(y0: f32) -> Rect {
+        let (x0, x1, y1) = (0., 9., y0 + 9.);
+        Rect { x0, y0, x1, y1 }
+    }
+
+    /// ページ、文字の順番、コメント。
+    fn placed(file: Uuid, list: &[(u32, usize, &str)]) -> Placed {
+        let spot = |(page, at, note): &(u32, usize, &str)| Passage {
+            page: *page,
+            chars: *at..at + 50,
+            quads: vec![rect(*at as f32)],
+            text: format!("文{at}"),
+            color: HIGHLIGHTS[0],
+            note: note.to_string(),
+        };
+        Placed {
+            file,
+            list: list.iter().map(spot).collect(),
+            missing: vec![],
+        }
+    }
+
+    fn quads(a: &Annotation) -> usize {
+        match &a.kind {
+            AnnotationKind::Highlight { quads, .. } => quads.len(),
+            _ => 0,
+        }
+    }
 
     #[test]
     fn comments_join_the_same_highlight() {
         let file = Uuid::now_v7();
-        let at = |y0: f32| AnnotationKind::Highlight {
-            quads: vec![papermagi_core::model::Rect {
-                x0: 0.,
-                y0,
-                x1: 9.,
-                y1: y0 + 9.,
-            }],
+        let kind = AnnotationKind::Highlight {
+            quads: vec![rect(0.), rect(100.)],
             text: String::new(),
         };
-        let mine = new_note(file, 1, at(0.), HIGHLIGHTS[1], "自分のメモ".into());
-        let placed = |list: &[(u32, f32, &str)]| Placed {
-            file,
-            list: list
-                .iter()
-                .map(|(page, y, note)| (*page, at(*y), HIGHLIGHTS[0], note.to_string()))
-                .collect(),
-            missing: vec![],
-        };
+        let mine = new_note(file, 1, kind, HIGHLIGHTS[1], "自分のメモ".into());
         let notes = [mine.clone()];
-        let out = placed(&[(1, 0., "AI"), (2, 0., "a"), (2, 0., "b")]).changes(&notes);
+        let out = placed(file, &[(1, 0, "AI"), (2, 0, "a"), (2, 0, "b")]).changes(&notes);
         assert_eq!(out.len(), 2);
         assert_eq!((&out[0].id, &out[0].color), (&mine.id, &mine.color));
-        assert_eq!(out[0].note, "自分のメモ\n\nAI");
+        assert_eq!(
+            (out[0].note.as_str(), quads(&out[0])),
+            ("自分のメモ\n\nAI", 2)
+        );
         assert!(out[0].updated_at > mine.updated_at);
-        assert_eq!(out[1].note, "a\n\nb");
+        assert_eq!((out[1].note.as_str(), quads(&out[1])), ("a\n\nb", 1));
         // もう付いている場所を頼まれただけなら、何も変えない
-        assert!(placed(&[(1, 0., "")]).changes(&notes).is_empty());
+        let again = placed(file, &[(1, 0, ""), (1, 100, "")]);
+        assert!(again.changes(&notes).is_empty());
+    }
+
+    #[test]
+    fn comments_nearby_become_one() {
+        let file = Uuid::now_v7();
+        let made = |list: &[(u32, usize, &str)]| -> Vec<_> {
+            let out = placed(file, list).changes(&[]);
+            out.into_iter()
+                .map(|a| (a.page, quads(&a), a.note))
+                .collect()
+        };
+        // 書いた順ではなく、ページでの順に並べる。離れた文と次のページは分ける
+        assert_eq!(
+            made(&[(1, 200, "b"), (1, 0, "a"), (1, 900, "c"), (2, 0, "d")]),
+            [
+                (1, 2, "a\n\nb".into()),
+                (1, 1, "c".into()),
+                (2, 1, "d".into())
+            ]
+        );
+        // 最後にだけ書いたコメントは、近くの文全体に付ける
+        assert_eq!(
+            made(&[(1, 0, ""), (1, 100, ""), (1, 200, "c")]),
+            [(1, 3, "c".into())]
+        );
+        // コメントがなければ、まとめない
+        assert_eq!(made(&[(1, 0, ""), (1, 100, "")]).len(), 2);
     }
 }
