@@ -6,7 +6,7 @@ mod translated;
 
 pub use annotate::{PdfEvent, Tool};
 
-use crate::{ime, locale, session::Session, theme, ui};
+use crate::{ime, locale, session::Session, theme, ui, workspace::Workspace};
 use annotate::{Annotating, Overlay};
 use cited::Citations;
 use gpui::{prelude::*, *};
@@ -119,6 +119,7 @@ struct ImageKey {
 
 pub struct PdfView {
     session: Arc<Session>,
+    workspace: WeakEntity<Workspace>,
     pub paper_id: Uuid,
     pub files: Vec<PaperFile>,
     pub file: usize,
@@ -178,6 +179,7 @@ impl PdfView {
     /// `file` は最初に表示するPDF。`None` なら本文。
     pub fn new(
         session: Arc<Session>,
+        workspace: WeakEntity<Workspace>,
         paper: &Paper,
         file: Option<Uuid>,
         cx: &mut Context<Self>,
@@ -187,6 +189,7 @@ impl PdfView {
         let first = files.iter().position(|f| Some(f.id) == file);
         let this = Self {
             session,
+            workspace,
             paper_id: paper.id,
             files,
             file: first.unwrap_or(0),

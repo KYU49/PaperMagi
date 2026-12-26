@@ -3,9 +3,9 @@
 import { useSignal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import { type Cited, type Reference, run } from "../api";
-import { authorNames, journalLine } from "../detail";
+import { AbstractTitle, authorNames, journalLine } from "../detail";
 import { tr } from "../i18n";
-import { openPaper, showInList } from "../state";
+import { abstractOriginal, openPaper, showInList } from "../state";
 import { Button, MenuAt } from "../ui";
 import type { Reader } from "./reader";
 
@@ -52,7 +52,14 @@ export function CitedPopup({
             {journalLine(b)}
             {b.issued && ` (${b.issued.year})`}
           </div>
-          {b.abstract && <div class="cited-abstract">{b.abstract}</div>}
+          {b.abstract && (
+            <>
+              <AbstractTitle translated={c.abstract_ja} />
+              <div class="cited-abstract">
+                {(!abstractOriginal.value && c.abstract_ja) || b.abstract}
+              </div>
+            </>
+          )}
         </>
       ) : (
         <div class="muted">{error.value ?? tr(c ? "reader.cited_none" : "reader.cited_loading")}</div>

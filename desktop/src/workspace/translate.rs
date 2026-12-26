@@ -19,20 +19,23 @@ const CONTEXT: u32 = 8192;
 const TITLES_AT_ONCE: usize = 100;
 const TITLES_INTERVAL: Duration = Duration::from_secs(30);
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Kind {
     Body {
         /// 訳文があっても訳し直す。
         again: bool,
     },
     Field(Field),
+    /// 引用文献の抄録の原文。取り込んでいない論文なので、訳文は保存しない。
+    Cited(Arc<str>),
 }
 
 const TITLE: Kind = Kind::Field(Field::Title);
 const ABSTRACT: Kind = Kind::Field(Field::Abstract);
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Job {
+    /// 引用文献の抄録では、それを引用している論文。
     paper: Uuid,
     kind: Kind,
     /// 利用者が頼んだものではない翻訳。訳すものがなくても知らせない。
@@ -47,6 +50,20 @@ impl Job {
     fn is_body(&self) -> bool {
         matches!(self.kind, Kind::Body { .. })
     }
+
+    /// 抄録か。すぐに読みたいものなので、先に訳す。
+    fn is_abstract(&self) -> bool {
+        matches!(self.kind, ABSTRACT | Kind::Cited(_))
+    }
+}
+
+/// 画面に出す抄録。
+pub(crate) struct Abstract {
+    pub text: SharedString,
+    /// 翻訳や、原文との切り替えのボタン。日本語の抄録では `None`。
+    pub action: Option<SharedString>,
+    pub translated: bool,
+    pub waiting: bool,
 }
 
 type Queue = Arc<Mutex<VecDeque<Job>>>;
@@ -71,7 +88,7 @@ enum Event {
     Text(usize, String),
     Finished(Job, Result<(), String>),
     /// 題名か抄録の訳文。訳すものがなければ `None`。
-    Field(Job, Field, Result<Option<String>, String>),
+    Field(Job, Result<Option<String>, String>),
 }
 
 struct Current {
@@ -96,6 +113,8 @@ pub(super) struct Jobs {
     asked: HashSet<Uuid>,
     /// 抄録の訳を待っている論文。
     abstracts: HashSet<Uuid>,
+    /// 引用文献の抄録の、原文と訳文。待っている間は `None`。
+    cited: HashMap<Arc<str>, Option<SharedString>>,
 }
 
 impl Jobs {
@@ -143,25 +162,21 @@ impl Jobs {
             tr!("translate.running", percent = percent)
         })
     }
-
-    pub(super) fn has_abstract(&self, paper: Uuid) -> bool {
-        self.abstracts.contains(&paper)
-    }
 }
 
 /// 訳すPDFと段落。訳文がすでにあれば `None`。
 async fn prepare(
     s: &Session,
-    job: Job,
+    paper: Uuid,
     again: bool,
 ) -> Result<Option<(Uuid, Vec<Paragraph>)>, String> {
     let error = |e: papermagi_core::Error| e.to_string();
     let repo = s.library.repository();
-    let paper = repo.paper(job.paper).await.map_err(error)?;
+    let paper = repo.paper(paper).await.map_err(error)?;
     let file = paper.active_files().find(|f| f.role == FileRole::Main);
     let file = file.ok_or_else(|| t!("reader.no_pdf").into_owned())?;
     // 読めないときは、同期の途中かもしれないので、訳し直して上書きしない
-    let old = Translation::load(repo, job.paper).await.map_err(error)?;
+    let old = Translation::load(repo, paper.id).await.map_err(error)?;
     if old.is_some_and(|t| t.file_id == file.id && !again) {
         return Ok(None);
     }
@@ -193,7 +208,7 @@ async fn next(queue: &Queue, tx: &UnboundedSender<Event>) -> Option<Job> {
     let open = looking_at(tx).await.map(|x| x.0);
     let mut queue = lock(queue);
     let find = |f: &dyn Fn(&Job) -> bool| queue.iter().position(f);
-    let i = find(&|j| j.kind == ABSTRACT)
+    let i = find(&Job::is_abstract)
         .or_else(|| find(&|j| j.is_body() && Some(j.paper) == open))
         .or_else(|| find(&|j| j.is_body()));
     queue.remove(i.unwrap_or(0))
@@ -201,13 +216,18 @@ async fn next(queue: &Queue, tx: &UnboundedSender<Event>) -> Option<Job> {
 
 fn next_abstract(queue: &Queue) -> Option<Job> {
     let mut queue = lock(queue);
-    let i = queue.iter().position(|j| j.kind == ABSTRACT)?;
+    let i = queue.iter().position(Job::is_abstract)?;
     queue.remove(i)
 }
 
 /// 題名か抄録のうち、まだ訳していない外国語の原文。
-async fn untranslated(s: &Session, paper: Uuid, f: Field) -> Result<Option<String>, String> {
-    let paper = s.library.paper(paper).await;
+async fn untranslated(s: &Session, job: &Job) -> Result<Option<String>, String> {
+    let f = match &job.kind {
+        Kind::Field(f) => *f,
+        Kind::Cited(source) => return Ok(Some(source.to_string())),
+        Kind::Body { .. } => return Ok(None),
+    };
+    let paper = s.library.paper(job.paper).await;
     let paper = paper.map_err(|e| e.to_string())?;
     let source = f.source(&paper).filter(|t| translate::is_foreign(t));
     let source = source.filter(|_| f.translated(&paper).is_none());
@@ -228,7 +248,6 @@ impl Model {
         &self,
         s: &Session,
         job: Job,
-        f: Field,
         source: &str,
         tx: &UnboundedSender<Event>,
     ) -> Result<(), String> {
@@ -242,22 +261,23 @@ impl Model {
             Err(t!("translate.failed").into_owned())
         } else {
             let text = lines.join("\n");
-            match f {
-                Field::Title => {
+            match job.kind {
+                TITLE => {
                     let title = Translated::new(source, &text, &self.name);
                     lock(&self.titles).push((job.paper, title));
                     Ok(Some(text))
                 }
-                Field::Abstract => {
+                Kind::Field(f) => {
                     let saved = s
                         .library
                         .set_translated(job.paper, f, source, &text, &self.name);
                     let saved = saved.await.map_err(|e| e.to_string());
                     saved.map(|saved| saved.then_some(text))
                 }
+                Kind::Cited(_) | Kind::Body { .. } => Ok(Some(text)),
             }
         };
-        let _ = tx.send(Event::Field(job, f, result));
+        let _ = tx.send(Event::Field(job, result));
         Ok(())
     }
 }
@@ -281,23 +301,23 @@ async fn work(
         }
         // 訳すものがあると分かるまで、モデルを読み込まない
         let (body, field) = match job.kind {
-            Kind::Body { again } => match prepare(&s, job, again).await {
+            Kind::Body { again } => match prepare(&s, job.paper, again).await {
                 Ok(Some(found)) => (Some(found), None),
                 other => {
                     let _ = tx.send(Event::Finished(job, other.map(drop)));
                     continue;
                 }
             },
-            Kind::Field(f) => match untranslated(&s, job.paper, f).await {
-                Ok(Some(source)) => (None, Some((f, source))),
+            _ => match untranslated(&s, &job).await {
+                Ok(Some(source)) => (None, Some(source)),
                 other => {
-                    let _ = tx.send(Event::Field(job, f, other.map(|_| None)));
+                    let _ = tx.send(Event::Field(job, other.map(|_| None)));
                     continue;
                 }
             },
         };
         if let Some((file, list)) = &body {
-            let _ = tx.send(Event::Started(job, *file, list.clone()));
+            let _ = tx.send(Event::Started(job.clone(), *file, list.clone()));
         }
         let running = match llama.take() {
             Some(l) => l,
@@ -310,10 +330,10 @@ async fn work(
             name: name.to_string(),
         };
         llama = Some(running);
-        if let Some((f, source)) = field {
-            model.field(&s, job, f, &source, &tx).await?;
-        }
         let Some((file, mut list)) = body else {
+            if let Some(source) = field {
+                model.field(&s, job, &source, &tx).await?;
+            }
             continue;
         };
         let mut translator = Translator::new(model.server.clone(), family);
@@ -322,12 +342,12 @@ async fn work(
         loop {
             // 本文は時間がかかるので、抄録を頼まれたら先に訳す
             while let Some(j) = next_abstract(&queue) {
-                match untranslated(&s, j.paper, Field::Abstract).await {
+                match untranslated(&s, &j).await {
                     Ok(Some(source)) => {
-                        model.field(&s, j, Field::Abstract, &source, &tx).await?;
+                        model.field(&s, j, &source, &tx).await?;
                     }
                     other => {
-                        let _ = tx.send(Event::Field(j, Field::Abstract, other.map(|_| None)));
+                        let _ = tx.send(Event::Field(j, other.map(|_| None)));
                     }
                 }
             }
@@ -384,7 +404,7 @@ impl Workspace {
         if self.config.translate.auto {
             let kinds = [ABSTRACT, TITLE, Kind::Body { again: false }];
             let jobs = papers.into_iter().flat_map(|paper| {
-                kinds.map(|kind| Job {
+                kinds.clone().map(|kind| Job {
                     paper,
                     kind,
                     auto: true,
@@ -399,7 +419,10 @@ impl Workspace {
         self.config.titles_translated ^= true;
         self.config.save();
         if self.config.titles_translated {
-            let waiting = self.jobs.lock().iter().map(|j| j.paper).collect();
+            let queue = self.jobs.lock();
+            let titles = queue.iter().filter(|j| j.is_title());
+            let waiting = titles.map(|j| j.paper).collect();
+            drop(queue);
             self.jobs.asked = waiting;
             self.translate_titles(Some(window.window_handle()), cx);
         }
@@ -432,12 +455,64 @@ impl Workspace {
         }
     }
 
+    /// 抄録の訳文か原文。`paper` は取り込み済みの論文。引用文献では `None` のことがある。
+    pub(crate) fn abstract_of(&self, paper: Option<&Paper>, source: &str) -> Abstract {
+        let (text, waiting) = match paper {
+            Some(p) => {
+                let text = p.translated_abstract().map(|t| t.to_owned().into());
+                (text, self.jobs.abstracts.contains(&p.id))
+            }
+            None => {
+                let found = self.jobs.cited.get(source);
+                (found.cloned().flatten(), found.is_some_and(Option::is_none))
+            }
+        };
+        let (translated, original) = (text.is_some(), self.config.abstract_original);
+        let action = match (waiting, translated) {
+            (true, _) => Some(tr!("translate.working")),
+            (_, true) if original => Some(tr!("translate.show")),
+            (_, true) => Some(tr!("translate.original")),
+            _ => translate::is_foreign(source).then(|| tr!("translate.run")),
+        };
+        Abstract {
+            text: text
+                .filter(|_| !original)
+                .unwrap_or_else(|| source.to_owned().into()),
+            action,
+            translated,
+            waiting,
+        }
+    }
+
     /// 抄録の訳文と原文を切り替える。訳文がなければ翻訳する。
     pub(super) fn toggle_abstract(
         &mut self,
         paper: Uuid,
         translated: bool,
-        window: &Window,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        self.switch_abstract(paper, ABSTRACT, translated, window, cx);
+    }
+
+    /// 取り込んでいない引用文献の抄録で、同じことをする。`paper` は引用している論文。
+    pub(super) fn toggle_cited_abstract(
+        &mut self,
+        paper: Uuid,
+        source: &str,
+        translated: bool,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        self.switch_abstract(paper, Kind::Cited(source.into()), translated, window, cx);
+    }
+
+    fn switch_abstract(
+        &mut self,
+        paper: Uuid,
+        kind: Kind,
+        translated: bool,
+        window: AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
         self.config.abstract_original = translated && !self.config.abstract_original;
@@ -445,10 +520,10 @@ impl Workspace {
         if !translated {
             let job = Job {
                 paper,
-                kind: ABSTRACT,
+                kind,
                 auto: false,
             };
-            self.enqueue(vec![job], Some(window.window_handle()), cx);
+            self.enqueue(vec![job], Some(window), cx);
         }
         cx.notify();
     }
@@ -460,10 +535,16 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         for job in jobs {
-            match job.kind {
+            match &job.kind {
                 Kind::Body { .. } if self.jobs.progress(job.paper).is_some() => continue,
-                ABSTRACT if !self.jobs.abstracts.insert(job.paper) => continue,
-                TITLE => {
+                &ABSTRACT if !self.jobs.abstracts.insert(job.paper) => continue,
+                Kind::Cited(source) => {
+                    if self.jobs.cited.contains_key(source) {
+                        continue;
+                    }
+                    self.jobs.cited.insert(source.clone(), None);
+                }
+                &TITLE => {
                     self.jobs.asked.insert(job.paper);
                     self.jobs.titles.1 += 1;
                 }
@@ -508,6 +589,7 @@ impl Workspace {
                         let asked: Vec<Job> = jobs.into_iter().filter(|j| !j.auto).collect();
                         if !asked.is_empty() {
                             let next = AfterLicense::Translate(asked);
+                            this.close_cited(cx);
                             this.modal = Some(Modal::License(next));
                         }
                     }
@@ -519,6 +601,7 @@ impl Workspace {
                         this.stop_jobs(cx);
                         this.give_up_titles(&jobs);
                         if let Some(window) = window {
+                            this.close_cited(cx);
                             let this = cx.entity();
                             cx.defer(move |cx| {
                                 let _ = window.update(cx, |_, window, cx| {
@@ -602,6 +685,7 @@ impl Workspace {
         (self.jobs.active, self.jobs.running) = (false, None);
         self.jobs.titles = (0, 0);
         self.jobs.abstracts.clear();
+        self.jobs.cited.retain(|_, text| text.is_some());
         if let Some(c) = self.jobs.current.take()
             && let Some(view) = self.view_of(c.paper)
         {
@@ -612,6 +696,13 @@ impl Workspace {
             });
         }
         cx.notify();
+    }
+
+    /// 引用文献の枠を閉じる。ダイアログより手前に出るため。
+    fn close_cited(&self, cx: &mut Context<Self>) {
+        if let Some(view) = self.active_view() {
+            view.update(cx, |v, cx| v.close_cited(cx));
+        }
     }
 
     fn view_of(&self, paper: Uuid) -> Option<Entity<PdfView>> {
@@ -673,9 +764,19 @@ impl Workspace {
                     }
                 }
             }
-            Event::Field(job, f, result) => {
-                match f {
-                    Field::Title => {
+            Event::Field(job, result) => {
+                match &job.kind {
+                    Kind::Cited(source) => {
+                        let text = result.as_ref().ok().cloned().flatten();
+                        match text {
+                            Some(t) => self.jobs.cited.insert(source.clone(), Some(t.into())),
+                            None => self.jobs.cited.remove(source),
+                        };
+                    }
+                    &ABSTRACT => {
+                        self.jobs.abstracts.remove(&job.paper);
+                    }
+                    _ => {
                         self.jobs.titles.0 += 1;
                         if let Ok(Some(text)) = &result {
                             let rows = self.rows.iter_mut();
@@ -683,20 +784,22 @@ impl Workspace {
                             rows.for_each(|r| r.title_ja = Some(text.clone()));
                         }
                     }
-                    Field::Abstract => {
-                        self.jobs.abstracts.remove(&job.paper);
-                    }
                 }
                 match result {
                     Ok(None) => {}
                     Ok(Some(_)) => {
                         let shown = self.detail.as_ref().map(|d| d.paper.id);
-                        if shown == Some(job.paper) {
+                        if shown == Some(job.paper) && !matches!(job.kind, Kind::Cited(_)) {
                             self.load_detail(cx);
+                        }
+                        if job.kind == ABSTRACT
+                            && let Some(view) = self.active_view()
+                        {
+                            view.update(cx, |v, cx| v.reload_cited(job.paper, cx));
                         }
                     }
                     // 題名は数が多いので、訳せなかったものは原文のままにする
-                    Err(e) if !job.auto && f == Field::Abstract => self.fail(e, cx),
+                    Err(e) if !job.auto && job.is_abstract() => self.fail(e, cx),
                     Err(_) => {}
                 }
             }

@@ -138,6 +138,8 @@ class CitedPaper(j: JSONObject) {
     val url = j.text("url")
     /** 取り込み済みなら、その論文。 */
     val paper = j.text("paper")
+    /** 取り込み済みで、デスクトップ版で訳してあれば、抄録の訳文。 */
+    val abstractTranslated = j.text("abstract_ja")
 }
 
 /** 点滅させる範囲。同じ場所でも、移動するたびに作り直す。 */

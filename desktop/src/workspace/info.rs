@@ -6,10 +6,7 @@ use gpui_component::{
     input::{Input, Textarea},
     scroll::ScrollableElement,
 };
-use papermagi_core::{
-    model::{Annotation, IssuedDate},
-    translate::is_foreign,
-};
+use papermagi_core::model::{Annotation, IssuedDate};
 
 /// 表示するメモ。書いてある順（ページ順）に並べる。
 fn visible_notes(d: &Detail) -> Vec<&Annotation> {
@@ -196,29 +193,17 @@ impl Workspace {
             .children(self.render_waiting(d, cx))
             .child(self.render_files(p, cx));
         if let Some(a) = &b.abstract_text {
-            let translated = p.translated_abstract();
-            let shown = translated.filter(|_| !self.config.abstract_original);
-            let text = shown.unwrap_or(a).to_owned();
-            let (exists, shown) = (translated.is_some(), shown.is_some());
-            let label = if self.jobs.has_abstract(id) {
-                Some(tr!("translate.working"))
-            } else if shown {
-                Some(tr!("translate.original"))
-            } else if exists {
-                Some(tr!("translate.show"))
-            } else {
-                is_foreign(a).then(|| tr!("translate.run"))
-            };
-            let action = label.map(|label| {
+            let a = self.abstract_of(Some(p), a);
+            let action = a.action.map(|label| {
                 button("abstract-translate", label, Kind::Outline)
-                    .disabled(self.jobs.has_abstract(id))
+                    .disabled(a.waiting)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.toggle_abstract(id, exists, window, cx)
+                        this.toggle_abstract(id, a.translated, window.window_handle(), cx)
                     }))
             });
             out = out
                 .child(ui::section(tr!("paper.abstract"), div().children(action)))
-                .child(div().child(text));
+                .child(div().child(a.text));
         }
         if !b.keywords.is_empty() {
             out = out

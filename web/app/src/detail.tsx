@@ -38,6 +38,21 @@ export function journalLine(b: Biblio): string {
   return s;
 }
 
+/** 抄録の見出し。訳文があれば、原文と切り替えるボタンを付ける。 */
+export const AbstractTitle = ({ translated }: { translated: string | null }) => (
+  <FieldTitle
+    action={
+      translated && (
+        <Button kind="outlined" onClick={() => (abstractOriginal.value = !abstractOriginal.value)}>
+          {abstractOriginal.value ? tr("translate.show") : tr("translate.original")}
+        </Button>
+      )
+    }
+  >
+    {tr("paper.abstract")}
+  </FieldTitle>
+);
+
 function dateText(date: PartialDate | undefined): string {
   if (!date) return "";
   const two = (v: number) => String(v).padStart(2, "0");
@@ -244,20 +259,7 @@ export function Detail() {
 
       {b.abstract && (
         <>
-          <FieldTitle
-            action={
-              abstract_ja && (
-                <Button
-                  kind="outlined"
-                  onClick={() => (abstractOriginal.value = !abstractOriginal.value)}
-                >
-                  {abstractOriginal.value ? tr("translate.show") : tr("translate.original")}
-                </Button>
-              )
-            }
-          >
-            {tr("paper.abstract")}
-          </FieldTitle>
+          <AbstractTitle translated={abstract_ja} />
           <div>{(!abstractOriginal.value && abstract_ja) || b.abstract}</div>
         </>
       )}

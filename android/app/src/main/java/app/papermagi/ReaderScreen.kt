@@ -300,7 +300,7 @@ private fun CitedPopup(r: Reference, close: () -> Unit, closeList: () -> Unit) {
         Text(authors(biblio), maxLines = 3, overflow = TextOverflow.Ellipsis)
         val year = biblio.optJSONObject("issued")?.let { " (${it.getInt("year")})" }.orEmpty()
         Text(journal(biblio) + year, color = Muted)
-        biblio.text("abstract")?.let { Text(it, Modifier.padding(top = 6.dp)) }
+        biblio.text("abstract")?.let { Abstract(it, found.abstractTranslated) }
     }
 }
 

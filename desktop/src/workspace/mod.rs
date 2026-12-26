@@ -1332,8 +1332,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let spread = self.config.spread;
+        let workspace = cx.weak_entity();
         let view = cx.new(|cx| {
-            let mut v = PdfView::new(session, p, file, cx);
+            let mut v = PdfView::new(session, workspace, p, file, cx);
             v.set_spread(spread, cx);
             v
         });
@@ -1365,6 +1366,18 @@ impl Workspace {
                     });
                 });
             }
+            PdfEvent::Abstract {
+                paper,
+                source,
+                translated,
+                window,
+            } => match paper {
+                Some(id) => this.toggle_abstract(*id, *translated, *window, cx),
+                None => {
+                    let citing = view.read(cx).paper_id;
+                    this.toggle_cited_abstract(citing, source, *translated, *window, cx)
+                }
+            },
             PdfEvent::Delete(id) => {
                 this.modal = Some(Modal::DeleteNote(view, id.clone()));
                 cx.notify();

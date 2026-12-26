@@ -696,6 +696,7 @@ impl App {
                     "url": found.url(),
                     "paper": found.paper.as_ref().map(|p| p.id),
                     "has_pdf": found.paper.as_deref().is_some_and(has_pdf),
+                    "abstract_ja": found.paper.as_ref().and_then(|p| p.translated_abstract()),
                 })
             }
             Op::References { doc } => {

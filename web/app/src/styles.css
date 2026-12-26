@@ -1281,7 +1281,6 @@ main {
 .cited-abstract {
   overflow-y: auto;
   max-height: 220px;
-  margin-top: 6px;
 }
 
 .cited .buttons {

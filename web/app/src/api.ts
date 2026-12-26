@@ -239,6 +239,8 @@ export interface Cited {
   /** 取り込み済みなら、その論文。 */
   paper: Id | null;
   has_pdf: boolean;
+  /** 取り込み済みで、デスクトップ版で訳してあれば、抄録の訳文。 */
+  abstract_ja: string | null;
 }
 
 export interface Selected {

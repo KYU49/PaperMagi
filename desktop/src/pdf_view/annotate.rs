@@ -38,6 +38,14 @@ pub enum PdfEvent {
     Delete(String),
     /// 引用文献の一覧から、取り込み済みの論文を開く。
     Open { id: Uuid, has_pdf: bool },
+    /// 引用文献の抄録を翻訳するか、訳文と原文を切り替える。
+    Abstract {
+        /// 取り込み済みなら、その論文。
+        paper: Option<Uuid>,
+        source: String,
+        translated: bool,
+        window: AnyWindowHandle,
+    },
 }
 
 impl EventEmitter<PdfEvent> for PdfView {}

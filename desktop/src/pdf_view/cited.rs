@@ -3,13 +3,15 @@
 use super::{PdfEvent, PdfView};
 use crate::ui::{self, Kind};
 use gpui::{prelude::*, *};
-use gpui_component::{ActiveTheme, scroll::ScrollableElement as _};
+use gpui_component::{ActiveTheme, Disableable, scroll::ScrollableElement as _};
 use papermagi_core::{
     Error,
     cited::{Cited, search_url},
     metadata::HttpClient,
+    model::{Biblio, Paper},
 };
 use std::collections::HashMap;
+use uuid::Uuid;
 
 const WIDTH: f32 = 380.0;
 const ABSTRACT_HEIGHT: f32 = 220.0;
@@ -54,6 +56,17 @@ impl PdfView {
         cx.notify();
     }
 
+    /// 取り込み済みの論文 `id` の抄録を訳したので、出していれば読み直す。
+    pub fn reload_cited(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let Some(i) = self.cited.open else {
+            return;
+        };
+        let paper = self.cited.found.get(&i).and_then(|c| c.paper.as_ref());
+        if paper.is_some_and(|p| p.id == id) {
+            self.open_cited(i, cx);
+        }
+    }
+
     /// 開いていたら閉じる。
     pub fn close_cited(&mut self, cx: &mut Context<Self>) -> bool {
         self.cited.task = None;
@@ -74,6 +87,7 @@ impl PdfView {
         let found = self.cited.found.get(&i);
         let biblio = found.and_then(|c| c.biblio.as_ref());
         let title = biblio.map(|b| b.title.clone()).filter(|t| !t.is_empty());
+        let owned = found.and_then(|c| c.paper.as_ref());
         let mut body = div().flex().flex_col().gap_1();
         body = match title {
             Some(title) => body.child(div().font_weight(FontWeight::BOLD).child(title)),
@@ -87,11 +101,7 @@ impl PdfView {
             body = body
                 .child(div().line_clamp(3).text_ellipsis().child(b.author_names()))
                 .child(div().text_color(muted).child(source))
-                .children(b.abstract_text.clone().map(|a| {
-                    let text = div().id("cited-abstract").max_h(px(ABSTRACT_HEIGHT));
-                    let text = text.pr_3().child(a).overflow_y_scrollbar();
-                    div().pt_2().child(text)
-                }));
+                .children(self.render_cited_abstract(b, owned.map(|p| &**p), cx));
         } else {
             let state = match &self.cited.error {
                 Some(e) => e.clone(),
@@ -100,7 +110,6 @@ impl PdfView {
             };
             body = body.child(div().text_color(muted).child(state));
         }
-        let owned = found.and_then(|c| c.paper.as_ref());
         let (label, url) = match found.and_then(Cited::url) {
             Some(url) => (tr!("reader.open_in_browser"), url),
             None => (tr!("reader.search_scholar"), search_url(text)),
@@ -148,5 +157,33 @@ impl PdfView {
                 .child(deferred(popup).with_priority(2))
                 .into_any_element(),
         )
+    }
+
+    fn render_cited_abstract(
+        &self,
+        b: &Biblio,
+        owned: Option<&Paper>,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let source = b.abstract_text.clone()?;
+        let workspace = self.workspace.upgrade()?;
+        let a = workspace.read(cx).abstract_of(owned, &source);
+        let paper = owned.map(|p| p.id);
+        let action = a.action.map(|label| {
+            ui::button("cited-translate", label, Kind::Outline)
+                .disabled(a.waiting)
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    cx.emit(PdfEvent::Abstract {
+                        paper,
+                        source: source.clone(),
+                        translated: a.translated,
+                        window: window.window_handle(),
+                    })
+                }))
+        });
+        let text = div().id("cited-abstract").max_h(px(ABSTRACT_HEIGHT));
+        let text = text.pr_3().child(a.text).overflow_y_scrollbar();
+        let head = ui::section(tr!("paper.abstract"), div().children(action));
+        Some(div().child(head).child(text))
     }
 }

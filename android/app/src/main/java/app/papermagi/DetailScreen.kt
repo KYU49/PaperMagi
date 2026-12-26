@@ -176,17 +176,7 @@ private fun Body(p: Paper) {
         Store.openPdf(p, file)
         (Store.screens.last() as Screen.Pdf).reader.showWhenReady(a)
     }
-    p.abstract?.let {
-        var original by remember { mutableStateOf(Prefs.abstractOriginal) }
-        if (p.abstractTranslated == null) FieldTitle(tr("paper.abstract"))
-        else FieldTitle(tr("paper.abstract")) {
-            Sub(tr(if (original) "translate.show" else "translate.original")) {
-                original = !original
-                Prefs.abstractOriginal = original
-            }
-        }
-        SelectionContainer { Text(p.abstractTranslated?.takeIf { !original } ?: it) }
-    }
+    p.abstract?.let { Abstract(it, p.abstractTranslated) }
     if (p.keywords.isNotEmpty()) {
         FieldTitle(tr("paper.keywords"))
         Text(p.keywords.joinToString(", "))
@@ -275,4 +265,18 @@ fun Memo(p: Paper) {
     DisposableEffect(p.id) { onDispose { save() } }
     FieldTitle(tr("paper.memo"))
     Field(text, { text = it }, lines = 3)
+}
+
+/** 抄録。訳文があれば、原文と切り替えられる。 */
+@Composable
+fun Abstract(source: String, translated: String?) {
+    var original by remember { mutableStateOf(Prefs.abstractOriginal) }
+    if (translated == null) FieldTitle(tr("paper.abstract"))
+    else FieldTitle(tr("paper.abstract")) {
+        Sub(tr(if (original) "translate.show" else "translate.original")) {
+            original = !original
+            Prefs.abstractOriginal = original
+        }
+    }
+    SelectionContainer { Text(translated?.takeIf { !original } ?: source) }
 }
