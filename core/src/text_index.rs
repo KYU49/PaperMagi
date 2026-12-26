@@ -73,6 +73,11 @@ pub fn match_expressions(query: &str) -> Vec<String> {
     terms.filter_map(|(t, q)| expression(&t, q)).collect()
 }
 
+/// 入力の全部の語が、その順に続けて出てくるものを探す検索式。
+pub fn phrase_expression(query: &str) -> Option<String> {
+    expression(&query.replace('"', " "), false)
+}
+
 /// 検索語と、`"..."` で囲まれていたかどうか。
 fn terms(query: &str) -> Vec<(String, bool)> {
     let mut terms: Vec<(String, bool)> = vec![];
@@ -228,5 +233,7 @@ mod tests {
         assert_eq!(match_expressions("siRNA 送達"), ["\"siRNA\" *", "\"送達\""]);
         assert_eq!(match_expressions("\"gene therapy\""), ["\"gene therapy\""]);
         assert!(match_expressions(" \" * ( ").is_empty());
+        let phrase = phrase_expression("\"gene therapy\" siRNA");
+        assert_eq!(phrase.unwrap(), "\"gene therapy siRNA\" *");
     }
 }

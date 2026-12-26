@@ -943,7 +943,7 @@ impl Cache {
         if terms.is_empty() && !q.search.trim().is_empty() {
             return Ok(vec![]);
         }
-        let mut joins = String::new();
+        let (mut scores, mut joins) = (vec![], String::new());
         let mut sort = q.sort;
         if sort == SortKey::Relevance {
             if terms.is_empty() {
@@ -951,14 +951,27 @@ impl Cache {
             } else {
                 let any = terms.join(" OR ");
                 for t in ["meta", "notes", "body"] {
-                    joins.push_str(&format!(
-                        " LEFT JOIN (SELECT rowid AS id, rank AS score FROM {t}_fts
-                           WHERE {t}_fts MATCH ?) {t} ON {t}.id = p.rowid"
+                    // 先に全部求めておく。結合の中に書くと、論文1件ごとに検索し直されて遅い
+                    scores.push(format!(
+                        "{t}(id, score) AS MATERIALIZED (SELECT rowid, rank FROM {t}_fts
+                           WHERE {t}_fts MATCH ?)"
                     ));
+                    joins.push_str(&format!(" LEFT JOIN {t} ON {t}.id = p.rowid"));
                 }
-                // 結合は条件より前に書くので、値も前に入れる
+                // 条件より前に書くので、値も前に入れる
                 args.splice(0..0, std::iter::repeat_n(Sql::from(any), 3));
             }
+        }
+        // どの列で並べるときも、題名に検索語があるものを先にする。語が続けて出てくるもの、
+        // 含む語が多いものの順。本文だけに出てくるものは多いので、混ぜると目当ての論文が埋もれる
+        let (mut titles, mut wanted) = (String::new(), vec![]);
+        if !terms.is_empty() {
+            let has = "(p.rowid IN (SELECT rowid FROM meta_fts WHERE meta_fts MATCH ?))";
+            let count = vec![has; terms.len()].join(" + ");
+            titles = format!("{has} DESC, {count} DESC, ");
+            let phrase = text_index::phrase_expression(&q.search);
+            let all = phrase.iter().chain(&terms);
+            wanted.extend(all.map(|t| Sql::from(format!("title : {t}"))));
         }
         for term in terms {
             conditions.push(
@@ -969,6 +982,7 @@ impl Cache {
             );
             args.extend([Sql::from(term.clone()), term.clone().into(), term.into()]);
         }
+        args.extend(wanted);
         let column = match (q.scope, sort) {
             (Scope::RecentlyRead, SortKey::AddedAt) => "p.last_read_at",
             (_, SortKey::AddedAt) => "p.added_at",
@@ -987,11 +1001,16 @@ impl Cache {
         } else {
             conditions.join(" AND ")
         };
+        let with = if scores.is_empty() {
+            String::new()
+        } else {
+            format!("WITH {} ", scores.join(", "))
+        };
         let sql = format!(
-            "SELECT p.id, title, authors, year, container_title, doi, pmid,
+            "{with}SELECT p.id, title, authors, year, container_title, doi, pmid,
                (SELECT group_concat(mark_id) FROM paper_marks x WHERE x.paper_id = p.id),
                is_read_later, has_pdf, added_at, last_read_at, is_retracted, title_ja
-             FROM papers p{joins} WHERE {filter} ORDER BY {column} {} NULLS LAST, p.id DESC LIMIT {}",
+             FROM papers p{joins} WHERE {filter} ORDER BY {titles}{column} {} NULLS LAST, p.id DESC LIMIT {}",
             if q.ascending || sort == SortKey::Relevance { "ASC" } else { "DESC" },
             q.limit.map_or(-1, i64::from),
         );

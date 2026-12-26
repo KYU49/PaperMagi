@@ -917,6 +917,57 @@ async fn relevance_prefers_titles() {
     assert_eq!(list(""), [title.id, body.id]);
 }
 
+/// 列で並べていても、題名に検索語がある論文を先に出す。
+#[tokio::test]
+async fn searching_puts_titles_first() {
+    let s = memory();
+    let lib = device(&s).await;
+    let mut ids = vec![];
+    // 後に追加したものほど、題名に合わないようにする
+    let titles = [
+        "Cationic polymer: a new base",
+        "Polymer in cationic lipids",
+        "Polymer",
+        "Others",
+    ];
+    for (title, year) in titles.into_iter().zip([2001, 2002, 2003, 2004]) {
+        let biblio = Biblio {
+            title: title.into(),
+            abstract_text: Some("cationic polymer".into()),
+            issued: Some(IssuedDate {
+                year,
+                month: None,
+                day: None,
+            }),
+            ..Default::default()
+        };
+        let p = Paper::new(biblio);
+        let path = layout::paper(p.id);
+        lib.repository().write_json(&path, &p).await.unwrap();
+        ids.push(p.id);
+    }
+    lib.sync().await.unwrap();
+    let list = |search: &str, sort, ascending| {
+        let q = ListQuery {
+            search: search.into(),
+            sort,
+            ascending,
+            ..Default::default()
+        };
+        let rows = lib.list(&q).unwrap().into_iter();
+        rows.map(|r| ids.iter().position(|id| *id == r.id).unwrap())
+            .collect::<Vec<_>>()
+    };
+    for sort in [SortKey::AddedAt, SortKey::Year, SortKey::Relevance] {
+        assert_eq!(list("cationic polymer", sort, false), [0, 1, 2, 3]);
+    }
+    // 題名への合い方が同じものは、選んだ列の順
+    assert_eq!(list("poly", SortKey::Year, false), [2, 1, 0, 3]);
+    assert_eq!(list("poly", SortKey::Year, true), [0, 1, 2, 3]);
+    // 検索していなければ、選んだ列の順のまま
+    assert_eq!(list("", SortKey::Year, false), [3, 2, 1, 0]);
+}
+
 /// MCPサーバーは、アプリと同じキャッシュを同時に使い、同期フォルダには何も書かない。
 #[tokio::test]
 async fn read_only_library_shares_the_cache() {
