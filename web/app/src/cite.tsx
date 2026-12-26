@@ -71,7 +71,12 @@ export function Cite({ ids }: { ids: Id[] }) {
   const ready = result && "numeric" in result ? result : null;
   const numeric = ready?.numeric ?? true;
   return (
-    <Dialog title={tr("cite.title")} width={900} close={() => (modal.value = null)}>
+    <Dialog
+      title={tr("cite.title")}
+      width={900}
+      close={() => (modal.value = null)}
+      cancel={() => (modal.value = null)}
+    >
       <div class="cite">
         <div class="cite-styles">
           <div class="grow scroll">

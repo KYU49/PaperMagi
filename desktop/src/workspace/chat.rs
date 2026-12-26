@@ -144,9 +144,9 @@ impl Workspace {
         let (Some(s), Some(chat)) = (self.session.clone(), self.chats.get(&id)) else {
             return;
         };
-        let (library, messages) = (s.id, chat.to_save());
+        let (library, messages, order) = (s.id, chat.to_save(), ai::order());
         self.run(
-            async move { ai::save(library, id, &messages) },
+            async move { ai::save(library, id, order, &messages) },
             |this, result, cx| {
                 if let Err(e) = result {
                     this.fail(e, cx);
@@ -293,9 +293,9 @@ impl Workspace {
             return;
         }
         let total = marks.len();
-        let find = s.clone();
+        let (find, color) = (s.clone(), self.config.ai.highlight());
         self.run(
-            async move { pdf_view::place(&find, id, marks).await },
+            async move { pdf_view::place(&find, id, marks, color).await },
             move |this, result, cx| {
                 let mut placed = match result {
                     Ok(p) => p,
@@ -371,8 +371,12 @@ impl Workspace {
         for id in &ids {
             self.chats.remove(id);
         }
+        let order = ai::order();
         self.run(
-            async move { ids.iter().try_for_each(|id| ai::save(library, *id, &[])) },
+            async move {
+                ids.iter()
+                    .try_for_each(|id| ai::save(library, *id, order, &[]))
+            },
             |this, result, cx| {
                 if let Err(e) = result {
                     this.fail(e, cx);

@@ -26,8 +26,10 @@ use papermagi_pdf::{
 };
 use rust_i18n::t;
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     ops::Range,
+    rc::Rc,
     sync::Arc,
     time::Duration,
 };
@@ -37,8 +39,6 @@ use uuid::Uuid;
 actions!(pdf, [CopySelection, Undo, ClearSelection]);
 
 const GAP: f32 = 14.0;
-/// 論文全体へのコメントの高さを覚えておく名前。
-const MEMO: &str = "memo";
 /// ページと右の欄の間の、注釈の引き出し線を通すすき間。
 /// 右の欄を切り替えてもページが動かないように、注釈を出していなくても空けておく。
 const GUTTER: f32 = 24.0;
@@ -154,8 +154,11 @@ pub struct PdfView {
     notes_width: f32,
     /// 注釈の一番上に出す、論文全体へのコメントの入力欄。
     memo: Option<Entity<TextareaState>>,
-    /// 注釈の表示の高さ。描画してみないと分からないので、描画のたびに記録する。
-    note_heights: HashMap<String, f32>,
+    notes_scroll: ScrollHandle,
+    /// 注釈の欄での、それぞれの位置。描画のたびに記録し、線をつなぐのに使う。
+    note_places: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    /// 次に描画するときに、欄の見えるところまで動かす注釈。
+    reveal: Option<String>,
     /// 初めて開いたPDFを、描画したときに幅に合わせる。
     fit_on_open: bool,
     /// 2ページずつ並べて表示するか。
@@ -218,7 +221,9 @@ impl PdfView {
             show_notes: true,
             notes_width: ui::DETAIL_WIDTH,
             memo: None,
-            note_heights: HashMap::new(),
+            notes_scroll: ScrollHandle::new(),
+            note_places: Default::default(),
+            reveal: None,
             fit_on_open: false,
             spread: false,
             fit_spread: false,
@@ -503,14 +508,14 @@ impl PdfView {
         cx.notify();
     }
 
-    /// ページと注釈の両方が、横に収まる倍率にする。
+    /// ページが横に収まる倍率にする。
     pub fn fit_width(&mut self, cx: &mut Context<Self>) {
         self.set_zoom(self.fitting_zoom(), cx);
     }
 
     fn fitting_zoom(&self) -> f32 {
         let view = f32::from(self.scroll.bounds().size.width);
-        let available = view - self.beside_pages() - self.gaps() - 8.0;
+        let available = view - GUTTER - self.gaps() - 8.0;
         available / (self.widest() * PX_PER_PT)
     }
 
@@ -551,33 +556,9 @@ impl PdfView {
         cx.notify();
     }
 
-    /// 注釈の欄の幅。出していなければ0。
-    fn panel_width(&self) -> f32 {
-        if self.show_notes {
-            self.notes_width
-        } else {
-            0.0
-        }
-    }
-
-    /// ページの右に空ける幅。
-    fn beside_pages(&self) -> f32 {
-        GUTTER + self.panel_width()
-    }
-
-    /// 中身の左端から見た、注釈の欄の左端。横に動かしても、いつも画面の右端に置く。
-    fn panel_left(&self) -> f32 {
-        let (view, content) = (
-            f32::from(self.scroll.bounds().size.width),
-            self.content_width(),
-        );
-        let moved = -f32::from(self.scroll.offset().x);
-        view + moved.clamp(0.0, (content - view).max(0.0)) - self.margin() - self.panel_width()
-    }
-
-    /// ページと注釈を合わせた、中身全体の幅。
+    /// 右のすき間も合わせた、中身全体の幅。
     fn content_width(&self) -> f32 {
-        self.widest() * self.scale() + self.gaps() + self.beside_pages()
+        self.widest() * self.scale() + self.gaps() + GUTTER
     }
 
     fn content_height(&self) -> f32 {
@@ -910,8 +891,6 @@ impl PdfView {
         let view = self.scroll.bounds().size;
         let (view_w, view_h) = (f32::from(view.width), f32::from(view.height));
         let content = self.content_width().max(view_w);
-        // 注釈の欄に隠れるところは、見えていないものとする
-        let shown = view_w - self.panel_width();
         let left = self.margin() + self.page_left(page) + r.x * s;
         let top = self.page_top(page) + r.y * s;
 
@@ -922,9 +901,9 @@ impl PdfView {
             offset.y = px(-(top - view_h / 3.0).max(0.0));
         }
         let x = -f32::from(offset.x);
-        if left < x + 10.0 || left + r.width * s > x + shown - 20.0 {
+        if left < x + 10.0 || left + r.width * s > x + view_w - 20.0 {
             let max = (content - view_w).max(0.0);
-            offset.x = px(-(left - shown / 2.0).clamp(0.0, max));
+            offset.x = px(-(left - view_w / 2.0).clamp(0.0, max));
         }
         self.scroll.set_offset(offset);
     }
@@ -1069,11 +1048,13 @@ impl PdfView {
         el
     }
 
-    /// ページの右に注釈を並べ、該当する行の高さから細い線でつなぐ。本文に重ならないように、
-    /// 線はページ（見開きなら右のページ）の右端から始める。近い注釈どうしは、重ならないように下へずらす。
-    fn render_notes(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(doc) = &self.doc else { return vec![] };
+    /// ページの右の欄に、注釈を上から順に全部並べる。印が見えているものは、細い線でつなぐ。
+    ///
+    /// ページを動かしても、欄は動かさない。離れたところのコメントも、続けて読めるようにするため。
+    fn render_notes(&mut self, cx: &mut Context<Self>) -> Option<[AnyElement; 2]> {
+        let doc = self.doc.clone().filter(|_| self.show_notes)?;
         let s = self.scale();
+        let reveal = self.reveal.take();
         let mut notes: Vec<_> = self
             .current_notes()
             .filter(|a| self.is_listed(a))
@@ -1084,137 +1065,122 @@ impl PdfView {
                 let right = self.page_left(page) + size.width * s;
                 let n = self.columns();
                 let end = ((page / n + 1) * n).min(doc.info.pages.len()) - 1;
+                // 線は、本文に重ならないように、ページ（見開きなら右のページ）の右端から始める
                 let edge = self.page_left(end) + doc.info.pages[end].width * s;
                 Some((y, right, edge, a))
             })
             .collect();
         notes.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let panel_left = self.panel_left();
-        let left = panel_left + ui::DETAIL_PADDING;
-        let (mut leaders, mut out) = (vec![], vec![]);
-        let mut floor = 0.0_f32;
+
+        let mut list: Vec<AnyElement> = vec![];
         if let Some(memo) = &self.memo {
-            let content = div()
-                .occlude()
-                .child(ui::field_title(tr!("paper.memo")).pt_0())
-                .child(ime::field(memo, Textarea::new(memo)));
-            out.push(self.beside_page(MEMO.into(), left, GAP, content, cx));
-            floor = GAP + self.note_heights.get(MEMO).copied().unwrap_or(80.0) + 14.0;
-        }
-        let height = |a: &Annotation| self.note_heights.get(&a.id).copied().unwrap_or(44.0);
-        let mut tops = vec![];
-        let start = floor;
-        for (y, .., a) in &notes {
-            let top = (y - 11.0).max(floor);
-            tops.push(top);
-            floor = top + height(a) + 14.0;
+            list.push(
+                div()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(ui::field_title(tr!("paper.memo")).pt_0())
+                    .child(ime::field(memo, Textarea::new(memo)))
+                    .into_any_element(),
+            );
         }
         let active = self.ann.active();
-        let picked = notes.iter().position(|n| Some(n.3.id.as_str()) == active);
-        // 押した注釈が、並べきれずに画面の下へ外れていたら、印の横に来るように前の注釈を上へずらす
-        let end = f32::from(self.scroll.bounds().size.height - self.scroll.offset().y);
-        let hidden = |i: usize| tops[i] > notes[i].0 && tops[i] + height(notes[i].3) > end;
-        if let Some(i) = picked.filter(|i| hidden(*i) && notes[*i].0 < end) {
-            let mut moved = tops.clone();
-            moved[i] = (notes[i].0 - 11.0).max(start);
-            for j in (0..i).rev() {
-                moved[j] = moved[j].min(moved[j + 1] - height(notes[j].3) - 14.0);
+        let mut leaders = vec![];
+        for (y, right, edge, a) in notes {
+            if reveal.as_ref() == Some(&a.id) {
+                self.notes_scroll.scroll_to_item(list.len());
             }
-            for j in i + 1..notes.len() {
-                let after = moved[j - 1] + height(notes[j - 1].3) + 14.0;
-                moved[j] = (notes[j].0 - 11.0).max(after);
-            }
-            tops = moved;
+            let on = active == Some(a.id.as_str());
+            leaders.push((a.id.clone(), y, right, edge, theme::parse(&a.color), on));
+            let (places, id) = (self.note_places.clone(), a.id.clone());
+            list.push(
+                div()
+                    .child(self.render_note(a, cx))
+                    .on_prepaint(move |bounds, _, _| {
+                        places.borrow_mut().insert(id.clone(), bounds);
+                    })
+                    .into_any_element(),
+            );
         }
-        for (i, (y, right, edge, a)) in notes.into_iter().enumerate() {
-            let top = tops[i];
-            let on = picked == Some(i);
-            // 上へずらしたものが、論文全体へのコメントに重なるなら出さない
-            let text_y = (top >= start).then_some(top + 11.0);
-            // ページの端が欄に隠れているときは、欄の端から出す
-            let (right, edge) = (right.min(panel_left - 5.0), edge.min(panel_left - GAP));
-            leaders.push((y, right, edge, text_y, theme::parse(&a.color), on));
-            if text_y.is_none() {
-                continue;
-            }
-            let note = self.render_note(a, cx);
-            out.push(self.beside_page(a.id.clone(), left, top, note, cx));
-        }
+        self.note_places.borrow_mut().clear();
+        let pane = div()
+            .relative()
+            .flex_none()
+            .w(px(self.notes_width))
+            .h_full()
+            .bg(cx.theme().group_box)
+            .child(
+                div()
+                    .id("notes")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.notes_scroll)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            window.focus(&this.focus, cx);
+                            this.clear_selection(cx);
+                        }),
+                    )
+                    .flex()
+                    .flex_col()
+                    .gap(px(GAP))
+                    .px(px(ui::DETAIL_PADDING))
+                    .py(px(GAP))
+                    .children(list.into_iter().map(|n| div().flex_none().child(n))),
+            )
+            .scrollbar(&self.notes_scroll, ScrollbarAxis::Vertical);
+
+        let (pages, listed) = (self.scroll.clone(), self.notes_scroll.clone());
+        let (places, width) = (self.note_places.clone(), self.content_width());
         let accent = cx.theme().drag_border;
         let lines = canvas(
             |_, _, _| (),
             move |bounds, (), window, _| {
-                let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
+                let (view, pane) = (pages.bounds(), listed.bounds());
+                let margin = ((view.size.width - px(width)) / 2.).max(px(0.));
+                let origin = view.origin + pages.offset() + point(margin, px(0.));
+                let end = pane.left() + px(ui::DETAIL_PADDING - 6.);
                 let gray = theme::color(theme::LEADER);
-                for (y, right, edge, text_y, color, on) in leaders {
-                    let tab = Bounds::new(at(right, y - 7.0), size(px(5.), px(14.)));
-                    window.paint_quad(fill(tab, color));
-                    let Some(text_y) = text_y else { continue };
-                    let mut line = PathBuilder::stroke(px(if on { 2. } else { 1. }));
-                    line.move_to(at(edge + 5.0, y));
-                    line.line_to(at(edge + 14.0, y));
-                    line.line_to(at(left - 18.0, text_y));
-                    line.line_to(at(left - 6.0, text_y));
-                    if let Ok(path) = line.build() {
-                        window.paint_path(path, if on { accent } else { gray });
+                // 見えないところにあるものは、そちらの端の外へ線を出す
+                let within =
+                    |y: Pixels, b: &Bounds<Pixels>| y.clamp(b.top() - px(9.), b.bottom() + px(9.));
+                let places = places.borrow();
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    for (id, y, right, edge, color, on) in leaders {
+                        let y = origin.y + px(y);
+                        // ページの端が隠れているときは、見えている端から出す
+                        let right = (origin.x + px(right)).min(view.right() - px(5.));
+                        let start = (origin.x + px(edge)).min(view.right() - px(GAP)) + px(5.);
+                        let seen = within(y, &view) == y;
+                        if seen {
+                            let tab = Bounds::new(point(right, y - px(7.)), size(px(5.), px(14.)));
+                            window.paint_quad(fill(tab, color));
+                        }
+                        let Some(place) = places.get(&id) else {
+                            continue;
+                        };
+                        let text = place.top() + px(11.);
+                        if !on && !(seen && within(text, &pane) == text) {
+                            continue;
+                        }
+                        let (y, text) = (within(y, &view), within(text, &pane));
+                        let middle = (start + end) / 2.;
+                        let mut line = PathBuilder::stroke(px(if on { 2. } else { 1. }));
+                        line.move_to(point(start, y));
+                        line.cubic_bezier_to(
+                            point(end, text),
+                            point(middle, y),
+                            point(middle, text),
+                        );
+                        if let Ok(path) = line.build() {
+                            window.paint_path(path, if on { accent } else { gray });
+                        }
                     }
-                }
+                });
             },
         )
         .absolute()
-        .top_0()
-        .left_0()
-        .size_full();
-        let height = px(self.content_height()).max(self.scroll.bounds().size.height);
-        let view = cx.entity();
-        let panel = div()
-            .absolute()
-            .top_0()
-            .left(px(panel_left))
-            .w(px(self.notes_width))
-            .h(height)
-            .bg(cx.theme().group_box)
-            .on_prepaint(move |_, window, cx| {
-                // 表示する広さが変わった直後は、前の広さで置いているので、描き直す
-                if (view.read(cx).panel_left() - panel_left).abs() > 0.5 {
-                    window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
-                }
-            });
-        out.insert(0, panel.into_any_element());
-        out.insert(1, lines.into_any_element());
-        out
-    }
-
-    /// ページの右に置くもの。次のものを重ならないように並べるため、高さを覚えておく。
-    fn beside_page(
-        &self,
-        id: String,
-        left: f32,
-        top: f32,
-        content: impl IntoElement,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let view = cx.entity();
-        div()
-            .absolute()
-            .left(px(left))
-            .top(px(top))
-            .w(px(self.notes_width - ui::DETAIL_PADDING * 2.0))
-            .child(content)
-            .on_prepaint(move |bounds, window, cx| {
-                let h = f32::from(bounds.size.height);
-                let known = view.read(cx).note_heights.get(&id).copied();
-                if known.is_none_or(|k| (k - h).abs() > 0.5) {
-                    // 描画の途中では変更できないので、次の描画で反映する
-                    window.on_next_frame(move |_, cx| {
-                        view.update(cx, |v, cx| {
-                            v.note_heights.insert(id, h);
-                            cx.notify();
-                        });
-                    });
-                }
-            })
-            .into_any_element()
+        .inset_0();
+        Some([pane.into_any_element(), lines.into_any_element()])
     }
 
     fn render_outline(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -1365,6 +1331,10 @@ impl Render for PdfView {
             self.schedule_save(cx);
         }
         self.update_images(window, cx);
+        let (notes, lines) = match self.render_notes(cx) {
+            Some([notes, lines]) => (Some(notes), Some(lines)),
+            None => (None, None),
+        };
 
         let muted = cx.theme().muted_foreground;
         let body = match (&self.doc, &self.error) {
@@ -1379,11 +1349,6 @@ impl Render for PdfView {
                 .child(tr!("reader.loading"))
                 .into_any_element(),
             (Some(doc), None) => {
-                let notes = if self.show_notes {
-                    self.render_notes(cx)
-                } else {
-                    vec![]
-                };
                 let near = self.near_pages();
                 let pages = 0..doc.info.pages.len();
                 let pages = pages.map(|i| self.render_page(i, near.contains(&i), cx));
@@ -1422,7 +1387,6 @@ impl Render for PdfView {
                                     .w(px(self.content_width()))
                                     .h(px(self.content_height()))
                                     .children(pages)
-                                    .children(notes)
                                     .children(self.render_paragraph_menu(cx))
                                     .children(self.render_menu(cx)),
                             ),
@@ -1441,6 +1405,7 @@ impl Render for PdfView {
             .flex_col()
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -1455,7 +1420,9 @@ impl Render for PdfView {
                             .bg(cx.theme().muted)
                             .child(body)
                             .scrollbar(&self.scroll, ScrollbarAxis::Both),
-                    ),
+                    )
+                    .children(notes)
+                    .children(lines),
             )
     }
 }

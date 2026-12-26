@@ -11,7 +11,14 @@ use papermagi_core::{
 };
 use rust_i18n::t;
 use serde_json::json;
-use std::path::PathBuf;
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 use uuid::Uuid;
 
 fn path(library: Uuid, paper: Uuid) -> PathBuf {
@@ -26,9 +33,25 @@ pub fn load(library: Uuid, paper: Uuid) -> Vec<Message> {
         .unwrap_or_default()
 }
 
+/// 会話を保存する順番。保存する内容を決めたときに取る。
+pub fn order() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 /// 会話を保存する。空なら消す。
-pub fn save(library: Uuid, paper: Uuid, messages: &[Message]) -> Result<()> {
-    let path = path(library, paper);
+pub fn save(library: Uuid, paper: Uuid, order: u64, messages: &[Message]) -> Result<()> {
+    write(path(library, paper), order, messages)
+}
+
+/// 続けて保存しても、書き込みがぶつからず、最後の内容が残るようにする。
+fn write(path: PathBuf, order: u64, messages: &[Message]) -> Result<()> {
+    static SAVED: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
+    let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+    if saved.get(&path).is_some_and(|last| *last > order) {
+        return Ok(());
+    }
+    saved.insert(path.clone(), order);
     let result = if messages.is_empty() {
         match std::fs::remove_file(&path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
@@ -57,7 +80,7 @@ pub fn merge(library: Uuid, keep: Uuid, other: Uuid) -> Result<()> {
         return Ok(());
     }
     all.extend(more);
-    save(library, keep, &all)
+    save(library, keep, order(), &all)
 }
 
 /// APIキーは接続先ごとに分ける。接続先を変えたときに、前のキーを別の相手に送らないため。
@@ -136,6 +159,27 @@ impl Mcp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use papermagi_core::chat::Role;
+
+    #[test]
+    fn save_at_once() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let path = dir.join("chat.json");
+        // 順番も長さも違う内容を、同時に保存する
+        let orders: Vec<u64> = (0..40).map(|_| order()).collect();
+        std::thread::scope(|s| {
+            for (i, order) in orders.iter().enumerate().rev() {
+                let path = path.clone();
+                let text = format!("{i} {}", "x".repeat((40 - i) * 500));
+                s.spawn(move || write(path, *order, &[Message::new(Role::User, text)]).unwrap());
+            }
+        });
+        let saved: Vec<Message> = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(saved[0].text.starts_with("39 "));
+        write(path.clone(), order(), &[]).unwrap();
+        assert!(!path.exists());
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn mcp_settings() {

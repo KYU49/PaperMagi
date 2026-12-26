@@ -22,6 +22,7 @@ import translate from "lucide-static/icons/languages.svg?raw";
 import library from "lucide-static/icons/library.svg?raw";
 import link from "lucide-static/icons/link.svg?raw";
 import list from "lucide-static/icons/list.svg?raw";
+import locate from "lucide-static/icons/locate-fixed.svg?raw";
 import note from "lucide-static/icons/message-square.svg?raw";
 import notePlus from "lucide-static/icons/message-square-plus.svg?raw";
 import noteText from "lucide-static/icons/message-square-text.svg?raw";
@@ -64,6 +65,7 @@ export const icons = {
   library,
   link,
   list,
+  locate,
   minus,
   note,
   notePlus,

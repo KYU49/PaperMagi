@@ -1,5 +1,6 @@
 //! この端末だけの設定（同期しない）。
 
+use crate::assets::HIGHLIGHTS;
 use papermagi_core::{
     cache::{LabelSort, Scope},
     chat, paths,
@@ -26,6 +27,16 @@ pub struct AiConfig {
     pub url: String,
     /// 空なら、使えるものを自動で選ぶ。
     pub model: String,
+    /// AIが付けるハイライトの色。
+    pub color: String,
+}
+
+impl AiConfig {
+    /// `color` を、選べる色の1つにする。
+    pub fn highlight(&self) -> &'static str {
+        let known = HIGHLIGHTS.iter().find(|c| **c == self.color);
+        known.copied().unwrap_or(HIGHLIGHTS[1])
+    }
 }
 
 impl Default for AiConfig {
@@ -36,6 +47,8 @@ impl Default for AiConfig {
             models_dir: None,
             url: chat::DEFAULT_URL.into(),
             model: String::new(),
+            // 自分で付けるときの最初の色（黄）と見分けられるようにする
+            color: HIGHLIGHTS[1].into(),
         }
     }
 }

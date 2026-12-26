@@ -3,6 +3,7 @@
 use super::*;
 use crate::{
     ai::{self, Mcp},
+    assets::HIGHLIGHTS,
     config::AiConfig,
     llama::Found,
 };
@@ -229,6 +230,17 @@ impl Workspace {
                     .child(copy("mcp-json", tr!("ai.mcp_json"), m.json())),
             )
         });
+        let chosen = self.config.ai.highlight();
+        let colors = HIGHLIGHTS.map(|c| {
+            ui::swatch(c, "", c == chosen, cx).on_click(cx.listener(move |this, _, _, cx| {
+                this.config.ai.color = c.into();
+                this.config.save();
+                cx.notify();
+            }))
+        });
+        let color = div()
+            .child(ui::field_title(tr!("ai.color")))
+            .child(div().flex().ml(px(-4.)).children(colors));
         let local = ui::switch("ai-local", tr!("ai.local"), form.local, cx).on_click(cx.listener(
             |this, _, _, cx| {
                 if let Some(Modal::Settings { ai: form, .. }) = &mut this.modal {
@@ -264,6 +276,7 @@ impl Workspace {
         if form.local {
             return base
                 .child(div().pt_4().child(self.render_models(true, found, cx)))
+                .child(color)
                 .children(mcp);
         }
         base.child(field(&form.url))
@@ -280,6 +293,7 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, _, cx| this.save_ai(cx))),
                 ),
             )
+            .child(color)
             .children(mcp)
     }
 }

@@ -247,7 +247,11 @@ export function TextField({
   );
 }
 
-/** 画面の中央に出すダイアログ。`close` を渡すと、右上に閉じるボタンを出す。 */
+/**
+ * 画面の中央に出すダイアログ。`close` を渡すと、右上に閉じるボタンを出す。
+ *
+ * 外側を押すと `cancel` でやめる。入力や選択の途中のものは、消えると困るので `close` だけにする。
+ */
 export function Dialog({
   title,
   width = 560,
@@ -258,19 +262,27 @@ export function Dialog({
   title: string;
   width?: number;
   close?: () => void;
-  /** Escを押したとき。 */
+  /** Escか、外側を押したとき。 */
   cancel?: () => void;
   children?: ComponentChildren;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const escape = close ?? cancel;
+  const outside = useRef(false);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     if (!ref.current?.contains(document.activeElement)) ref.current?.focus();
     return () => before?.focus();
   }, []);
   return (
-    <div class="overlay">
+    <div
+      class="overlay"
+      // 中で押して外で離したときは、閉じない
+      onMouseDown={(e) => (outside.current = e.target === e.currentTarget)}
+      onClick={(e) => {
+        if (outside.current && e.target === e.currentTarget) cancel?.();
+      }}
+    >
       <div
         ref={ref}
         class="dialog"

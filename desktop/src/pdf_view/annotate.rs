@@ -218,7 +218,14 @@ pub struct Placed {
 }
 
 /// AIが選んだ文を、論文の本文のPDFから探す。
-pub async fn place(session: &Session, paper: Uuid, marks: Vec<Mark>) -> Result<Placed, Error> {
+///
+/// `color` は、色を頼まれていないものに使う。
+pub async fn place(
+    session: &Session,
+    paper: Uuid,
+    marks: Vec<Mark>,
+    color: &'static str,
+) -> Result<Placed, Error> {
     let missing = |what: String| Error::NotFound(what);
     let repo = session.library.repository();
     let entry = repo.paper(paper).await?;
@@ -263,7 +270,7 @@ pub async fn place(session: &Session, paper: Uuid, marks: Vec<Mark>) -> Result<P
                 quads: rects.map(|r| size.rect_to_pdf(r)).collect(),
                 text: texts.join(" "),
             };
-            let color = HIGHLIGHTS[m.color.unwrap_or(0)];
+            let color = m.color.map_or(color, |i| HIGHLIGHTS[i]);
             // ページをまたぐ文では、コメントは最初の方にだけ付ける
             let note = std::mem::take(&mut note);
             out.list.push((f.page as u32 + 1, kind, color, note));
@@ -678,12 +685,24 @@ impl PdfView {
             _ => {}
         });
         input.update(cx, |i, cx| i.focus(window, cx));
+        self.reveal = Some(id.clone());
         self.ann.editor = Some(Editor {
             id,
             input,
             _subscription: subscription,
         });
         cx.notify();
+    }
+
+    /// 注釈のある場所へページを動かし、点滅させる。
+    fn show_place(&mut self, id: &str, cx: &mut Context<Self>) {
+        let (Some(a), Some(doc)) = (self.note(id), &self.doc) else {
+            return;
+        };
+        let page = (a.page.max(1) - 1) as usize;
+        if let Some(size) = doc.info.pages.get(page) {
+            self.flash_at(page, places(size, &a.kind), 0.0, cx);
+        }
     }
 
     /// 入力欄を閉じて保存する。
@@ -755,10 +774,7 @@ impl PdfView {
     /// ウィンドウ上の位置にあるページ。
     fn locate(&self, at: Point<Pixels>) -> Option<Spot> {
         let doc = self.doc.as_ref()?;
-        let (x, y) = self.content_point(at);
-        if self.show_notes && x >= self.panel_left() {
-            return None;
-        }
+        let (_, y) = self.content_point(at);
         let row = self.rows().find(|r| y <= r.top + r.height)?;
         row.pages.map(|page| self.on_page(page, at)).find(|spot| {
             let size = doc.info.pages[spot.page];
@@ -932,10 +948,12 @@ impl PdfView {
                 // 動かさずに離したので、クリックとみなす
                 let spot = at.and_then(|p| self.locate(p));
                 let picked = spot.and_then(|s| self.note_at(s));
+                let id = picked.map(|a| a.id.clone());
                 if picked.is_some_and(|a| !a.note.trim().is_empty()) {
                     cx.emit(PdfEvent::Picked);
+                    self.reveal = id.clone();
                 }
-                self.ann.menu = picked.map(|a| a.id.clone());
+                self.ann.menu = id;
             }
             Some(drag @ Drag::Area { from, to }) => {
                 let big = (from.x - to.x).abs() > 5.0 && (from.y - to.y).abs() > 5.0;
@@ -1030,13 +1048,7 @@ impl PdfView {
         }
         let picked = self.ann.active().and_then(|id| self.note(id));
         if let Some(a) = picked.filter(|a| a.page as usize == page + 1) {
-            let rects: Vec<ViewRect> = match &a.kind {
-                AnnotationKind::Highlight { quads, .. } => {
-                    quads.iter().map(|q| size.rect_to_view(q)).collect()
-                }
-                AnnotationKind::Area { rect } => vec![size.rect_to_view(rect)],
-                AnnotationKind::Pin { x, y } => vec![pin_rect(size.point_to_view(*x, *y))],
-            };
+            let rects = places(size, &a.kind);
             let around = |r: ViewRect| ViewRect {
                 x: r.x - 3.0 / s,
                 y: r.y - 3.0 / s,
@@ -1178,20 +1190,22 @@ impl PdfView {
     pub(super) fn render_note(&self, a: &Annotation, cx: &mut Context<Self>) -> AnyElement {
         let id = a.id.clone();
         if let Some(e) = self.ann.editor.as_ref().filter(|e| e.id == id) {
-            let color = {
+            let action = |name, icon, tip, f: fn(&mut Self, &str, &mut Context<Self>)| {
                 let id = id.clone();
-                ui::icon_button("delete", "trash", None, tr!("note.delete"), cx)
+                ui::icon_button(name, icon, None, tip, cx)
                     // 入力欄からフォーカスが外れて閉じる前に、押したことを受け取る
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.ask_delete(&id, cx);
+                            f(this, &id, cx);
                         }),
                     )
             };
+            let go = action("go", "locate-fixed", tr!("note.go"), Self::show_place);
+            let delete = action("delete", "trash", tr!("note.delete"), Self::ask_delete);
             return div()
-                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -1204,7 +1218,7 @@ impl PdfView {
                             ui::button("save-note", tr!("common.save"), ui::Kind::Primary)
                                 .on_click(cx.listener(|this, _, _, cx| this.finish_edit(cx))),
                         )
-                        .child(color),
+                        .child(div().flex().child(go).child(delete)),
                 )
                 .into_any_element();
         }
@@ -1251,6 +1265,17 @@ fn between(a: Spot, b: Spot) -> ViewRect {
         y: a.y.min(b.y),
         width: (a.x - b.x).abs(),
         height: (a.y - b.y).abs(),
+    }
+}
+
+/// 注釈の占める範囲。
+fn places(size: &PageSize, kind: &AnnotationKind) -> Vec<ViewRect> {
+    match kind {
+        AnnotationKind::Highlight { quads, .. } => {
+            quads.iter().map(|q| size.rect_to_view(q)).collect()
+        }
+        AnnotationKind::Area { rect } => vec![size.rect_to_view(rect)],
+        AnnotationKind::Pin { x, y } => vec![pin_rect(size.point_to_view(*x, *y))],
     }
 }
 

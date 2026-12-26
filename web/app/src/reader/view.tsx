@@ -53,18 +53,10 @@ export function ReaderView({ reader }: { reader: Reader }) {
       <div class="reader-body">
         {reader.showOutline.value && <Outline reader={reader} />}
         <Pages key={reader.paper} reader={reader} />
-        {side.value === "info" ? (
-          <>
-            <DetailEdge />
-            <div class="side-pane" style={{ width: detailWidth.value }}>
-              <Detail />
-            </div>
-          </>
-        ) : (
-          <div class="notes-edge" style={{ right: detailWidth.value }}>
-            <DetailEdge />
-          </div>
-        )}
+        <DetailEdge />
+        <div class="side-pane" style={{ width: detailWidth.value }}>
+          {side.value === "info" ? <Detail /> : <Notes key={reader.paper} reader={reader} />}
+        </div>
       </div>
     </div>
   );
@@ -321,10 +313,7 @@ function Pages({ reader }: { reader: Reader }) {
       reader.setZoom(reader.zoom.value * Math.exp(-e.deltaY / 500));
     };
     el.addEventListener("wheel", wheel, { passive: false });
-    const resized = new ResizeObserver(() => {
-      reader.measure();
-      reader.updateNear();
-    });
+    const resized = new ResizeObserver(() => reader.updateNear());
     resized.observe(el);
     // ページの外でボタンを離したときも、操作を終える
     const move = (e: MouseEvent) => reader.mouseMove(e);
@@ -379,7 +368,6 @@ function Pages({ reader }: { reader: Reader }) {
           <ParagraphMenu reader={reader} />
           <NoteMenu reader={reader} />
         </div>
-        {side.value === "notes" && <Notes reader={reader} />}
       </div>
     </div>
   );
@@ -475,17 +463,18 @@ function PageBody({ reader, index }: { reader: Reader; index: number }) {
 
 // ---- 右側の注釈 ----
 
-/** ページの右に注釈を並べ、該当する行の高さから細い線でつなぐ。近いものは、重ならないように下へずらす。 */
+/**
+ * 注釈を上から順に全部並べる。印が見えているものは、細い線でつなぐ。
+ *
+ * ページを動かしても、欄は動かさない。離れたところのコメントも、続けて読めるようにするため。
+ */
 function Notes({ reader }: { reader: Reader }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [heights, setHeights] = useState<Record<string, number>>({});
+  const list = useRef<HTMLDivElement>(null);
+  const lines = useRef<SVGSVGElement>(null);
   const layout = reader.layout.value;
-  const { pages: sizes } = reader.pdf.value!;
+  const sizes = reader.pdf.value?.pages ?? [];
   const editing = reader.editing.value;
-
-  const panelLeft = reader.panelLeft.value;
-  // 引き出し線の終わり。注釈の文字の少し手前
-  const tip = panelLeft + 18;
+  const picked = reader.picked.value;
 
   // メモのないハイライトは、本文の色だけで分かるので並べない
   const listed = reader.current.value
@@ -497,86 +486,85 @@ function Notes({ reader }: { reader: Reader }) {
       return {
         a,
         y: page.top + anchorOf(sizes[a.page - 1], a) * layout.scale,
-        // ページの端が欄に隠れているときは、欄の端から出す
-        right: Math.min(page.left + page.width, panelLeft - 5),
-        edge: Math.min(end.left + end.width, panelLeft - GAP),
+        right: page.left + page.width,
+        // 線は、本文に重ならないように、ページ（見開きなら右のページ）の右端から始める
+        edge: end.left + end.width,
       };
     })
     .sort((p, q) => p.y - q.y);
 
-  const measure = () => {
-    const next: Record<string, number> = {};
-    for (const el of ref.current?.children ?? []) {
-      next[(el as HTMLElement).dataset.id!] = (el as HTMLElement).offsetHeight;
-    }
-    const same = Object.entries(next).every(([id, h]) => heights[id] === h);
-    if (!same || Object.keys(next).length !== Object.keys(heights).length) setHeights(next);
+  /** 今の位置に合わせて、線を引き直す。 */
+  const draw = () => {
+    const view = reader.viewport();
+    const [svg, pane] = [lines.current, list.current?.getBoundingClientRect()];
+    if (!svg || !pane) return;
+    const base = svg.getBoundingClientRect();
+    // 見えないところにあるものは、そちらの端の外へ線を出す
+    const within = (y: number, top: number, bottom: number) =>
+      Math.min(Math.max(y, top - 9), bottom + 9);
+    listed.forEach(({ a, y: at, right, edge }, i) => {
+      const [path, tab] = svg.children[i].children;
+      const note = list.current!.querySelector(`[data-id="${CSS.escape(a.id)}"]`);
+      if (!view || !note) return svg.children[i].setAttribute("visibility", "hidden");
+      const text = note.getBoundingClientRect().top + 11;
+      const y = view.y + at;
+      const [from, to] = [within(y, view.top, view.bottom), within(text, pane.top, pane.bottom)];
+      const seen = from === y;
+      const shown = a.id === picked || (seen && to === text);
+      // ページの端が隠れているときは、見えている端から出す
+      const x0 = Math.min(view.x + edge, view.right - GAP) + 5 - base.left;
+      const x1 = pane.left + 18 - base.left;
+      const x = (x0 + x1) / 2;
+      const [y0, y1] = [from - base.top, to - base.top];
+      svg.children[i].setAttribute("visibility", "visible");
+      path.setAttribute("d", shown ? `M${x0} ${y0}C${x} ${y0} ${x} ${y1} ${x1} ${y1}` : "");
+      tab.setAttribute("x", `${Math.min(view.x + right, view.right - 5) - base.left}`);
+      tab.setAttribute("y", `${y0 - 7}`);
+      tab.setAttribute("visibility", seen ? "inherit" : "hidden");
+    });
   };
-  useLayoutEffect(measure);
+  const latest = useRef(draw);
+  latest.current = draw;
+  // 押した注釈が、欄の見えるところに来るようにする
+  useLayoutEffect(() => {
+    const note = picked && list.current?.querySelector(`[data-id="${CSS.escape(picked)}"]`);
+    if (note) note.scrollIntoView({ block: "nearest" });
+  }, [picked]);
+  useLayoutEffect(draw);
+  useEffect(() => {
+    const body = lines.current!.closest(".reader-body")!;
+    const again = () => latest.current();
+    body.addEventListener("scroll", again, { capture: true, passive: true });
+    const resized = new ResizeObserver(again);
+    resized.observe(body);
+    resized.observe(list.current!);
+    return () => {
+      body.removeEventListener("scroll", again, { capture: true });
+      resized.disconnect();
+    };
+  }, []);
 
   const paper = detail.value?.paper.id === reader.paper ? detail.value.paper : null;
-  // 一番上は、論文全体へのコメント
-  const start = paper ? GAP + (heights.memo ?? 80) + 14 : 0;
-  const height = (i: number) => (heights[listed[i].a.id] ?? 44) + 14;
-  /** `from` 番目から後を、上から詰めて並べる。 */
-  const stack = (tops: number[], from: number, floor: number) => {
-    for (let i = from; i < listed.length; i++) {
-      tops[i] = Math.max(listed[i].y - 11, floor);
-      floor = tops[i] + height(i);
-    }
-    return tops;
-  };
-  let tops = stack([], 0, start);
-  // 押した注釈が、並べきれずに画面の下へ外れていたら、印の横に来るように前の注釈を上へずらす
-  const picked = reader.picked.value;
-  const p = listed.findIndex((n) => n.a.id === picked);
-  if (p >= 0 && reader.isBelow(tops[p] + height(p)) && !reader.isBelow(listed[p].y)) {
-    const top = Math.max(listed[p].y - 11, start);
-    const moved = tops.slice(0, p);
-    let next = top;
-    for (let i = p - 1; i >= 0; i--) next = moved[i] = Math.min(moved[i], next - height(i));
-    tops = stack([...moved, top], p + 1, top + height(p));
-  }
-  // 上へずらしたものが、論文全体へのコメントに重なるなら出さない
-  const placed = listed.map((n, i) => ({ ...n, top: tops[i], shown: tops[i] >= start }));
   return (
     <>
-      <svg class="sheets leaders" width={layout.width} height={layout.height}>
-        {placed.map(({ a, y, right, edge, top, shown }) => (
-          <g key={a.id}>
-            <path
-              visibility={shown ? "visible" : "hidden"}
-              d={`M${edge + 5} ${y}H${edge + 14}L${tip - 12} ${top + 11}H${tip}`}
-              class={cx("leader", a.id === picked && "on")}
-            />
-            <rect x={right} y={y - 7} width={5} height={14} fill={a.color} />
-          </g>
-        ))}
-      </svg>
-      <div ref={ref} class="notes-side" style={{ width: reader.panel.value }}>
+      <div
+        ref={list}
+        class="notes-side"
+        onInput={draw}
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) reader.clearSelection();
+        }}
+      >
+        {/* 一番上は、論文全体へのコメント */}
         {paper && (
-          <div
-            key="memo"
-            data-id="memo"
-            class="note paper-memo"
-            style={{ top: GAP }}
-            onMouseDown={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
-            onInput={measure}
-          >
+          <div key="memo" class="paper-memo">
             <Memo id={paper.id} text={paper.memo?.text ?? ""} />
           </div>
         )}
-        {placed.map(({ a, top, shown }) => (
-          <div
-            key={a.id}
-            data-id={a.id}
-            class="note"
-            style={{ top, visibility: shown ? "visible" : "hidden" }}
-            onMouseDown={(e) => e.stopPropagation()}
-          >
+        {listed.map(({ a }) => (
+          <div key={a.id} data-id={a.id}>
             {a.id === editing ? (
-              <NoteEditor reader={reader} note={a} resized={measure} />
+              <NoteEditor reader={reader} note={a} />
             ) : (
               <div class={cx("note-text", a.id === picked && "on")} onClick={() => reader.edit(a.id)}>
                 <div>{a.note}</div>
@@ -586,19 +574,19 @@ function Notes({ reader }: { reader: Reader }) {
           </div>
         ))}
       </div>
+      <svg ref={lines} class="leaders">
+        {listed.map(({ a }) => (
+          <g key={a.id}>
+            <path class={cx("leader", a.id === picked && "on")} />
+            <rect width={5} height={14} fill={a.color} />
+          </g>
+        ))}
+      </svg>
     </>
   );
 }
 
-function NoteEditor({
-  reader,
-  note,
-  resized,
-}: {
-  reader: Reader;
-  note: Annotation;
-  resized: () => void;
-}) {
+function NoteEditor({ reader, note }: { reader: Reader; note: Annotation }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     reader.draft = note.note ?? "";
@@ -613,10 +601,7 @@ function NoteEditor({
         ref={ref}
         rows={2}
         placeholder={tr("note.placeholder")}
-        onInput={(e) => {
-          reader.draft = e.currentTarget.value;
-          resized();
-        }}
+        onInput={(e) => (reader.draft = e.currentTarget.value)}
         onBlur={() => reader.finishEdit()}
         onKeyDown={(e) => {
           e.stopPropagation();
@@ -632,6 +617,7 @@ function NoteEditor({
           {tr("common.save")}
         </Button>
         <div class="grow" />
+        <IconButton icon="locate" tip={tr("note.go")} onClick={() => reader.showPlace(note.id)} />
         <IconButton
           icon="trash"
           tip={tr("note.delete")}

@@ -64,7 +64,7 @@ export interface Layout {
   scale: number;
   columns: number;
   pages: { left: number; top: number; width: number; height: number }[];
-  /** 注釈の欄も合わせた、全体の幅。 */
+  /** 右のすき間も合わせた、全体の幅。 */
   width: number;
   height: number;
 }
@@ -83,8 +83,8 @@ function widest(pages: PageSize[], columns: number) {
 export const columnsOf = (pages: PageSize[], spread: boolean) =>
   spread && pages.length > 1 ? 2 : 1;
 
-/** ページを並べる。`panel` は、注釈の欄の幅。 */
-export function layOut(pages: PageSize[], zoom: number, columns: number, panel: number): Layout {
+/** ページを並べる。 */
+export function layOut(pages: PageSize[], zoom: number, columns: number): Layout {
   const scale = zoom * PX_PER_PT;
   const wide = widest(pages, columns);
   const out: Layout["pages"] = [];
@@ -97,12 +97,12 @@ export function layOut(pages: PageSize[], zoom: number, columns: number, panel: 
     }
     top += Math.max(...row.map((p) => p[1])) * scale + GAP;
   }
-  const width = wide * scale + GAP * (columns + 1) + GUTTER + panel;
+  const width = wide * scale + GAP * (columns + 1) + GUTTER;
   return { scale, columns, pages: out, width, height: top };
 }
 
-/** ページと注釈の両方が、横に収まる倍率。 */
-export function fittingZoom(pages: PageSize[], view: number, columns: number, panel: number) {
-  const available = view - GUTTER - panel - GAP * (columns + 1) - 8;
+/** ページが横に収まる倍率。 */
+export function fittingZoom(pages: PageSize[], view: number, columns: number) {
+  const available = view - GUTTER - GAP * (columns + 1) - 8;
   return available / (widest(pages, columns) * PX_PER_PT);
 }

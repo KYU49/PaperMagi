@@ -460,7 +460,24 @@ impl Workspace {
                     })
             }
         };
+        // 確認と閲覧の画面は、外側を押すとやめる。入力や選択の途中のものは、消えると困るので閉じない
+        let light = matches!(
+            modal,
+            Modal::ConfirmPurge(_)
+                | Modal::RemoveLabel { .. }
+                | Modal::DeleteLabel(_)
+                | Modal::TrashFile { .. }
+                | Modal::DeleteNote(..)
+                | Modal::DeleteWaiting(..)
+                | Modal::ClearChat(_)
+                | Modal::License(_)
+                | Modal::KnownReferences(_)
+                | Modal::OpenLinks(_)
+                | Modal::Problems(_)
+                | Modal::Cite(_)
+        );
         div()
+            .id("modal")
             .absolute()
             .inset_0()
             .occlude()
@@ -468,8 +485,21 @@ impl Workspace {
             .items_center()
             .justify_center()
             .bg(overlay)
+            .when(light, |d| {
+                d.on_click(cx.listener(|this, _, window, cx| {
+                    let back = matches!(
+                        this.modal.take(),
+                        Some(Modal::License(AfterLicense::Download(_)))
+                    );
+                    if back {
+                        this.open_settings(SettingsTab::Translate, window, cx);
+                    }
+                    cx.notify();
+                }))
+            })
             .child(
                 div()
+                    .occlude()
                     .w(px(width))
                     // 低いウィンドウでも、下のボタンまで届くようにする
                     .max_h(relative(0.96))

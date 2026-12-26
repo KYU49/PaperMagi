@@ -1232,15 +1232,6 @@ main {
   min-height: 0;
 }
 
-/* 注釈の欄に重ねる境目 */
-.notes-edge {
-  position: absolute;
-  z-index: 5;
-  top: 0;
-  bottom: 0;
-  display: flex;
-}
-
 .outline {
   display: flex;
   flex: none;
@@ -1319,13 +1310,18 @@ main {
   user-select: none;
 }
 
-/* 注釈の欄。縦にはページと一緒に動き、横には動かない */
 .notes-side {
-  position: sticky;
-  right: 0;
+  display: flex;
+  overflow-y: auto;
+  flex-direction: column;
+  gap: 14px;
   height: 100%;
-  margin-left: auto;
+  padding: 14px 24px;
   background: var(--panel);
+}
+
+.notes-side > * {
+  flex: none;
 }
 
 .content {
@@ -1446,9 +1442,14 @@ main {
   visibility: hidden;
 }
 
+/* ページと注釈の欄にまたがる線 */
 .leaders {
-  z-index: 1;
-  overflow: visible;
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
 }
 
@@ -1460,13 +1461,6 @@ main {
 .leader.on {
   stroke: var(--accent);
   stroke-width: 2;
-}
-
-.note {
-  position: absolute;
-  right: 24px;
-  left: 24px;
-  cursor: auto;
 }
 
 .paper-memo .field-title {

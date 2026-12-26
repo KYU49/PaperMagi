@@ -62,7 +62,7 @@ export function Modals() {
       return <Identifiers />;
     case "links":
       return (
-        <Dialog title={tr("pdf.links_title")} close={close}>
+        <Dialog title={tr("pdf.links_title")} close={close} cancel={close}>
           <div>{tr("pdf.links_body")}</div>
           <div class="open-links">
             {m.links.map((l) => (
@@ -75,7 +75,7 @@ export function Modals() {
       );
     case "problems":
       return (
-        <Dialog title={tr("import.problems_title")} close={close}>
+        <Dialog title={tr("import.problems_title")} close={close} cancel={close}>
           <div class="problems">
             {m.list.map((p, i) => (
               <div key={i}>{p}</div>

@@ -20,7 +20,7 @@ import {
 } from "../api";
 import { save, stored } from "../config";
 import { COLORS, HIGHLIGHTS } from "../icons";
-import { copy, detail, detailWidth, fail, failReading, modal, reason, side, spread } from "../state";
+import { copy, detail, fail, failReading, modal, reason, side, spread } from "../state";
 import {
   boxesOf,
   columnsOf,
@@ -153,19 +153,7 @@ export class Reader {
   readonly layout = computed(() => {
     const pages = this.pdf.value?.pages ?? [];
     const columns = columnsOf(pages, spread.value);
-    return layOut(pages, this.zoom.value, columns, this.panel.value);
-  });
-  /** 表示している範囲の幅、縦のスクロールバーの幅、横に動かした量。 */
-  private readonly view = signal({ width: 0, bar: 0, left: 0 });
-  /** 注釈の欄の幅。右の欄をほかのものに切り替えても、スクロールバーまで含めて同じ幅にする。 */
-  readonly panel = computed(() =>
-    side.value === "notes" ? detailWidth.value - this.view.value.bar : 0,
-  );
-  /** ページを並べた範囲の左端から見た、注釈の欄の左端。 */
-  readonly panelLeft = computed(() => {
-    const { width, left } = this.view.value;
-    const room = width - this.layout.value.width;
-    return width + Math.min(left, Math.max(-room, 0)) - Math.max(room / 2, 0) - this.panel.value;
+    return layOut(pages, this.zoom.value, columns);
   });
   /** 今表示しているPDFの、削除されていない注釈。 */
   readonly current = computed(() => {
@@ -390,7 +378,6 @@ export class Reader {
     if (!el && this.scroller) this.jump = this.position();
     this.scroller = el;
     if (!el) return;
-    this.measure();
     this.fitIfNeeded();
     this.restore();
   }
@@ -417,7 +404,7 @@ export class Reader {
 
   private fitting(columns: number) {
     const width = this.scroller?.clientWidth ?? 0;
-    return fittingZoom(this.pdf.value?.pages ?? [], width, columns, this.panel.value);
+    return fittingZoom(this.pdf.value?.pages ?? [], width, columns);
   }
 
   private fitIfNeeded() {
@@ -501,25 +488,29 @@ export class Reader {
     this.flash.value = { page, boxes, id: (this.flash.value?.id ?? 0) + 1 };
   }
 
-  /** `y` は、表示している範囲より下にあるか。 */
-  isBelow(y: number) {
-    return this.scroller !== null && y > this.scroller.scrollTop + this.scroller.clientHeight;
+  /** 注釈のある場所へ移動する。 */
+  showPlace(id: string) {
+    const a = this.note(id);
+    const size = a && this.pdf.value?.pages[a.page - 1];
+    if (size) this.flashAt(a.page - 1, boxesOf(size, a.kind));
   }
 
-  /** 表示している範囲を測り直す。 */
-  measure() {
+  /** ページの見えている範囲と、ページを並べた範囲の左上（どちらも画面上の位置）。 */
+  viewport() {
     const el = this.scroller;
-    if (!el) return;
-    const [width, left] = [el.clientWidth, el.scrollLeft];
-    const bar = el.offsetWidth - width;
-    const old = this.view.peek();
-    if (old.width !== width || old.bar !== bar || old.left !== left) {
-      this.view.value = { width, bar, left };
-    }
+    if (!el) return null;
+    const { left, top } = el.getBoundingClientRect();
+    const margin = Math.max((el.clientWidth - this.layout.value.width) / 2, 0);
+    return {
+      top,
+      right: left + el.clientWidth,
+      bottom: top + el.clientHeight,
+      x: left + margin - el.scrollLeft,
+      y: top - el.scrollTop,
+    };
   }
 
   scrolled() {
-    this.measure();
     this.updateNear();
     this.page.value = this.position().page + 1;
     clearTimeout(this.saveTimer);
@@ -680,8 +671,7 @@ export class Reader {
     const left = margin + pages[hit.page].left + x;
     // すでに見えていれば動かさない
     const { scrollTop, scrollLeft, clientHeight } = view;
-    // 注釈の欄に隠れるところは、見えていないものとする
-    const shown = view.clientWidth - this.panel.value;
+    const shown = view.clientWidth;
     if (top < scrollTop + 20 || top + h > scrollTop + clientHeight - 20) {
       view.scrollTop = top - clientHeight / 3;
     }
@@ -973,8 +963,6 @@ export class Reader {
     const { first, last } = this.near.value;
     for (let page = Math.max(first, 0); page <= last; page++) {
       const s = this.onPage(page, e);
-      const { pages, scale } = this.layout.value;
-      if (this.panel.value && pages[page].left + s.x * scale >= this.panelLeft.value) return null;
       const [w, h] = pdf.pages[page];
       if (inside([0, 0, w, h], s.x, s.y)) return s;
     }
