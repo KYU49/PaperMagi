@@ -469,7 +469,7 @@ fun Ask(
 /** 知らせと失敗。 */
 @Composable
 fun StatusBar(modifier: Modifier = Modifier) {
-    val s = Store.status ?: return
+    val s = Store.status ?: Store.progress?.let { Status(it, false) } ?: return
     Surface(
         modifier.padding(12.dp), RoundedCornerShape(10.dp),
         color = if (s.error) Selected else Ink,

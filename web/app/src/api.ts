@@ -329,9 +329,16 @@ export interface MarkRow {
   deleted: boolean;
 }
 
+/** 開いてから最初の同期の進み具合。`all` が0なら、まだ調べている。 */
+export interface Progress {
+  done: number;
+  all: number;
+}
+
 /** 操作ごとの `[引数, 結果]`。 */
 export interface Ops {
   sync: [{}, { changed: boolean; error: string | null }];
+  loading: [{}, Progress | null];
   library_id: [{}, Id];
   state: [{}, { counts: Counts; labels: Label[]; marks: Mark[] }];
   list: [ListQuery, Row[]];

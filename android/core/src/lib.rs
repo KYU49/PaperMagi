@@ -143,7 +143,8 @@ impl Core {
         let cache = Cache::open(&paths::cache_path(data, info.library_id))?;
         let sync = Arc::new(FolderSyncCoordinator::new(storage.clone()));
         let device = paths::device_id(data)?;
-        let (mut library, _) = Library::open(storage, sync, cache, device).await?;
+        // 同期フォルダは、開いた後の最初の `sync` で調べる
+        let mut library = Library::attach(storage, sync, cache, device);
         let engine = PdfEngine::start().ok();
         if let Some(engine) = &engine {
             library = library.with_text_extractor(Arc::new(engine.clone()));
@@ -175,6 +176,11 @@ impl Core {
         let store = DiskStore::new(data.join("pdf"), PDF_CACHE);
         let storage = DriveBackend::new(client.clone(), root).with_store(store);
         Self::start(Arc::new(storage), Some(client), data).await
+    }
+
+    /// 途中の同期をやめる。閉じる前に呼ぶ。
+    pub fn stop(&self) {
+        self.app.stop();
     }
 
     /// 画面からの操作。形は `papermagi_app::ops::Op` を参照。

@@ -33,6 +33,8 @@ import java.io.File
 private const val STATUS_TIME = 5_000L
 /** 撤回の確認を続けて行うときに空ける時間（ミリ秒）。 */
 private const val RETRACTION_INTERVAL = 1_500L
+/** 開いてから最初の同期の間に、読めた論文を画面に出す間隔（ミリ秒）。 */
+private const val LOADING_INTERVAL = 1000L
 
 sealed interface Screen {
     data object Home : Screen
@@ -86,6 +88,13 @@ object Store {
     var place by mutableStateOf<Place?>(null)
         private set
     var opening by mutableStateOf(false)
+        private set
+    /** 保存先を一度調べ終えた `core`。 */
+    private var filled by mutableStateOf<Core?>(null)
+    /** 開いた後に、保存先を裏で調べている。 */
+    val filling get() = core != null && filled !== core && !signedOut
+    /** `filling` の間の進み具合。 */
+    var progress by mutableStateOf<String?>(null)
         private set
     /** Google Driveのログインが切れている。 */
     var signedOut by mutableStateOf(false)
@@ -207,6 +216,7 @@ object Store {
 
     suspend fun load(to: Place) {
         opening = true
+        core?.stop()
         try {
             val opened = when (to) {
                 is Place.Folder -> Core.openFolder(to.path, data)
@@ -262,20 +272,25 @@ object Store {
     /** 今の保存先を閉じて、最初の画面に戻る。 */
     fun leave() {
         home()
+        core?.stop()
         core = null
         rows = emptyList()
     }
 
     // ---- 同期 ----
 
-    private var syncing = false
+    /** 調べている `core`。 */
+    private var syncing: Core? = null
 
     /** 他の端末での変更を取り込む。 */
     suspend fun sync() {
-        if (core == null || syncing || signedOut) return
-        syncing = true
+        val opened = core ?: return
+        if (syncing === opened || signedOut) return
+        syncing = opened
+        val watching = if (filled !== opened) launch { watch(opened) } else null
         try {
             val r = run("sync") as JSONObject
+            if (core !== opened) return
             if (core?.signedOut() == true) {
                 signedOut = true
                 return
@@ -286,10 +301,32 @@ object Store {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (core?.signedOut() == true) signedOut = true
+            if (core !== opened) return // 別の保存先を開くと、途中でやめる
+            if (opened.signedOut()) signedOut = true
             else fail(tr("folder.check_failed", "detail" to reason(e)))
         } finally {
-            syncing = false
+            watching?.cancel()
+            if (syncing === opened) syncing = null
+            if (core === opened) {
+                filled = opened
+                progress = null
+            }
+        }
+    }
+
+    /** 開いてから最初の同期の間、読めた論文から一覧に出す。 */
+    private suspend fun watch(opened: Core) {
+        var last = ""
+        while (true) {
+            delay(LOADING_INTERVAL)
+            val now = run("loading") as? JSONObject ?: continue
+            if (core !== opened) return
+            val all = now.getInt("all")
+            progress = if (all == 0) tr("folder.opening") else tr("folder.reading", "done" to now.getInt("done"), "all" to all)
+            if (now.toString() == last) continue
+            last = now.toString()
+            refreshState()
+            refresh()
         }
     }
 

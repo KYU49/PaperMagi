@@ -10,6 +10,7 @@ import { shortDate, shortTime, tr } from "./i18n";
 import {
   change,
   chooseFiles,
+  filling,
   chosen,
   clickRow,
   detail,
@@ -294,7 +295,7 @@ function Rows() {
   return (
     <div ref={ref} class="rows">
       {all.length === 0 ? (
-        <div class="message">{searching.value ? tr("list.not_found") : tr("list.empty")}</div>
+        <div class="message">{tr(filling.value ? "folder.opening" : searching.value ? "list.not_found" : "list.empty")}</div>
       ) : (
         <div style={{ height: all.length * ROW_HEIGHT, paddingTop: first * ROW_HEIGHT }}>
           {shown.map((r) => (

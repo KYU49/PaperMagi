@@ -114,15 +114,19 @@ impl App {
         let cache = open_cache(info.library_id).await.map_err(js_error)?;
         let sync = Arc::new(FolderSyncCoordinator::new(storage.clone()));
         let device = Uuid::parse_str(&device).map_err(js_error)?;
-        let (library, _) = Library::open(storage, sync, cache, device)
-            .await
-            .map_err(js_error)?;
+        // 同期フォルダは、開いた後の最初の `sync` で調べる
+        let library = Library::attach(storage, sync, cache, device);
         let library = library.with_text_extractor(Arc::new(Extractor(pdfium.clone())));
         Ok(App(papermagi_app::App::new(
             library,
             Arc::new(FetchClient(http)),
             Arc::new(Reader(pdfium)),
         )))
+    }
+
+    /// 途中の同期をやめる。動いている処理が終わってから `free` を呼ぶ。
+    pub fn stop(&self) {
+        self.0.stop();
     }
 
     /// 画面からの操作。引数も結果もJSON。形は `papermagi_app::ops::Op` を参照。

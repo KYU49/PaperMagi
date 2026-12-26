@@ -50,7 +50,7 @@ impl SamePdf {
 
 impl Library {
     pub fn duplicate_groups(&self) -> Result<Vec<DuplicateGroup>> {
-        self.cache().duplicate_groups()
+        self.view().duplicate_groups()
     }
 
     pub async fn duplicate_choices(&self, ids: &[Uuid]) -> Result<DuplicateChoices> {
@@ -135,6 +135,7 @@ impl Library {
     ///
     /// 統合できない組があっても、残りを続ける。
     pub async fn merge_certain(&self) -> Result<(Vec<Merged>, Option<Error>)> {
+        self.ready().await?;
         let (mut done, mut error) = (vec![], None);
         for g in self.duplicate_groups()?.iter().filter(|g| g.certain) {
             let merge = async {
@@ -159,6 +160,7 @@ impl Library {
     /// 書誌情報は空いている項目だけを埋め、メモ、ラベル、マーク、注釈は両方のものを残す。同じPDFが
     /// 両方にあれば、`keep` のPDFに注釈を移して1つにする。
     pub async fn merge_papers(&self, keep: Uuid, other: Uuid) -> Result<Paper> {
+        self.ready().await?;
         for file in self.merge_records(keep, other).await? {
             // 書き込めなくても（他のアプリで開いているなど）、次に開いたときに書き込む
             let _ = self.write_annotations(keep, file).await;

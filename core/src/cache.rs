@@ -7,7 +7,9 @@ use crate::{
     Error, Result, cited::Citation, model::*, pdf::sha256_hex, storage::FileMeta, storage::RelPath,
     sync::KnownFiles, text_index,
 };
-use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value as Sql};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, params, params_from_iter, types::Value as Sql,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -16,7 +18,8 @@ use std::{
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
-/// テーブル定義を変えたら上げる。古いキャッシュは捨てて作り直す。
+/// テーブル定義か、書誌・メモ・ラベルなどの入れ方を変えたら上げる。使える内容は引き継ぎ、本文のほかを
+/// 読み直す（[`Cache::upgrade`]）。本文の入れ方を変えたら `INDEX_VERSION` を上げ、本文も読み直す。
 const CACHE_VERSION: u32 = 9;
 
 /// 外部のAIエージェントも読むので、変更したら `agents_md` の説明も直す。
@@ -56,8 +59,53 @@ CREATE VIRTUAL TABLE body_fts USING fts5(body, content='', contentless_delete=1)
 
 const OTHER_VERSION: &str = "schema version";
 
+fn version() -> u32 {
+    CACHE_VERSION * 1000 + text_index::INDEX_VERSION
+}
+
 pub struct Cache {
     db: Connection,
+}
+
+/// データベースの中の定義（名前と、作るときのSQL）。
+#[derive(Default)]
+struct Definitions {
+    tables: BTreeMap<String, String>,
+    /// 検索用の表。
+    searches: BTreeMap<String, String>,
+    indexes: BTreeMap<String, String>,
+}
+
+impl Definitions {
+    fn of(db: &Connection) -> Result<Self> {
+        let mut out = Self::default();
+        let mut s = db.prepare(
+            "SELECT type, name, sql FROM sqlite_master
+             WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'",
+        )?;
+        let rows = s.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get(1)?, r.get::<_, String>(2)?))
+        })?;
+        for row in rows {
+            let (kind, name, sql) = row?;
+            let list = match kind.as_str() {
+                "index" => &mut out.indexes,
+                _ if sql.starts_with("CREATE VIRTUAL") => &mut out.searches,
+                _ => &mut out.tables,
+            };
+            list.insert(name, sql);
+        }
+        // 検索用の表の中身を入れる表は、検索用の表と一緒に作られ、一緒に消える
+        let inner = |name: &str| {
+            let mut all = out.searches.keys();
+            all.any(|s| {
+                name.strip_prefix(s.as_str())
+                    .is_some_and(|r| r.starts_with('_'))
+            })
+        };
+        out.tables.retain(|name, _| !inner(name));
+        Ok(out)
+    }
 }
 
 /// 「最近追加した」に入れる日数。
@@ -153,7 +201,7 @@ fn ts(t: Timestamp) -> String {
 }
 
 impl Cache {
-    /// 開く。版が違うかSQLiteとして開けなければ、捨てて空から作り直す。
+    /// 開く。版が違えば、使える内容を引き継ぐ。SQLiteとして開けなければ、捨てて空から作り直す。
     ///
     /// 全体の検査（`PRAGMA quick_check`）は、5,000件で約2秒かかるので起動時には行わない。
     /// 使用中に [`Error::Cache`] が出たら、ファイルを消して開き直せば復旧する。
@@ -166,11 +214,12 @@ impl Cache {
         }
         match Self::connect(path).and_then(Self::init) {
             Ok(cache) => return Ok(cache),
-            // 他のプロセス（MCPサーバー）が開いていると、Windowsではファイルを消せない。
-            // 中身だけを消す
             Err(Error::Cache(e)) if e == OTHER_VERSION => {
-                if let Ok(cache) = Self::connect(path).and_then(Self::reset) {
-                    return Ok(cache);
+                // 引き継げないとき、他のプロセス（MCPサーバー）が開いていると、Windowsでは
+                // ファイルを消せない。中身だけを消す
+                let kept = Self::connect(path).and_then(Self::upgrade);
+                if let Ok(c) = kept.or_else(|_| Self::connect(path).and_then(Self::reset)) {
+                    return Ok(c);
                 }
             }
             Err(_) => {}
@@ -199,7 +248,103 @@ impl Cache {
         let connect = || Self::connect(Path::new(name));
         connect()
             .and_then(Self::init)
+            .or_else(|_| connect().and_then(Self::upgrade))
             .or_else(|_| connect().and_then(Self::reset))
+    }
+
+    /// 読むだけの、もう1つの接続。書き込みの途中でも待たずに読める。メモリの中のものと、
+    /// ブラウザでは作れない。
+    pub fn reader(&self) -> Option<Self> {
+        let path = self.db.path().filter(|p| !p.is_empty())?;
+        if cfg!(target_arch = "wasm32") {
+            return None;
+        }
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        db.busy_timeout(std::time::Duration::from_secs(5)).ok()?;
+        Some(Self { db })
+    }
+
+    /// 古い版の内容を、新しいテーブルに移す。
+    ///
+    /// すべて捨てると、読み直すまで一覧が空になる。本文は大きいので、読み直すのにも時間がかかる。
+    /// 移した内容は古いか足りないかもしれないので、ファイルを「変わった」ことにして、次の同期で読み直す。
+    fn upgrade(db: Connection) -> Result<Self> {
+        let model = Connection::open_in_memory()?;
+        model.execute_batch(SCHEMA)?;
+        let (old, new) = (Definitions::of(&db)?, Definitions::of(&model)?);
+        let found: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        let same_index = found % 1000 == text_index::INDEX_VERSION;
+        let mut cache = Self { db };
+        cache.transaction(|c| {
+            for name in old.indexes.keys() {
+                c.db.execute_batch(&format!("DROP INDEX {name}"))?;
+            }
+            for (name, sql) in &new.tables {
+                match old.tables.get(name) {
+                    Some(o) if o == sql => {}
+                    Some(_) => c.move_table(name, sql)?,
+                    None => c.db.execute_batch(sql)?,
+                }
+            }
+            if !old.tables.contains_key("marks") {
+                c.set_marks(&MarkSet::default())?;
+            }
+            for name in old.tables.keys().filter(|n| !new.tables.contains_key(*n)) {
+                c.db.execute_batch(&format!("DROP TABLE {name}"))?;
+            }
+            let mut keep_bodies = false;
+            for (name, sql) in &new.searches {
+                let kept = same_index && old.searches.get(name) == Some(sql);
+                if !kept {
+                    c.db.execute_batch(&format!("DROP TABLE IF EXISTS {name}; {sql}"))?;
+                }
+                keep_bodies |= kept && name == "body_fts";
+            }
+            for sql in new.indexes.values() {
+                c.db.execute_batch(sql)?;
+            }
+            // 行は残す。消すと、なくなったファイルに気づけない
+            c.db.execute(
+                "UPDATE synced_files SET revision = '' WHERE NOT (?1 AND path LIKE 'texts/%')",
+                [keep_bodies],
+            )?;
+            c.db.pragma_update(None, "user_version", version())?;
+            Ok(())
+        })?;
+        Ok(cache)
+    }
+
+    /// テーブルを作り直し、前と同じ名前の列の内容を移す。
+    fn move_table(&self, name: &str, sql: &str) -> Result<()> {
+        self.db.execute_batch(&format!(
+            "DROP TABLE IF EXISTS old_table; ALTER TABLE {name} RENAME TO old_table; {sql};"
+        ))?;
+        let columns = |table: &str| -> Result<Vec<(String, String, bool)>> {
+            let mut s = self
+                .db
+                .prepare("SELECT name, type, \"notnull\" FROM pragma_table_info(?1)")?;
+            let rows = s.query_map([table], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        };
+        let old = columns("old_table")?;
+        let (mut names, mut values) = (vec![], vec![]);
+        for (column, kind, required) in columns(name)? {
+            let empty = if kind == "TEXT" { "''" } else { "0" };
+            let value = match old.iter().any(|(o, ..)| *o == column) {
+                true if required => format!("coalesce({column}, {empty})"),
+                true => column.clone(),
+                false if required => empty.to_owned(),
+                false => continue,
+            };
+            names.push(column);
+            values.push(value);
+        }
+        self.db.execute_batch(&format!(
+            "INSERT OR IGNORE INTO {name} ({}) SELECT {} FROM old_table; DROP TABLE old_table;",
+            names.join(", "),
+            values.join(", ")
+        ))?;
+        Ok(())
     }
 
     fn reset(db: Connection) -> Result<Self> {
@@ -225,7 +370,7 @@ impl Cache {
     }
 
     fn init(db: Connection) -> Result<Self> {
-        let version = CACHE_VERSION * 1000 + text_index::INDEX_VERSION;
+        let version = version();
         let found: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if found == 0 {
             db.execute_batch(&format!(

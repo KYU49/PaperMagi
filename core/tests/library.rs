@@ -918,6 +918,98 @@ fn rebuilds_an_old_cache_while_it_is_shared() {
     assert!(Cache::open_shared(&path).is_ok());
 }
 
+/// 新しい版で項目が増えても、読み直すまでの間、前の内容を使える。
+#[tokio::test]
+async fn keeps_an_old_cache_until_the_files_are_read_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cache.sqlite");
+    let s = memory();
+    let sync = || Arc::new(FolderSyncCoordinator::new(s.clone()));
+    let open = || Cache::open(&path).unwrap();
+    let (lib, _) = Library::open(s.clone(), sync(), open(), Uuid::new_v4())
+        .await
+        .unwrap();
+    let kept = import(&lib, "paper.pdf").await;
+    let gone = import(&lib, "japanese.pdf").await;
+    drop(lib);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "DROP INDEX papers_title_key; ALTER TABLE papers DROP COLUMN title_key;
+         ALTER TABLE papers DROP COLUMN title_ja; ALTER TABLE papers ADD COLUMN unused TEXT;
+         DROP TABLE titles_ja; DROP TABLE meta_fts; CREATE TABLE unused (id TEXT);
+         CREATE VIRTUAL TABLE meta_fts USING fts5(title, content='', contentless_delete=1);",
+    )
+    .unwrap();
+    db.pragma_update(None, "user_version", 1001).unwrap();
+    drop(db);
+    s.remove(&layout::paper(gone.id)).await.unwrap();
+
+    let lib = Library::attach(s.clone(), sync(), open(), Uuid::new_v4());
+    assert_eq!(lib.counts().unwrap().all, 2);
+    // 本文は、読み直さなくても検索できる
+    assert_eq!(search(&lib, Scope::All, "siRNA"), [kept.id]);
+    lib.sync().await.unwrap();
+    // 引き継いだ論文も、なくなっていれば消える
+    assert_eq!(search(&lib, Scope::All, ""), [kept.id]);
+    assert_eq!(search(&lib, Scope::All, &kept.biblio.title), [kept.id]);
+    drop(lib);
+
+    // 作り直したものと、同じ定義になる
+    let definitions = |path: &std::path::Path| {
+        let db = rusqlite::Connection::open(path).unwrap();
+        let mut s = db
+            .prepare("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name")
+            .unwrap();
+        let rows = s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)));
+        rows.unwrap().map(Result::unwrap).collect::<Vec<_>>()
+    };
+    let new = dir.path().join("new.sqlite");
+    drop(Cache::open(&new).unwrap());
+    assert_eq!(definitions(&path), definitions(&new));
+}
+
+/// 同期フォルダを調べ終わる前でも一覧を出し、間違えると困る操作だけを待たせる。
+#[tokio::test]
+async fn opens_from_the_cache_before_reading_the_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cache.sqlite");
+    let s = memory();
+    let attach = |cache| {
+        let sync = Arc::new(FolderSyncCoordinator::new(s.clone()));
+        Library::attach(s.clone(), sync, cache, Uuid::new_v4())
+    };
+    let other = device(&s).await;
+    let first = import(&other, "japanese.pdf").await;
+    let lib = attach(Cache::open(&path).unwrap());
+    assert_eq!(lib.counts().unwrap().all, 0);
+    assert_eq!(lib.loading(), None);
+    lib.sync().await.unwrap();
+    assert_eq!(lib.loading(), None);
+    drop(lib);
+
+    let second = import(&other, "paper.pdf").await;
+    let lib = attach(Cache::open(&path).unwrap());
+    assert_eq!(search(&lib, Scope::All, ""), [first.id]);
+    // 重複を調べる前に、ほかの端末で追加された論文を読む
+    let data = fixture("paper.pdf");
+    let c = lib.prepare_import(data, "again.pdf", None).await.unwrap();
+    assert_eq!(c.duplicates[0].paper_id, second.id);
+    // 本文は、まだ読んでいない。続けて同期すると読む
+    assert!(search(&lib, Scope::All, "siRNA").is_empty());
+    lib.sync().await.unwrap();
+    assert_eq!(search(&lib, Scope::All, "siRNA"), [second.id]);
+
+    // 統合した論文はPDFを共有する。ほかの論文がそろう前に消すと、共有しているPDFまで消える
+    let twin = import(&other, "annotated_mupdf.pdf").await;
+    other.merge_papers(first.id, twin.id).await.unwrap();
+    let lib = attach(Cache::in_memory().unwrap());
+    lib.purge(twin.id).await.unwrap();
+    let keep = other.repository().paper(first.id).await.unwrap();
+    let shared = |f: &&PaperFile| f.id == twin.files[0].id;
+    let file = keep.active_files().find(shared).unwrap();
+    assert!(lib.locate_pdf(file).await.unwrap().is_some());
+}
+
 #[tokio::test]
 async fn attachments_follow_the_paper() {
     let storage = memory();

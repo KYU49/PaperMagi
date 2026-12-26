@@ -94,6 +94,11 @@ impl App {
         }
     }
 
+    /// 途中の同期をやめる。閉じる前に呼ぶ。
+    pub fn stop(&self) {
+        self.library.stop();
+    }
+
     /// 画面からの操作。引数も結果もJSON。形は [`ops::Op`] を参照。
     pub async fn run(&self, op: &str) -> Result<String> {
         let op = serde_json::from_str(op).map_err(|e| Error::Invalid(e.to_string()))?;

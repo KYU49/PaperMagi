@@ -516,7 +516,9 @@ impl Workspace {
                 .items_center()
                 .justify_center()
                 .text_color(muted)
-                .child(if searching {
+                .child(if self.loading.is_some() {
+                    tr!("folder.opening")
+                } else if searching {
                     tr!("list.not_found")
                 } else {
                     tr!("list.empty")

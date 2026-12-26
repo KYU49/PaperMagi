@@ -23,7 +23,7 @@
 4. **注釈の書き込みは追記だけにする。** PDF全体を書き直さない。書いた後の確認（`annotations::write`）を省かない。変えたら `tools/check_annotations.py` で他のソフトでも確かめる。
 5. **同期フォルダのJSONは互換性を保つ。** 項目の追加は `#[serde(default)]` で行い、知らない項目（`extra`）は消さない。互換性のない変更では `SCHEMA_VERSION` を上げる。
 6. **読めないJSONを空とみなして上書きしない。** 同期の途中かもしれない。
-7. `cache::SCHEMA` か索引の方式を変えたら、版（`CACHE_VERSION` / `INDEX_VERSION`）を上げ、`agents_template.md` も直す。
+7. `cache::SCHEMA` か索引の方式を変えたら、版（`CACHE_VERSION` / `INDEX_VERSION`）を上げ、`agents_template.md` も直す。本文の入れ方を変えたときは `INDEX_VERSION` を上げる（`docs/decisions/0029-startup.md`）。
 8. `AGENTS.md` の内容を端末ごとに変えない。起動のたびに書き換え合いになる。
 9. 外部との通信は `core/src/net.rs` の `builder` か `SharedClient` を使う。`reqwest` を直接使うと、プロキシの設定が効かない（`docs/decisions/0020-proxy.md`）。
 

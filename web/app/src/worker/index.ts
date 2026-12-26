@@ -85,17 +85,35 @@ async function explain<T>(f: () => Promise<T>): Promise<T> {
   }
 }
 
-function closeApp() {
-  app?.free();
+/** `app` で動いている処理。 */
+const running = new Set<Promise<unknown>>();
+
+/** `app` で処理する。 */
+async function use<T>(f: (app: App) => Promise<T>): Promise<T> {
+  const task = f(opened());
+  running.add(task);
+  try {
+    return await task;
+  } finally {
+    running.delete(task);
+  }
+}
+
+async function closeApp() {
+  const closing = app;
   app = undefined;
   folder?.close();
   folder = undefined;
+  closing?.stop();
+  // 動いている間は捨てられない
+  await Promise.allSettled(running);
+  closing?.free();
 }
 
 const methods = {
   async openDrive(settings: DriveSettings, root: string, device: string) {
     const pdfium = await ready;
-    closeApp();
+    await closeApp();
     app = await App.open_drive(driveFor(settings), root, http, pdfium, device);
   },
   /** ログインの画面のアドレスを作る。`secret` は、新しく入力したときだけ。 */
@@ -121,7 +139,7 @@ const methods = {
   },
   async open(root: FileSystemDirectoryHandle, device: string) {
     const pdfium = await ready;
-    closeApp();
+    await closeApp();
     folder = new Folder(root);
     app = await App.open(folder, http, pdfium, device);
     folder.watch(() => post({ changed: true }));
@@ -131,19 +149,19 @@ const methods = {
     set_language(name);
   },
   async run(op: string) {
-    return JSON.parse(await opened().run(op));
+    return JSON.parse(await use((a) => a.run(op)));
   },
   async import(name: string, data: ArrayBuffer) {
-    return JSON.parse(await opened().import(name, new Uint8Array(data)));
+    return JSON.parse(await use((a) => a.import(name, new Uint8Array(data))));
   },
   async addFile(paper: string, name: string, data: ArrayBuffer) {
-    return opened().add_file(paper, name, new Uint8Array(data));
+    return use((a) => a.add_file(paper, name, new Uint8Array(data)));
   },
   async attachment(paper: string, file: string) {
-    return opened().attachment(paper, file);
+    return use((a) => a.attachment(paper, file));
   },
   async addStyle(data: ArrayBuffer) {
-    return JSON.parse(await opened().add_style(new Uint8Array(data)));
+    return JSON.parse(await use((a) => a.add_style(new Uint8Array(data))));
   },
   async render(doc: number, page: number, width: number) {
     return createImageBitmap((await ready).render(doc, page, width));

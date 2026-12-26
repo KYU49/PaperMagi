@@ -209,7 +209,7 @@ impl Workspace {
         };
         let (pdf, runtime) = (self.pdf.clone(), self.runtime.clone());
         let (l, c) = (library.clone(), client.clone());
-        self.say(tr!("folder.opening"), cx);
+        self.start_opening(cx);
         self.run(
             async move { Session::open_drive(&l, c, pdf, runtime).await },
             move |this, result, cx| match result {
@@ -223,7 +223,7 @@ impl Workspace {
                     this.opened(session, cx);
                 }
                 Err(_) if ask && client.signed_out() => {
-                    this.status = None;
+                    this.opening = false;
                     let id = library.client_id.clone();
                     let waiting = this.log_in(
                         id,
@@ -242,7 +242,7 @@ impl Workspace {
                 Err(e) => {
                     // 手順の画面で開けなかったときは、その場に出す
                     if this.wizard().is_some() {
-                        this.status = None;
+                        this.opening = false;
                         this.wizard_failed(&e, cx);
                     } else {
                         this.fail(tr!("folder.open_failed", detail = e), cx);
@@ -293,6 +293,7 @@ impl Workspace {
         self.modal = None;
         self.stop_jobs(cx);
         self.close_all_tabs(cx);
+        self.stop_loading();
         self.session = None;
         self.run(
             async move { drive::log_out(&library.client_id).await },

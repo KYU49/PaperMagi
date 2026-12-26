@@ -128,6 +128,7 @@ impl Library {
         contents: Contents,
         unread_later: bool,
     ) -> Result<MendeleyImport> {
+        self.ready().await?;
         /// まとめて反映する数。
         const CHUNK: usize = 64;
         let _annotating = self.annotating.lock().await;

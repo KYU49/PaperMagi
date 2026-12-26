@@ -72,8 +72,8 @@ impl Session {
         let data = config::data_dir();
         let cache = Cache::open(&paths::cache_path(&data, info.library_id))?;
         let sync = Arc::new(FolderSyncCoordinator::new(storage.clone()));
-        let (mut library, _) =
-            Library::open(storage, sync, cache, paths::device_id(&data)?).await?;
+        // 同期フォルダは、開いた後に裏で調べる
+        let mut library = Library::attach(storage, sync, cache, paths::device_id(&data)?);
         if let Some(engine) = &pdf {
             library = library.with_text_extractor(Arc::new(engine.clone()));
         }

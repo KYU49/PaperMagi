@@ -28,6 +28,7 @@ import {
   openFolder,
   openLibrary,
   opening,
+  progress,
   palette,
   previous,
   ready,
@@ -118,6 +119,16 @@ function Status() {
           <Button kind="primary" onClick={() => void signInAgain()}>
             {tr("drive.sign_in")}
           </Button>
+        </div>
+      </div>
+    );
+  }
+  const p = progress.value;
+  if (!s && p && !opening.value) {
+    return (
+      <div class="status">
+        <div class="popup" role="status">
+          <span>{p.all ? tr("folder.reading", { ...p }) : tr("folder.opening")}</span>
         </div>
       </div>
     );

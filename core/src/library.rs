@@ -26,7 +26,10 @@ use std::{
     collections::{BTreeSet, HashMap},
     future::Future,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use uuid::Uuid;
 
@@ -46,6 +49,8 @@ pub struct Library {
     repo: Repository,
     sync: Arc<dyn SyncCoordinator>,
     cache: Mutex<Cache>,
+    /// 画面に出すために読む接続。作れない環境では `cache` を使う。
+    reader: Option<Mutex<Cache>>,
     device_id: Uuid,
     extractor: Option<Arc<dyn TextExtractor>>,
     read_only: bool,
@@ -54,6 +59,16 @@ pub struct Library {
     /// JSONを読んで書き戻す間の鍵。ブラウザのように1件ごとの待ち時間が長い環境では、続けて操作すると
     /// 読み書きが重なり、先の変更が失われる。`annotating` と両方使うときは、`annotating` を先に取る。
     editing: async_lock::Mutex<()>,
+    /// 同期を1つずつ行うための鍵。ほかの鍵より先に取る。
+    syncing: async_lock::Mutex<()>,
+    /// 論文を取り込むための鍵。`syncing` の次、`annotating` と `editing` より先に取る。
+    reading: async_lock::Mutex<()>,
+    /// 最初の同期が終わった。
+    prepared: AtomicBool,
+    /// 開いた後に、すべての論文を確かめた。
+    loaded: AtomicBool,
+    loading: Mutex<Option<Loading>>,
+    stopped: AtomicBool,
 }
 
 #[derive(Debug, Default)]
@@ -321,6 +336,40 @@ pub struct Rename {
 /// 同時に読むファイルの数。ブラウザやクラウドでは、1件ごとの待ち時間が長い。
 const PARALLEL: usize = 16;
 
+/// 一度に登録する論文の数。
+const PAPERS_AT_ONCE: usize = 64;
+
+/// 開いてから最初の同期の進み具合。`all` が0なら、まだ調べている。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Loading {
+    pub done: usize,
+    pub all: usize,
+}
+
+/// 論文を反映した後に、続けて反映するもの。
+struct Rest {
+    papers: Vec<Paper>,
+    notes: Vec<Uuid>,
+    states: Vec<Uuid>,
+    bodies: Vec<Uuid>,
+    /// 変わったファイル。論文は、もう反映したので含まない。
+    done: Vec<FileMeta>,
+    removed: Vec<RelPath>,
+}
+
+/// 途中で失敗したり、やめたりしても、最後に行う。
+struct OnDrop<F: Fn()>(F);
+
+impl<F: Fn()> Drop for OnDrop<F> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// いくつかずつ同時に行い、結果を元の順に並べる。
 async fn gather<F: Future>(jobs: impl IntoIterator<Item = F>) -> Vec<F::Output> {
     stream::iter(jobs).buffered(PARALLEL).collect().await
@@ -333,14 +382,23 @@ impl Library {
         cache: Cache,
         device_id: Uuid,
     ) -> Result<(Self, SyncReport)> {
-        let repo = Repository::new(storage);
-        repo.open_library().await?;
-        let lib = Self::new(repo, sync, cache, device_id);
-        lib.write_agents_md().await?;
+        let lib = Self::attach(storage, sync, cache, device_id);
+        lib.repo.open_library().await?;
         let report = lib.sync().await?;
-        // 消せなくても困らない。次に開いたときにまた試す
-        let _ = storage::empty_old_trash(lib.repo.storage(), now()).await;
         Ok((lib, report))
+    }
+
+    /// 同期フォルダを調べずに、キャッシュの内容だけですぐに開く。
+    ///
+    /// 開いたら [`Self::sync`] を裏で呼ぶ。論文が多いと、終わるまで時間がかかる。それまでは、一覧に
+    /// 前に開いたときの内容が出る。論文がそろっていないと正しくできない操作は、そろうまで待つ。
+    pub fn attach(
+        storage: Arc<dyn StorageBackend>,
+        sync: Arc<dyn SyncCoordinator>,
+        cache: Cache,
+        device_id: Uuid,
+    ) -> Self {
+        Self::new(Repository::new(storage), sync, cache, device_id)
     }
 
     /// 同期フォルダに何も書き込まずに開く。アプリと同時に動くMCPサーバーのため。
@@ -366,7 +424,14 @@ impl Library {
         Self {
             repo,
             sync,
+            reader: cache.reader().map(Mutex::new),
             cache: Mutex::new(cache),
+            prepared: AtomicBool::new(false),
+            loaded: AtomicBool::new(false),
+            loading: Mutex::new(None),
+            stopped: AtomicBool::new(false),
+            syncing: async_lock::Mutex::new(()),
+            reading: async_lock::Mutex::new(()),
             device_id,
             extractor: None,
             read_only: false,
@@ -386,7 +451,45 @@ impl Library {
     }
 
     fn cache(&self) -> MutexGuard<'_, Cache> {
-        self.cache.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.cache)
+    }
+
+    /// 画面に出すために読む。裏で多くの論文を取り込んでいる間も、待たずに読める。
+    fn view(&self) -> MutexGuard<'_, Cache> {
+        lock(self.reader.as_ref().unwrap_or(&self.cache))
+    }
+
+    /// 開いてから最初の同期の進み具合。終わっていれば `None`。
+    pub fn loading(&self) -> Option<Loading> {
+        *lock(&self.loading)
+    }
+
+    /// 途中の同期をやめる。別のフォルダを開くときと、アプリを終了するときに呼ぶ。
+    ///
+    /// 読み終えた分は残り、次に開いたときに続きから読む。
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+    }
+
+    fn check_stopped(&self) -> Result<()> {
+        match self.stopped.load(Ordering::Acquire) {
+            true => Err(Error::Stopped),
+            false => Ok(()),
+        }
+    }
+
+    /// 論文がすべてそろうまで待つ。そろう前に重複を調べると見落とし、ほかの論文が使っているPDFを
+    /// 消すと元に戻せない。`annotating` か `editing` の鍵を取る前に呼ぶ。
+    async fn ready(&self) -> Result<()> {
+        if self.loaded.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let _reading = self.reading.lock().await;
+        if self.loaded.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        // 本文などは、次の同期で読む
+        self.sync_papers(&mut SyncReport::default()).await.map(drop)
     }
 
     async fn write_agents_md(&self) -> Result<()> {
@@ -403,9 +506,38 @@ impl Library {
 
     /// 同期フォルダの変更をキャッシュに反映する。
     pub async fn sync(&self) -> Result<SyncReport> {
+        let _syncing = self.syncing.lock().await;
+        if self.prepared.load(Ordering::Acquire) {
+            return self.sync_all().await;
+        }
+        *lock(&self.loading) = Some(Loading::default());
+        let _end = OnDrop(|| *lock(&self.loading) = None);
+        if !self.read_only {
+            self.write_agents_md().await?;
+        }
+        let report = self.sync_all().await?;
+        if !self.read_only {
+            // 消せなくても困らない。次に開いたときにまた試す
+            let _ = storage::empty_old_trash(self.repo.storage(), now()).await;
+        }
+        self.prepared.store(true, Ordering::Release);
+        Ok(report)
+    }
+
+    async fn sync_all(&self) -> Result<SyncReport> {
+        let mut report = SyncReport::default();
+        let rest = {
+            let _reading = self.reading.lock().await;
+            self.sync_papers(&mut report).await?
+        };
+        self.apply_rest(rest, &mut report).await?;
+        Ok(report)
+    }
+
+    /// 変更を調べ、論文とラベルなどを反映する。`reading` の鍵を取ってから呼ぶ。
+    async fn sync_papers(&self, report: &mut SyncReport) -> Result<Rest> {
         let known = self.cache().known_files()?;
         let mut changes = self.sync.detect_changes(&known).await?;
-        let mut report = SyncReport::default();
         for c in changes.conflicts.iter().filter(|_| !self.read_only) {
             let _annotating = self.annotating.lock().await;
             let _editing = self.editing.lock().await;
@@ -418,17 +550,33 @@ impl Library {
             changes = self.sync.detect_changes(&known).await?;
         }
         report.removed = changes.removed.len();
-        self.apply(changes.changed, changes.removed, &mut report)
+        if let Some(l) = lock(&self.loading).as_mut() {
+            *l = Loading {
+                done: 0,
+                all: changes.changed.len(),
+            };
+        }
+        let rest = self
+            .apply_papers(changes.changed, changes.removed, report)
             .await?;
-        Ok(report)
+        self.loaded.store(true, Ordering::Release);
+        Ok(rest)
     }
 
-    async fn apply(
+    /// 進み具合を進める。
+    fn step(&self, n: usize) {
+        if let Some(l) = lock(&self.loading).as_mut() {
+            l.done = (l.done + n).min(l.all);
+        }
+    }
+
+    /// 一覧に出すもの（論文、ラベル、マーク、題名の訳文）を反映し、残りを返す。
+    async fn apply_papers(
         &self,
         changed: Vec<FileMeta>,
         removed: Vec<RelPath>,
         report: &mut SyncReport,
-    ) -> Result<()> {
+    ) -> Result<Rest> {
         let mut papers = vec![];
         let (mut labels, mut marks, mut titles) = (None, None, None);
         let (mut notes, mut bodies, mut states) =
@@ -460,22 +608,11 @@ impl Library {
         if removed.contains(&layout::titles()) {
             titles = Some(TranslatedTitles::default());
         }
-        let (paper_files, others): (Vec<FileMeta>, Vec<FileMeta>) = changed
+        let (mut paper_files, others): (Vec<FileMeta>, Vec<FileMeta>) = changed
             .into_iter()
             .partition(|m| area(&m.path) == layout::PAPERS && paper_id(&m.path).is_some());
-        let read = paper_files.into_iter().map(async |meta| {
-            let paper = self.repo.read_json::<Paper>(&meta.path).await;
-            (meta, paper)
-        });
-        for (meta, paper) in gather(read).await {
-            match paper {
-                Ok(p) => {
-                    papers.push(p);
-                    done.push(meta);
-                }
-                Err(e) => report.errors.push(e),
-            }
-        }
+        // UUIDは作った順に並ぶ。最近追加した論文から読む
+        paper_files.sort_by(|a, b| b.path.cmp(&a.path));
         for meta in others {
             let path = &meta.path;
             let result = match (area(path), paper_id(path)) {
@@ -506,12 +643,13 @@ impl Library {
         // 題名の訳文だけが変わった論文も、一覧と検索に反映する
         if let Some(t) = &titles {
             let mut ids = self.cache().transaction(|c| c.set_titles(t))?;
-            ids.retain(|id| !papers.iter().any(|p| p.id == *id));
+            for meta in &paper_files {
+                paper_id(&meta.path).map(|id| ids.remove(&id));
+            }
             // まだ届いていない論文は、届いたときに反映する
             let read = ids.into_iter().map(|id| self.repo.paper(id));
             papers.extend(gather(read).await.into_iter().flatten());
         }
-        // 書誌を先に登録しないと、本文などを結びつける先がない
         self.cache().transaction(|c| {
             for id in &gone {
                 c.remove_paper(*id)?;
@@ -529,78 +667,126 @@ impl Library {
             }
             Ok(())
         })?;
-
-        let mut retry: Vec<(&str, Uuid)> = vec![];
-        let read = notes
-            .into_iter()
-            .map(async |id| (id, self.repo.annotations(id).await));
-        for (id, set) in gather(read).await {
-            match set {
-                Ok(set) => {
-                    if !self.cache().set_notes(id, &note_text(&set))? {
-                        retry.push((layout::ANNOTATIONS, id));
-                    }
-                }
-                Err(e) => {
-                    report.errors.push(e);
-                    retry.push((layout::ANNOTATIONS, id));
+        // 途中でやめても続きから読めるように、少しずつ登録する。画面にも、読めたものから出る
+        for chunk in paper_files.chunks(PAPERS_AT_ONCE) {
+            self.check_stopped()?;
+            let read: Vec<_> = chunk
+                .iter()
+                .map(|m| self.repo.read_json::<Paper>(&m.path))
+                .collect();
+            let mut read_now = vec![];
+            for (meta, paper) in chunk.iter().zip(gather(read).await) {
+                match paper {
+                    Ok(p) => read_now.push((meta, p)),
+                    Err(e) => report.errors.push(e),
                 }
             }
+            self.cache().transaction(|c| {
+                for (meta, p) in &read_now {
+                    c.upsert_paper(p)?;
+                    c.mark_synced(meta)?;
+                }
+                Ok(())
+            })?;
+            report.updated += read_now.len();
+            papers.extend(read_now.into_iter().map(|(_, p)| p));
+            self.step(chunk.len());
+        }
+        Ok(Rest {
+            papers,
+            notes: notes.into_iter().collect(),
+            states: states.into_iter().collect(),
+            bodies: bodies.into_iter().collect(),
+            done,
+            removed,
+        })
+    }
+
+    /// 検索に使うメモと本文、最後に読んだ日を反映する。論文を先に登録しないと、結びつける先がない。
+    async fn apply_rest(&self, rest: Rest, report: &mut SyncReport) -> Result<()> {
+        // ファイルごとに、反映できたら「取り込み済み」にする。できなければ、次の同期で再び対象になる
+        let mut waiting: HashMap<(&str, Uuid), Vec<&FileMeta>> = HashMap::new();
+        let mut others = vec![];
+        for m in &rest.done {
+            match paper_id(&m.path) {
+                Some(id) => waiting.entry((area(&m.path), id)).or_default().push(m),
+                None => others.push(m),
+            }
+        }
+        let mut updated = others.len();
+        let mut finish = |c: &Cache, area: &str, id: Uuid| -> Result<()> {
+            for m in waiting.get(&(area, id)).into_iter().flatten() {
+                c.mark_synced(m)?;
+                updated += 1;
+            }
+            Ok(())
+        };
+        for chunk in rest.notes.chunks(PAPERS_AT_ONCE) {
+            self.check_stopped()?;
+            let read: Vec<_> = chunk.iter().map(|id| self.repo.annotations(*id)).collect();
+            let read = gather(read).await;
+            self.cache().transaction(|c| {
+                for (id, set) in chunk.iter().zip(read) {
+                    match set {
+                        Ok(set) if c.set_notes(*id, &note_text(&set))? => {
+                            finish(c, layout::ANNOTATIONS, *id)?;
+                        }
+                        Ok(_) => {}
+                        Err(e) => report.errors.push(e),
+                    }
+                }
+                Ok(())
+            })?;
+            self.step(chunk.len());
+        }
+        for chunk in rest.states.chunks(PAPERS_AT_ONCE) {
+            self.check_stopped()?;
+            let read: Vec<_> = chunk
+                .iter()
+                .map(|id| self.repo.reading_state(*id))
+                .collect();
+            let read = gather(read).await;
+            self.cache().transaction(|c| {
+                for (id, state) in chunk.iter().zip(read) {
+                    match state {
+                        Ok(s) if c.set_last_read(*id, s.as_ref().map(|s| s.last_read_at))? => {
+                            finish(c, layout::STATE, *id)?;
+                        }
+                        Ok(_) => {}
+                        Err(e) => report.errors.push(e),
+                    }
+                }
+                Ok(())
+            })?;
+            self.step(chunk.len());
         }
         // 本文は大きいので、まとめて持たずに一定数ずつ書き込む
-        let known: HashMap<Uuid, &Paper> = papers.iter().map(|p| (p.id, p)).collect();
-        let bodies: Vec<Uuid> = bodies.into_iter().collect();
-        for chunk in bodies.chunks(64) {
-            let mut texts = vec![];
+        let known: HashMap<Uuid, &Paper> = rest.papers.iter().map(|p| (p.id, p)).collect();
+        for chunk in rest.bodies.chunks(PARALLEL) {
+            self.check_stopped()?;
             let read: Vec<_> = chunk
                 .iter()
                 .map(|id| self.body_text(*id, known.get(id).copied()))
                 .collect();
-            for (id, text) in chunk.iter().copied().zip(gather(read).await) {
-                match text {
-                    Ok(t) => texts.push((id, t)),
-                    Err(e) => {
-                        report.errors.push(e);
-                        retry.push((layout::TEXTS, id));
+            let read = gather(read).await;
+            self.cache().transaction(|c| {
+                for (id, text) in chunk.iter().zip(read) {
+                    match text {
+                        Ok(t) if c.set_body(*id, &t)? => finish(c, layout::TEXTS, *id)?,
+                        Ok(_) => {}
+                        Err(e) => report.errors.push(e),
                     }
                 }
-            }
-            let missing = self.cache().transaction(|c| {
-                let mut missing = vec![];
-                for (id, t) in &texts {
-                    if !c.set_body(*id, t)? {
-                        missing.push(*id);
-                    }
-                }
-                Ok(missing)
+                Ok(())
             })?;
-            retry.extend(missing.into_iter().map(|id| (layout::TEXTS, id)));
+            self.step(chunk.len());
         }
-        let read = states
-            .into_iter()
-            .map(async |id| (id, self.repo.reading_state(id).await));
-        for (id, state) in gather(read).await {
-            match state {
-                Ok(s) => {
-                    if !self.cache().set_last_read(id, s.map(|s| s.last_read_at))? {
-                        retry.push((layout::STATE, id));
-                    }
-                }
-                Err(e) => {
-                    report.errors.push(e);
-                    retry.push((layout::STATE, id));
-                }
-            }
-        }
-
-        // 反映できなかったファイルは「取り込み済み」にしない。次の同期で再び対象になる
-        done.retain(|m| paper_id(&m.path).is_none_or(|id| !retry.contains(&(area(&m.path), id))));
-        report.updated += done.len();
+        report.updated += updated;
         self.cache().transaction(|c| {
-            for p in &removed {
+            for p in &rest.removed {
                 c.forget_file(p)?;
             }
-            for m in &done {
+            for m in &others {
                 c.mark_synced(m)?;
             }
             Ok(())
@@ -631,16 +817,17 @@ impl Library {
     /// 自分で書いたファイルをキャッシュに反映する。
     async fn reflect(&self, changed: Vec<FileMeta>, removed: Vec<RelPath>) -> Result<()> {
         let mut report = SyncReport::default();
-        self.apply(changed, removed, &mut report).await?;
+        let rest = self.apply_papers(changed, removed, &mut report).await?;
+        self.apply_rest(rest, &mut report).await?;
         report.errors.into_iter().next().map_or(Ok(()), Err)
     }
 
     pub fn counts(&self) -> Result<Counts> {
-        self.cache().counts()
+        self.view().counts()
     }
 
     pub fn list(&self, query: &ListQuery) -> Result<Vec<PaperRow>> {
-        self.cache().list(query)
+        self.view().list(query)
     }
 
     /// 最新のJSONを読み直してから変更する。他の端末の変更を上書きしにくくするため。
@@ -761,6 +948,7 @@ impl Library {
     /// 今の書式に合わないPDFの名前をすべて変える。`dry_run` なら予定だけを返す。
     /// 変えられなかったPDF（他のアプリで開いているなど）はエラーとして返し、残りを続ける。
     pub async fn rename_all_pdfs(&self, dry_run: bool) -> Result<(Vec<Rename>, Vec<Error>)> {
+        self.ready().await?;
         let ids: BTreeSet<Uuid> = self
             .cache()
             .pdf_paths()?
@@ -796,6 +984,10 @@ impl Library {
         let recorded = RelPath::new(file.path.clone())?;
         if storage.metadata(&recorded).await?.is_some() {
             return Ok(Some(recorded));
+        }
+        // そろう前に探すと、ほかの論文のPDFを取り違える
+        if !self.loaded.load(Ordering::Acquire) {
+            return Ok(None);
         }
         let registered = self.cache().pdf_paths()?;
         for (_, _, path) in registered.iter().filter(|(id, _, _)| *id == file.id) {
@@ -861,6 +1053,7 @@ impl Library {
                 .or_else(|| file_name.strip_suffix(".PDF"));
             biblio.title = name.unwrap_or(file_name).to_owned();
         }
+        self.ready().await?;
         let duplicates = self
             .duplicates(
                 &biblio,
@@ -1009,6 +1202,7 @@ impl Library {
     ///
     /// 抽出の性能が上がったときや、テキストの同期に失敗したときのため。
     pub async fn extract_missing_texts(&self) -> Result<usize> {
+        self.ready().await?;
         let mut count = 0;
         for (file_id, paper_id, _) in self.cache_pdf_paths()? {
             let paper = self.repo.paper(paper_id).await?;
@@ -1062,6 +1256,7 @@ impl Library {
                 ..Default::default()
             },
         };
+        self.ready().await?;
         let found = self.duplicates(&key, None, None).await?;
         if !found.is_empty() {
             return Ok(Err(found));
@@ -1084,6 +1279,7 @@ impl Library {
     /// 1回に [`metadata::crossref::MAX_CHECKED`] 件まで。残りがあれば、1秒ほど空けてもう一度呼ぶ。
     pub async fn check_retractions(&self, http: &dyn HttpClient) -> Result<RetractionCheck> {
         const N: usize = metadata::crossref::MAX_CHECKED;
+        self.ready().await?;
         let mut dois = self.cache().unchecked_dois(N + 1)?;
         let more = dois.len() > N;
         dois.truncate(N);
@@ -1212,6 +1408,7 @@ impl Library {
         data: &[u8],
         folder: Option<&Path>,
     ) -> Result<ReferenceImport> {
+        self.ready().await?;
         let _editing = self.editing.lock().await;
         /// まとめて反映する数。1件ずつより速く、途中で止まっても失うものが少ない。
         const CHUNK: usize = 64;
@@ -1581,6 +1778,7 @@ impl Library {
 
     /// 補足のPDFを本文にし、今の本文を補足にする。取り違えて追加したときのため。
     pub async fn make_main(&self, id: Uuid, file: Uuid) -> Result<Paper> {
+        self.ready().await?;
         // 注釈を書き込んでいる途中に名前を変えると、書き込みが前の名前のファイルを作ってしまう
         let _annotating = self.annotating.lock().await;
         let _editing = self.editing.lock().await;
@@ -1657,6 +1855,7 @@ impl Library {
 
     /// 論文からPDFを1つ外し、OSのゴミ箱に入れる。論文と注釈の記録は残る。
     pub async fn trash_file(&self, id: Uuid, file: Uuid) -> Result<()> {
+        self.ready().await?;
         // 注釈を書き込んでいる途中のPDFを捨てると、書き込みがファイルを作り直してしまう
         let _guard = self.annotating.lock().await;
         let _editing = self.editing.lock().await;
@@ -1689,6 +1888,7 @@ impl Library {
 
     /// ゴミ箱の論文を完全に削除する。元に戻せない。
     pub async fn purge(&self, id: Uuid) -> Result<()> {
+        self.ready().await?;
         let _annotating = self.annotating.lock().await;
         let _editing = self.editing.lock().await;
         let paper = self.repo.paper(id).await?;

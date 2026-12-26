@@ -43,6 +43,8 @@ const STALE_MINUTES: i64 = 10;
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
     Sync,
+    /// 開いてから最初の同期の進み具合。終わっていれば `null`。
+    Loading,
     /// 同期フォルダのID。
     LibraryId,
     /// 件数、ラベル、マーク。
@@ -349,6 +351,7 @@ impl App {
                     "error": r.errors.first().map(ToString::to_string),
                 })
             }
+            Op::Loading => json!(lib.loading()),
             Op::LibraryId => json!(lib.repository().open_library().await?.library_id),
             Op::State => {
                 let labels = lib.repository().labels().await?;

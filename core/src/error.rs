@@ -29,6 +29,8 @@ pub enum Error {
     MetadataParse(String),
     Cache(String),
     Invalid(String),
+    /// 閉じるために、途中でやめた。
+    Stopped,
 }
 
 impl fmt::Display for Error {
@@ -53,6 +55,7 @@ impl fmt::Display for Error {
             Self::MetadataNotFound(m) => t!("error.metadata_not_found", detail = m),
             Self::MetadataParse(m) => t!("error.metadata_parse", detail = m),
             Self::Cache(m) => t!("error.cache", detail = m),
+            Self::Stopped => t!("error.stopped"),
             Self::Invalid(m) => return f.write_str(m),
         };
         f.write_str(&text)

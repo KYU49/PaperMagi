@@ -20,6 +20,7 @@ import {
   type Paper,
   type PaperDetail,
   type PaperFile,
+  type Progress,
   type Row,
   type Scope,
   type SortKey,
@@ -46,6 +47,8 @@ import { Reader } from "./reader/reader";
 
 /** 他の端末での変更を確かめる間隔（ミリ秒）。 */
 const SYNC_INTERVAL = 30_000;
+/** 開いてから最初の同期の間に、読めた論文を画面に出す間隔（ミリ秒）。 */
+const LOADING_INTERVAL = 1000;
 /** 撤回の確認を続けて行うときに空ける時間（ミリ秒）。 */
 const RETRACTION_INTERVAL = 1500;
 /** Workerがこの時間（ミリ秒）のうちに再び止まったら、同じ原因とみなして作り直さない。 */
@@ -115,6 +118,9 @@ export const signedOut = signal(false);
 /** ログインの窓を開いている間、やめるための関数。 */
 export const signingIn = signal<(() => void) | null>(null);
 export const opening = signal(false);
+/** 開いた後に、保存先を裏で調べている。 */
+export const filling = signal(false);
+export const progress = signal<Progress | null>(null);
 
 const NO_COUNTS: Counts = {
   all: 0,
@@ -330,6 +336,27 @@ export async function signOutDrive() {
   });
 }
 
+/** 開いた後に、保存先を裏で調べる。読めた論文から一覧に出す。 */
+async function fill() {
+  const opened = folder.value;
+  const show = async () => {
+    const p = await run("loading", {}).catch(() => null);
+    if (!p || folder.value !== opened || !filling.value) return;
+    const { done, all } = progress.value ?? {};
+    progress.value = p;
+    if (p.done !== done || p.all !== all) await Promise.all([refreshState(), refresh()]);
+  };
+  filling.value = true;
+  const timer = setInterval(() => void show().catch(() => {}), LOADING_INTERVAL);
+  await sync();
+  clearInterval(timer);
+  if (folder.value !== opened) return;
+  batch(() => {
+    filling.value = false;
+    progress.value = null;
+  });
+}
+
 export async function load(library: Library) {
   const before = folder.value;
   libraryId.value = null;
@@ -358,7 +385,7 @@ export async function load(library: Library) {
     });
     await reload();
     await restoreTabs(id, last);
-    void checkRetractions();
+    void fill().then(checkRetractions);
     save({ lastDrive: library.type === "drive" });
     if (library.type === "drive") {
       save({ drive: { settings: library.settings, folder: library.folder } });
@@ -388,7 +415,7 @@ export async function start() {
 export async function readFolder() {
   await attempt(async () => {
     const handle = await browserLibrary();
-    const n = await importLibrary(handle, (done, all) => say(tr("artifact.reading", { done, all })));
+    const n = await importLibrary(handle, (done, all) => say(tr("folder.reading", { done, all })));
     if (n === null) return;
     if (n === false) throw new Error(tr("artifact.not_library"));
     await load({ type: "folder", handle });
@@ -465,27 +492,33 @@ effect(() => {
 
 // ---- 更新 ----
 
-let syncing = false;
+/** 調べている保存先。 */
+let syncing: Library | null = null;
 
 /** 他の端末での変更を取り込む。 */
 export async function sync() {
-  if (!folder.value || syncing) return;
-  if (folder.value.type === "drive" && signedOut.value) return;
-  syncing = true;
+  const opened = folder.value;
+  if (!opened || syncing === opened) return;
+  if (opened.type === "drive" && signedOut.value) return;
+  syncing = opened;
   try {
     for (const t of tabs.value) void t.checkFile();
     const r = await run("sync", {});
+    if (folder.value !== opened) return;
     if (r.error) fail(tr("folder.unreadable", { detail: r.error }));
     if (r.changed) await reload();
   } catch (e) {
-    fail(tr("folder.check_failed", { detail: reason(e) }));
+    // 別の保存先を開くと、途中でやめる
+    if (folder.value === opened && !opening.value) {
+      fail(tr("folder.check_failed", { detail: reason(e) }));
+    }
   } finally {
-    syncing = false;
+    if (syncing === opened) syncing = null;
   }
 }
 
 const syncIfVisible = () => {
-  if (document.visibilityState === "visible") void sync();
+  if (document.visibilityState === "visible" && !opening.value) void sync();
 };
 setInterval(syncIfVisible, SYNC_INTERVAL);
 whenChanged(syncIfVisible);

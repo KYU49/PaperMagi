@@ -46,8 +46,8 @@ use papermagi_core::{
     cache::{Counts, ListQuery, PaperRow, Scope, SortKey},
     identifiers,
     library::{
-        ImportAction, ImportCandidate, KnownReference, LinkedPdf, MissingFile, OpenLink,
-        RETRACTION_INTERVAL,
+        ImportAction, ImportCandidate, KnownReference, LinkedPdf, Loading, MissingFile, OpenLink,
+        RETRACTION_INTERVAL, SyncReport,
     },
     model::{AnnotationSet, LabelSet, MarkSet, Paper, PaperFile},
     references,
@@ -158,6 +158,8 @@ fn is_reference_file(path: &Path) -> bool {
 const SETTLE: Duration = Duration::from_secs(1);
 /// 続けて届いているとき、取り込みの間を空ける時間。すべてのファイルを調べるので、負担が大きい。
 const SYNC_INTERVAL: Duration = Duration::from_secs(5);
+/// 開いてから最初の同期の間に、読めた論文を画面に出す間隔。
+const LOADING_INTERVAL: Duration = Duration::from_secs(1);
 /// 並べ替えの初期状態（追加した日の新しい順）。
 const DEFAULT_SORT: (SortKey, bool) = (SortKey::AddedAt, false);
 
@@ -233,6 +235,10 @@ pub struct Workspace {
     runtime: Handle,
     pdf: Option<PdfEngine>,
     session: Option<Arc<Session>>,
+    /// 保存先を開いている途中。
+    opening: bool,
+    /// 開いてから最初の同期の間だけ `Some`。中身は、画面に出す進み具合。
+    loading: Option<Option<Loading>>,
     focus: FocusHandle,
 
     scope: Scope,
@@ -336,6 +342,7 @@ impl Workspace {
                 this.save_titles_now();
                 this.remember_view(cx);
                 this.stop_jobs(cx);
+                this.stop_loading();
                 async {}
             }),
             // 他のアプリから戻ってきたら、そこでの変更をすぐに取り込む
@@ -449,6 +456,8 @@ impl Workspace {
             status: None,
             status_timer: None,
             busy: 0,
+            opening: false,
+            loading: None,
             list_search,
             label_input,
             memo: memo::MemoBox::new(window, cx),
@@ -556,6 +565,7 @@ impl Workspace {
 
     /// 失敗を知らせる。読み落とさないように、閉じるまで残す。
     pub fn fail(&mut self, text: impl ToString, cx: &mut Context<Self>) {
+        self.opening = false;
         self.status = Some(Status {
             text: text.to_string().into(),
             error: true,
@@ -593,7 +603,7 @@ impl Workspace {
 
     pub fn open_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         let (pdf, runtime, path) = (self.pdf.clone(), self.runtime.clone(), folder.clone());
-        self.say(tr!("folder.opening"), cx);
+        self.start_opening(cx);
         self.run(
             async move { Session::open(&path, pdf, runtime).await },
             move |this, result, cx| match result {
@@ -608,8 +618,16 @@ impl Workspace {
         );
     }
 
+    fn start_opening(&mut self, cx: &mut Context<Self>) {
+        self.opening = true;
+        self.status = None;
+        cx.notify();
+    }
+
     fn opened(&mut self, mut session: Session, cx: &mut Context<Self>) {
         self.stop_jobs(cx);
+        self.stop_loading();
+        self.opening = false;
         self.close_all_tabs(cx);
         let last = self.config.last_view.clone();
         let last = last.filter(|v| v.library == session.id);
@@ -661,9 +679,72 @@ impl Workspace {
         self.selected.clear();
         self.detail = None;
         self.reload(cx);
-        self.check_retractions(cx);
         if let Some(last) = last {
             self.restore_tabs(last, cx);
+        }
+        self.load(cx);
+    }
+
+    /// 開いた後に、同期フォルダを裏で調べる。読めた論文から一覧に出す。
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        self.loading = Some(None);
+        let library = s.clone();
+        let task = self
+            .runtime
+            .spawn(async move { library.library.sync().await });
+        cx.spawn(async move |this, cx| {
+            while !task.is_finished() {
+                cx.background_executor().timer(LOADING_INTERVAL).await;
+                let same = this.update(cx, |this, cx| {
+                    let same = this.shows(&s);
+                    if same && !task.is_finished() {
+                        this.show_loading(s.library.loading(), cx);
+                    }
+                    same
+                });
+                if !same.unwrap_or(false) {
+                    return;
+                }
+            }
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if !this.shows(&s) {
+                    return;
+                }
+                this.loading = None;
+                match result {
+                    Ok(r) => this.synced(r, cx),
+                    Err(e) => this.fail(tr!("common.failed", detail = e), cx),
+                }
+                this.check_retractions(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn shows(&self, session: &Arc<Session>) -> bool {
+        let shown = self.session.as_ref();
+        shown.is_some_and(|s| Arc::ptr_eq(s, session))
+    }
+
+    fn show_loading(&mut self, now: Option<Loading>, cx: &mut Context<Self>) {
+        if now.is_some() && self.loading != Some(now) {
+            self.loading = Some(now);
+            self.refresh(cx);
+            self.refresh_counts(cx);
+            cx.notify();
+        }
+    }
+
+    /// 開いているフォルダを裏で調べていれば、やめる。
+    fn stop_loading(&mut self) {
+        self.loading = None;
+        if let Some(s) = &self.session {
+            s.library.stop();
         }
     }
 
@@ -688,8 +769,7 @@ impl Workspace {
                 found
             },
             move |this, found, cx| {
-                let same = this.session.as_ref();
-                let same = same.is_some_and(|s| Arc::ptr_eq(s, &session));
+                let same = this.shows(&session);
                 // 読み込みを待つ間に、利用者が操作したとき
                 if !same || !this.tabs.is_empty() {
                     return;
@@ -756,10 +836,7 @@ impl Workspace {
             let found = task.await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
                 // 調べている間に、別のライブラリを開いたとき
-                let same = this
-                    .session
-                    .as_ref()
-                    .is_some_and(|s| Arc::ptr_eq(s, &library));
+                let same = this.shows(&library);
                 if found > 0 && same {
                     this.say(tr!("retraction.found", n = found), cx);
                     this.reload(cx);
@@ -836,21 +913,27 @@ impl Workspace {
         self.check_files(cx);
         self.run(
             async move { s.library.sync().await },
-            |this, result, cx| match result {
-                Ok(r) => {
-                    if let Some(e) = r.errors.first() {
-                        this.fail(tr!("folder.unreadable", detail = e), cx);
-                    }
-                    if r.updated + r.removed + r.conflicts_resolved > 0 {
-                        this.reload(cx);
-                    }
-                }
-                // ログインが切れたときは、別の知らせを出す
-                Err(_) if this.signed_out() => {}
-                Err(e) => this.fail(tr!("folder.check_failed", detail = e), cx),
-            },
+            |this, result, cx| this.synced(result, cx),
             cx,
         );
+    }
+
+    fn synced(&mut self, result: papermagi_core::Result<SyncReport>, cx: &mut Context<Self>) {
+        match result {
+            Ok(r) => {
+                if let Some(e) = r.errors.first() {
+                    self.fail(tr!("folder.unreadable", detail = e), cx);
+                }
+                if r.updated + r.removed + r.conflicts_resolved > 0 {
+                    self.reload(cx);
+                }
+            }
+            // 別のフォルダに切り替えた
+            Err(papermagi_core::Error::Stopped) => {}
+            // ログインが切れたときは、別の知らせを出す
+            Err(_) if self.signed_out() => {}
+            Err(e) => self.fail(tr!("folder.check_failed", detail = e), cx),
+        }
     }
 
     /// 一覧、件数、ラベルなどをすべて読み直す。
@@ -1637,7 +1720,8 @@ impl Workspace {
         let message = self
             .render_login_status(cx)
             .or_else(|| self.render_message(cx))
-            .or_else(|| self.render_importing(cx))?;
+            .or_else(|| self.render_importing(cx))
+            .or_else(|| self.render_loading(cx))?;
         // 右下では気づきにくいので、中央に出す
         Some(
             div()
@@ -1654,7 +1738,9 @@ impl Workspace {
     fn render_message(&self, cx: &mut Context<Self>) -> Option<Div> {
         let (text, error, problems) = match &self.status {
             Some(s) => (s.text.clone(), s.error, s.problems.clone()),
-            None if self.busy > 0 && self.session.is_none() => (tr!("common.working"), false, None),
+            None if self.busy > 0 && self.session.is_none() && !self.opening => {
+                (tr!("common.working"), false, None)
+            }
             None => return None,
         };
         let danger = cx.theme().danger;
@@ -1687,6 +1773,26 @@ impl Workspace {
                 ),
             );
         Some(message)
+    }
+
+    fn render_loading(&self, cx: &App) -> Option<Div> {
+        let text = match self.loading.flatten() {
+            Some(l) if l.all > 0 => tr!("folder.reading", done = l.done, all = l.all),
+            Some(_) => tr!("folder.opening"),
+            None if self.opening && self.session.is_some() => tr!("folder.opening"),
+            None => return None,
+        };
+        Some(ui::popup(cx).px_3().child(text))
+    }
+
+    fn render_opening(&self, cx: &App) -> Div {
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(cx.theme().muted_foreground)
+            .child(tr!("folder.opening"))
     }
 
     fn render_welcome(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1739,7 +1845,9 @@ impl Render for Workspace {
                 self.config.save();
             }
         }
-        let body = if self.session.is_none() {
+        let body = if self.session.is_none() && self.opening {
+            self.render_opening(cx).into_any_element()
+        } else if self.session.is_none() {
             self.render_welcome(cx).into_any_element()
         } else {
             let main = match self.active_view() {

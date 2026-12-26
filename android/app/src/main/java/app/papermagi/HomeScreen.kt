@@ -322,7 +322,12 @@ private fun Papers(openDrawer: () -> Unit) = Box(Modifier.fillMaxSize()) {
                 items(Store.rows, { it.id }) { PaperRow(it, original) }
                 if (Store.rows.isEmpty()) item {
                     Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) {
-                        Text(tr(if (Store.search.isBlank()) "list.empty" else "list.not_found"), color = Muted)
+                        val text = when {
+                            Store.filling -> "folder.opening"
+                            Store.search.isBlank() -> "list.empty"
+                            else -> "list.not_found"
+                        }
+                        Text(tr(text), color = Muted)
                     }
                 }
             }
