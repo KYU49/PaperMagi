@@ -6,6 +6,8 @@
 mod ai;
 mod assets;
 mod config;
+#[cfg(windows)]
+mod gpu;
 mod ime;
 mod llama;
 #[macro_use]

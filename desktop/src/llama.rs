@@ -175,9 +175,14 @@ impl ChatServer {
 
 /// 読み込める長さ。長いほどメモリを使うので、足りる中で一番短くする。
 fn context(tokens: usize) -> u32 {
-    let sizes = [16_384, 32_768, 65_536, 131_072];
+    let sizes = [16_384, 32_768, 49_152, 65_536, 98_304, 131_072];
     let fits = sizes.into_iter().find(|n| *n as usize >= tokens);
     fits.unwrap_or(131_072)
+}
+
+/// 計算に使うCPUのスレッドの数。
+fn threads(cores: usize) -> usize {
+    (cores / 4).clamp(4, 8).min(cores)
 }
 
 /// 文章のおよそのトークン数。足りないと質問できないので、多めに見積もる。
@@ -223,6 +228,19 @@ impl Llama {
         // 前の質問の結果をためるメモリ。初期値（8GB）では大きすぎる。引数で渡すと、対応していない
         // 版が起動しなくなる
         command.env("LLAMA_ARG_CACHE_RAM", "1024");
+        // 増やしても速くならず、CPUを使い切ってほかのアプリが遅くなる
+        let cores = std::thread::available_parallelism().map_or(4, usize::from);
+        command.env("LLAMA_ARG_THREADS", threads(cores).to_string());
+        if context > 16_384 {
+            // 読んだ内容をためるメモリを、およそ半分にする
+            command.env("LLAMA_ARG_CACHE_TYPE_K", "q8_0");
+            command.env("LLAMA_ARG_CACHE_TYPE_V", "q8_0");
+        }
+        // 入らない分は、CPUで動く
+        #[cfg(windows)]
+        if let Ok(Some(margin)) = tokio::task::spawn_blocking(crate::gpu::margin).await {
+            command.env("LLAMA_ARG_FIT_TARGET", margin.to_string());
+        }
         // 黒いウィンドウを出さない（CREATE_NO_WINDOW）。ほかのアプリの処理を優先する
         // （BELOW_NORMAL_PRIORITY_CLASS）
         #[cfg(windows)]
@@ -331,5 +349,10 @@ mod tests {
         assert_eq!(context(100), 16_384);
         assert_eq!(context(16_385), 32_768);
         assert_eq!(context(1_000_000), 131_072);
+    }
+
+    #[test]
+    fn leaves_cpu_for_other_apps() {
+        assert_eq!([2, 8, 16, 24, 32, 64].map(threads), [2, 4, 4, 6, 8, 8]);
     }
 }
