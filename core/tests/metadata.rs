@@ -327,8 +327,7 @@ fn a_different_document_is_recognized() {
     let title = "Cationic polymer: positively charged molecule with improved RNA affinity";
     let page = |s: &str| vec![s.to_owned()];
     // 行末で切れた語や、合字の違いがあってもよい
-    let same =
-        "Cationic polymer: posi-\ntively charged molecule\nwith improved RNA a\u{fb03}nity";
+    let same = "Cationic polymer: posi-\ntively charged molecule\nwith improved RNA a\u{fb03}nity";
     assert!(matches_title(title, &page(same)));
     assert!(!matches_title(
         title,

@@ -6,7 +6,7 @@
 
 ## ダウンロード
 
-[Releases](https://github.com/KYU49/PaperMagi/releases/latest) から `PaperMagi-<版>.zip` をダウンロードし、好きな場所に展開して `PaperMagi.exe` を開きます（Windows 10・11の64ビット版）。署名のないアプリなので、初めて開くときにWindowsの警告が出たら「詳細情報」→「実行」を押します。
+[Releases](https://github.com/KYU49/PaperMagi/releases/latest) から `PaperMagi-<版>.zip` をダウンロードし、好きな場所に展開して `PaperMagi.exe` を開きます（Windows 10・11の64ビット版）。名前に `needs-vcredist` が付いたものは、VC++のランタイムを含まない版です。[Microsoft Visual C++ 再頒布可能パッケージ](https://aka.ms/vs/17/release/vc_redist.x64.exe)が入っているPCで動きます。署名のないアプリなので、初めて開くときにWindowsの警告が出たら「詳細情報」→「実行」を押します。
 
 ほかのOSで使うときや、自分で作るときは、次の手順でビルドします。
 

@@ -2,7 +2,12 @@
 
     python tools/release.py [--out DIR]    # 初めは out/release
 
-デスクトップ版とMCPサーバーを入れた `PaperMagi-<版>.zip` と、Web版の `PaperMagi-web-<版>.zip` を作る。
+次の3つを作る。
+
+    PaperMagi-<版>.zip                   デスクトップ版とMCPサーバー。VC++のランタイムを含む
+    PaperMagi-<版>-needs-vcredist.zip    同じもので、VC++のランタイムを含まない
+    PaperMagi-web-<版>.zip               Web版
+
 普通にビルドすると、実行ファイルにこのPCのユーザー名を含むパスが入る。それを置き換え、残っていれば止める。
 理由は docs/decisions/0030-release.md。
 """
@@ -17,6 +22,7 @@ import sys
 import tomllib
 import zipfile
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -40,17 +46,21 @@ def flags(target: Path, *more: str) -> dict:
     return os.environ | {"CARGO_ENCODED_RUSTFLAGS": "\x1f".join([*remap, *more])}
 
 
-def build() -> Path:
-    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "public"
-    # VC++のランタイムが入っていないPCでも動くように、中に含める
-    more = ["-Ctarget-feature=+crt-static", "-Clink-arg=/PDBALTPATH:%_PDB%"]
+def build_desktop(runtime: bool) -> Path:
+    """`runtime` なら、VC++のランタイムを含める。"""
+    name = "public" if runtime else "public-needs-vcredist"
+    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / name
+    more = [f"-Ctarget-feature={'+' if runtime else '-'}crt-static", "-Clink-arg=/PDBALTPATH:%_PDB%"]
     env = flags(target, *more) | {"CARGO_TARGET_DIR": str(target)}
     packages = ["-p", "papermagi-desktop", "-p", "papermagi-mcp"]
     subprocess.run(["cargo", "build", "--release", "--locked", "--target", WINDOWS, *packages],
                    cwd=ROOT, check=True, env=env)
+    return target / WINDOWS / "release"
+
+
+def build_web():
     subprocess.run([sys.executable, ROOT / "tools" / "build_web.py"], check=True,
                    env=flags(ROOT / "target" / "wasm"))
-    return target / WINDOWS / "release"
 
 
 # ---- 第三者のライセンス ----
@@ -124,27 +134,35 @@ def main():
     parser.add_argument("--out", type=Path, default=ROOT / "out" / "release")
     out = parser.parse_args().out
     version = tomllib.loads((ROOT / "Cargo.toml").read_text("utf-8"))["workspace"]["package"]["version"]
-    built = build()
+    # 互いに関係がないので、同時に進める
+    with ThreadPoolExecutor() as pool:
+        full, small, web_build = pool.submit(build_desktop, True), pool.submit(build_desktop, False), pool.submit(build_web)
+    builds = {f"PaperMagi-{version}": full.result(), f"PaperMagi-{version}-needs-vcredist": small.result()}
+    web_build.result()
 
-    desktop, web = out / "PaperMagi", out / "PaperMagi-web"
-    for folder in (desktop, web):
+    def start(folder: Path) -> Path:
         shutil.rmtree(folder, ignore_errors=True)
         (folder / "licenses").mkdir(parents=True)
         shutil.copy(ROOT / "LICENSE", folder)
         (folder / "SOURCE.txt").write_text(f"ソースコード: {SOURCE}/tree/v{version}\n", "utf-8")
-    shutil.copy(built / "papermagi-desktop.exe", desktop / "PaperMagi.exe")
-    shutil.copy(built / "papermagi-mcp.exe", desktop)
-    for f in PDFIUM.iterdir():
-        shutil.copy(f, desktop if f.suffix == ".dll" else desktop / "licenses")
-    parts = crates(WINDOWS, "papermagi-desktop", "papermagi-mcp")
-    (desktop / "licenses" / "third-party.txt").write_text(notices(parts), "utf-8")
+        return folder
 
+    text = notices(crates(WINDOWS, "papermagi-desktop", "papermagi-mcp"))
+    for name, built in builds.items():
+        desktop = start(out / name / "PaperMagi")
+        shutil.copy(built / "papermagi-desktop.exe", desktop / "PaperMagi.exe")
+        shutil.copy(built / "papermagi-mcp.exe", desktop)
+        for f in PDFIUM.iterdir():
+            shutil.copy(f, desktop if f.suffix == ".dll" else desktop / "licenses")
+        (desktop / "licenses" / "third-party.txt").write_text(text, "utf-8")
+        pack(desktop, out / f"{name}.zip")
+
+    web = start(out / f"PaperMagi-web-{version}" / "PaperMagi-web")
     shutil.copytree(APP / "dist", web / "files")
     shutil.copy(ROOT / "tools" / "serve_web.py", web)
     parts = crates(WASM, "papermagi-web") + modules()
     (web / "licenses" / "third-party.txt").write_text(notices(parts), "utf-8")
 
-    pack(desktop, out / f"PaperMagi-{version}.zip")
     pack(web, out / f"PaperMagi-web-{version}.zip")
 
 
