@@ -40,9 +40,8 @@ impl Workspace {
         div()
             .id("detail")
             .size_full()
-            .bg(cx.theme().group_box)
-            .px(px(ui::DETAIL_PADDING))
-            .py_3()
+            .bg(cx.theme().sidebar)
+            .p(px(ui::CARD_GAP))
             .child(content)
             .overflow_y_scrollbar()
             // 論文ごとに、先頭から表示する
@@ -144,7 +143,7 @@ impl Workspace {
                     cx.listener(move |this, _, window, cx| this.open_editor(&paper, window, cx)),
                 ),
             );
-        let mut out = div()
+        let mut about = ui::card(cx)
             .flex()
             .flex_col()
             .child(actions)
@@ -184,20 +183,21 @@ impl Workspace {
         ] {
             if let Some(v) = value {
                 let url = format!("{base}{v}");
-                out = out.child(
-                    div()
-                        .flex()
-                        .child(ui::link(name, format!("{name} {v}"), url, cx)),
-                );
+                about = about.child(div().flex().child(ui::link(
+                    name,
+                    format!("{name} {v}"),
+                    url,
+                    cx,
+                )));
             }
         }
-        out = out.child(ui::field_title(tr!("label.title")));
+        about = about.child(ui::sub_title(tr!("label.title"), cx));
         for l in &p.label_ids {
             let (l, Some(path)) = (*l, self.labels.path(*l)) else {
                 continue;
             };
             let name = SharedString::from(path.replace('/', " / "));
-            out = out.child(
+            about = about.child(
                 div()
                     .flex()
                     .items_center()
@@ -221,14 +221,13 @@ impl Workspace {
                     ),
             );
         }
-        out = out.child(div().pt_1().child(ime::field(
+        about = about.child(div().pt_1().child(ime::field(
             &self.label_input,
             Input::new(&self.label_input).small(),
         )));
 
-        out = out
-            .child(ui::band(cx))
-            .child(ui::field_title(tr!("paper.memo")))
+        let mut comments = ui::card(cx)
+            .child(ui::field_title(tr!("paper.memo")).pt_0())
             .child(ime::field(
                 &self.memo.input,
                 Textarea::new(&self.memo.input),
@@ -237,22 +236,22 @@ impl Workspace {
         // PDFを開いている間は、注釈はページの横に出ている
         let notes = visible_notes(d);
         if !reading && !notes.is_empty() {
-            out = out.child(ui::field_title(tr!("reader.notes"))).child(
-                div().flex().flex_col().gap(px(10.)).children(
-                    notes.into_iter().map(|a| {
-                        ui::note_line(&a.color).child(div().min_w_0().child(a.note.clone()))
-                    }),
-                ),
-            );
+            comments = comments
+                .child(ui::sub_title(tr!("reader.notes"), cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .children(notes.into_iter().map(|a| {
+                            ui::note_line(&a.color).child(div().min_w_0().child(a.note.clone()))
+                        })),
+                );
         }
 
-        out = out
-            .children(self.render_waiting(d, cx))
-            .child(ui::band(cx))
-            .child(self.render_files(p, cx));
-        if b.abstract_text.is_some() || !b.keywords.is_empty() {
-            out = out.child(ui::band(cx));
-        }
+        comments = comments.children(self.render_waiting(d, cx));
+
+        let mut summary = ui::card(cx);
         if let Some(a) = &b.abstract_text {
             let a = self.abstract_of(Some(p), a);
             let translated = a.translated;
@@ -260,15 +259,28 @@ impl Workspace {
                 this.toggle_abstract(id, translated, window.window_handle(), cx)
             });
             let action = a.button("abstract-translate", cx, click);
-            out = out
-                .child(ui::section(tr!("paper.abstract"), div().children(action)))
+            let title = ui::field_title(tr!("paper.abstract"));
+            summary = summary
+                .child(ui::section(title, div().children(action)).pt_0())
                 .child(div().child(a.text));
         }
         if !b.keywords.is_empty() {
-            out = out
-                .child(ui::field_title(tr!("paper.keywords")))
+            let title = match b.abstract_text {
+                Some(_) => ui::sub_title(tr!("paper.keywords"), cx),
+                None => ui::field_title(tr!("paper.keywords")).pt_0(),
+            };
+            summary = summary
+                .child(title)
                 .child(div().child(b.keywords.join(", ")));
         }
-        out
+        let summarized = b.abstract_text.is_some() || !b.keywords.is_empty();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(ui::CARD_GAP))
+            .child(about)
+            .child(comments)
+            .child(self.render_files(p, cx))
+            .children(summarized.then_some(summary))
     }
 }

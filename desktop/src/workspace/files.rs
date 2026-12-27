@@ -80,8 +80,8 @@ impl Workspace {
                     )
             })
             .collect();
-        div()
-            .child(ui::section(tr!("paper.files"), add))
+        ui::card(cx)
+            .child(ui::section(ui::field_title(tr!("paper.files")), add).pt_0())
             .when(p.active_files().next().is_none(), |d| {
                 d.child(
                     div()
@@ -147,7 +147,7 @@ impl Workspace {
             .collect();
         Some(
             div()
-                .child(ui::section(tr!("note.waiting"), place))
+                .child(ui::section(ui::sub_title(tr!("note.waiting"), cx), place).pt_3())
                 .child(div().flex().flex_col().gap(px(10.)).children(rows)),
         )
     }

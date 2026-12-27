@@ -128,15 +128,17 @@ export const CheckItem = ({
   </Choice>
 );
 
-/** `action` は、見出しの右端に置く操作。 */
+/** `sub` は、まとまりの中の小さな見出し。`action` は、見出しの右端に置く操作。 */
 export const FieldTitle = ({
   children,
+  sub,
   action,
 }: {
   children: ComponentChildren;
+  sub?: boolean;
   action?: ComponentChildren;
 }) => (
-  <div class="field-title">
+  <div class={sub ? "field-title sub" : "field-title"}>
     {children}
     {action}
   </div>

@@ -154,169 +154,177 @@ export function Detail() {
   const waiting = d.notes.filter((a) => !a.deleted_at && a.waiting_for).sort(byPlace);
   return (
     <div class="detail" key={id}>
-      <div class="detail-actions">
-        <IconButton
-          class="mark-button"
-          tip={tr("mark.change")}
-          onClick={(e) =>
-            (menu.value = { type: "marks", ids: [id], x: e.clientX, y: e.clientY })
-          }
-        >
-          <Marks ids={paper.mark_ids ?? []} later={paper.is_read_later} />
-        </IconButton>
-        <div class="grow" />
-        <IconButton
-          icon="quote"
-          tip={tr("cite.title")}
-          onClick={() => (modal.value = { type: "cite", ids: [id] })}
-        />
-        <IconButton
-          icon="pencil"
-          tip={tr("paper.edit")}
-          onClick={() => (modal.value = { type: "edit", id })}
-        />
-      </div>
-      <h1>{b.title}</h1>
-      {title_ja && <div class="title-ja">{title_ja}</div>}
-      <Retraction {...paper} />
-      <Authors names={authorNames(b)} />
-      <div class="muted">{journalLine(b)}</div>
-      <div class="muted">{dateText(b.issued)}</div>
-      <Link name="DOI" value={b.doi} base="https://doi.org/" />
-      <Link name="PMID" value={b.pmid} base="https://pubmed.ncbi.nlm.nih.gov/" />
-
-      <FieldTitle>{tr("label.title")}</FieldTitle>
-      {paper.label_ids.map((l) => {
-        const found = labels.value.find((x) => x.id === l);
-        return (
-          found && (
-            <div key={l} class="label-line">
-              <span class="grow truncate">{found.path.replaceAll("/", " / ")}</span>
-              <IconButton
-                icon="x"
-                small
-                tip={tr("label.remove")}
-                onClick={() => (modal.value = { type: "remove_label", papers: [id], label: found })}
-              />
-            </div>
-          )
-        );
-      })}
-      <TextField
-        value={label}
-        placeholder={tr("label.placeholder")}
-        onText={setLabel}
-        onEnter={() => {
-          if (!label.trim()) return;
-          setLabel("");
-          void change("add_label", { ids: [id], path: label.trim() });
-        }}
-      />
-
-      <hr class="band" />
-      <Memo key={id} id={id} text={paper.memo?.text ?? ""} />
-
-      {notes.length > 0 && <FieldTitle>{tr("reader.notes")}</FieldTitle>}
-      {notes.map((a) => (
-        <div key={a.id} class="note-line">
-          <span style={{ background: a.color }} />
-          <div>{a.note}</div>
+      <section class="card">
+        <div class="detail-actions">
+          <IconButton
+            class="mark-button"
+            tip={tr("mark.change")}
+            onClick={(e) =>
+              (menu.value = { type: "marks", ids: [id], x: e.clientX, y: e.clientY })
+            }
+          >
+            <Marks ids={paper.mark_ids ?? []} later={paper.is_read_later} />
+          </IconButton>
+          <div class="grow" />
+          <IconButton
+            icon="quote"
+            tip={tr("cite.title")}
+            onClick={() => (modal.value = { type: "cite", ids: [id] })}
+          />
+          <IconButton
+            icon="pencil"
+            tip={tr("paper.edit")}
+            onClick={() => (modal.value = { type: "edit", id })}
+          />
         </div>
-      ))}
+        <h1>{b.title}</h1>
+        {title_ja && <div class="title-ja">{title_ja}</div>}
+        <Retraction {...paper} />
+        <Authors names={authorNames(b)} />
+        <div class="muted">{journalLine(b)}</div>
+        <div class="muted">{dateText(b.issued)}</div>
+        <Link name="DOI" value={b.doi} base="https://doi.org/" />
+        <Link name="PMID" value={b.pmid} base="https://pubmed.ncbi.nlm.nih.gov/" />
 
-      {waiting.length > 0 && (
+        <FieldTitle sub>{tr("label.title")}</FieldTitle>
+        {paper.label_ids.map((l) => {
+          const found = labels.value.find((x) => x.id === l);
+          return (
+            found && (
+              <div key={l} class="label-line">
+                <span class="grow truncate">{found.path.replaceAll("/", " / ")}</span>
+                <IconButton
+                  icon="x"
+                  small
+                  tip={tr("label.remove")}
+                  onClick={() => (modal.value = { type: "remove_label", papers: [id], label: found })}
+                />
+              </div>
+            )
+          );
+        })}
+        <TextField
+          value={label}
+          placeholder={tr("label.placeholder")}
+          onText={setLabel}
+          onEnter={() => {
+            if (!label.trim()) return;
+            setLabel("");
+            void change("add_label", { ids: [id], path: label.trim() });
+          }}
+        />
+      </section>
+
+      <section class="card">
+        <Memo key={id} id={id} text={paper.memo?.text ?? ""} />
+
+        {notes.length > 0 && <FieldTitle sub>{tr("reader.notes")}</FieldTitle>}
+        {notes.map((a) => (
+          <div key={a.id} class="note-line">
+            <span style={{ background: a.color }} />
+            <div>{a.note}</div>
+          </div>
+        ))}
+
+        {waiting.length > 0 && (
+          <FieldTitle
+            sub
+            action={
+              files.some((f) => f.role === "main") && (
+                <Button onClick={() => void attachWaiting(id)}>{tr("note.place")}</Button>
+              )
+            }
+          >
+            {tr("note.waiting")}
+          </FieldTitle>
+        )}
+        {waiting.map((a) => (
+          <div key={a.id} class="note-line">
+            <span style={{ background: a.color }} />
+            <div class="muted nowrap">p. {a.page}</div>
+            <div class={a.note?.trim() ? "grow" : "grow muted"}>
+              {a.note?.trim() ? a.note : tr("note.highlight")}
+            </div>
+            <IconButton
+              icon="x"
+              small
+              tip={tr("note.delete")}
+              onClick={() => (modal.value = { type: "delete_waiting", paper: id, note: a.id })}
+            />
+          </div>
+        ))}
+      </section>
+
+      <section class="card">
         <FieldTitle
           action={
-            files.some((f) => f.role === "main") && (
-              <Button onClick={() => void attachWaiting(id)}>{tr("note.place")}</Button>
-            )
+            <IconButton
+              icon="plus"
+              tip={tr("paper.add_file")}
+              onClick={() => chooseAttachments(id)}
+            />
           }
         >
-          {tr("note.waiting")}
+          {tr("paper.files")}
         </FieldTitle>
-      )}
-      {waiting.map((a) => (
-        <div key={a.id} class="note-line">
-          <span style={{ background: a.color }} />
-          <div class="muted nowrap">p. {a.page}</div>
-          <div class={a.note?.trim() ? "grow" : "grow muted"}>
-            {a.note?.trim() ? a.note : tr("note.highlight")}
+        {files.length === 0 && (
+          <div class="no-pdf">
+            <span class="muted">{tr("paper.no_pdf")}</span>
+            {b.doi && <Button onClick={() => void findPdfs([id])}>{tr("pdf.find")}</Button>}
           </div>
-          <IconButton
-            icon="x"
-            small
-            tip={tr("note.delete")}
-            onClick={() => (modal.value = { type: "delete_waiting", paper: id, note: a.id })}
-          />
-        </div>
-      ))}
+        )}
+        {files.map((f) => (
+          <div key={f.id} class="file-line">
+            {named && (
+              <span class="muted nowrap">
+                {f.role === "main" ? tr("paper.main") : tr("paper.supporting")}
+              </span>
+            )}
+            <button
+              type="button"
+              class="file"
+              onClick={() => void openPaper(id, f.id)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                menu.value = { type: "file", paper: id, file: f, x: e.clientX, y: e.clientY };
+              }}
+            >
+              {fileName(f.path)}
+            </button>
+          </div>
+        ))}
+        {activeAttachments(paper).map((f) => (
+          <div key={f.id} class="file-line">
+            <button
+              type="button"
+              class="file"
+              onClick={() => void downloadAttachment(id, f)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                menu.value = { type: "attachment", paper: id, file: f, x: e.clientX, y: e.clientY };
+              }}
+            >
+              {fileName(f.path)}
+            </button>
+          </div>
+        ))}
+      </section>
 
-      <hr class="band" />
-      <FieldTitle
-        action={
-          <IconButton
-            icon="plus"
-            tip={tr("paper.add_file")}
-            onClick={() => chooseAttachments(id)}
-          />
-        }
-      >
-        {tr("paper.files")}
-      </FieldTitle>
-      {files.length === 0 && (
-        <div class="no-pdf">
-          <span class="muted">{tr("paper.no_pdf")}</span>
-          {b.doi && <Button onClick={() => void findPdfs([id])}>{tr("pdf.find")}</Button>}
-        </div>
-      )}
-      {files.map((f) => (
-        <div key={f.id} class="file-line">
-          {named && (
-            <span class="muted nowrap">
-              {f.role === "main" ? tr("paper.main") : tr("paper.supporting")}
-            </span>
+      {(b.abstract || b.keywords) && (
+        <section class="card">
+          {b.abstract && (
+            <>
+              <AbstractTitle translated={abstract_ja} />
+              <div>{(!abstractOriginal.value && abstract_ja) || b.abstract}</div>
+            </>
           )}
-          <button
-            type="button"
-            class="file"
-            onClick={() => void openPaper(id, f.id)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              menu.value = { type: "file", paper: id, file: f, x: e.clientX, y: e.clientY };
-            }}
-          >
-            {fileName(f.path)}
-          </button>
-        </div>
-      ))}
-      {activeAttachments(paper).map((f) => (
-        <div key={f.id} class="file-line">
-          <button
-            type="button"
-            class="file"
-            onClick={() => void downloadAttachment(id, f)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              menu.value = { type: "attachment", paper: id, file: f, x: e.clientX, y: e.clientY };
-            }}
-          >
-            {fileName(f.path)}
-          </button>
-        </div>
-      ))}
-
-      {(b.abstract || b.keywords) && <hr class="band" />}
-      {b.abstract && (
-        <>
-          <AbstractTitle translated={abstract_ja} />
-          <div>{(!abstractOriginal.value && abstract_ja) || b.abstract}</div>
-        </>
-      )}
-      {b.keywords && (
-        <>
-          <FieldTitle>{tr("paper.keywords")}</FieldTitle>
-          <div>{b.keywords.join(", ")}</div>
-        </>
+          {b.keywords && (
+            <>
+              <FieldTitle sub={!!b.abstract}>{tr("paper.keywords")}</FieldTitle>
+              <div>{b.keywords.join(", ")}</div>
+            </>
+          )}
+        </section>
       )}
     </div>
   );

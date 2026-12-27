@@ -14,6 +14,8 @@ pub const DETAIL_WIDTH: f32 = 320.;
 pub const DETAIL_RANGE: std::ops::RangeInclusive<f32> = 240.0..=560.0;
 /// 右の欄の、左右の余白。
 pub const DETAIL_PADDING: f32 = 20.;
+/// 右の欄の、面と面、面と欄の端との間。
+pub const CARD_GAP: f32 = 8.;
 pub const TAB_HEIGHT: f32 = 42.;
 pub const TOOLBAR_HEIGHT: f32 = 46.;
 /// 論文リストの1行。題名を2行まで出す。
@@ -363,17 +365,14 @@ pub fn divider(cx: &App) -> Div {
     div().h(px(1.)).my(px(6.)).bg(cx.theme().border)
 }
 
-/// 右の欄の、内容のまとまりを分ける帯。欄の端から端まで引く。
-pub fn band(cx: &App) -> Div {
-    let line = cx.theme().border;
+/// 右の欄の、内容のまとまりを載せる面。[`CARD_GAP`] だけ空けて並べる。
+pub fn card(cx: &App) -> Div {
     div()
-        .h(px(8.))
         .flex_none()
-        .mt_4()
-        .mx(px(-DETAIL_PADDING))
-        .border_t_1()
-        .border_color(line)
-        .bg(cx.theme().muted)
+        .px(px(DETAIL_PADDING - CARD_GAP))
+        .py_3()
+        .rounded(px(8.))
+        .bg(cx.theme().popover)
 }
 
 /// 保管庫に入れたパスワードなどの欄。中身の代わりに、消すボタン `delete` を置く。
@@ -395,15 +394,23 @@ pub fn field_title(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
+/// まとまりの中の、小さな見出し。
+pub fn sub_title(text: impl Into<SharedString>, cx: &App) -> Div {
+    field_title(text)
+        .pt_3()
+        .text_size(px(12.))
+        .text_color(cx.theme().muted_foreground)
+}
+
 /// 右端に操作を置いた見出し。
-pub fn section(text: impl Into<SharedString>, action: impl IntoElement) -> Div {
+pub fn section(title: Div, action: impl IntoElement) -> Div {
     div()
         .pt_4()
         .pb_1()
         .flex()
         .items_center()
         .justify_between()
-        .child(field_title(text).p_0())
+        .child(title.p_0())
         // 操作の有無で、見出しの高さを変えない
         .child(div().flex_none().my(px(-4.)).child(action))
 }

@@ -208,7 +208,7 @@ private fun NoteList(reader: Reader, close: () -> Unit) = ModalBottomSheet(close
     LazyColumn(Modifier.padding(horizontal = 20.dp).imePadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
         if (paper != null) item {
             Memo(paper)
-            FieldTitle(tr("reader.notes"))
+            FieldTitle(tr("reader.notes"), main = true)
         }
         if (notes.isEmpty()) item { Text(tr("android.no_notes"), color = Muted) }
         items(notes, { it.first.id }) { (a, _) ->

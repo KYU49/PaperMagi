@@ -74,7 +74,9 @@ fun DetailScreen(id: String) {
             }
         }
     }) {
-        if (paper != null) Scroll { Body(paper) }
+        if (paper != null) Box(Modifier.background(Side)) {
+            Scroll(PaddingValues(10.dp)) { Body(paper) }
+        }
     }
 }
 
@@ -102,107 +104,113 @@ private fun Authors(id: String, names: String) {
 private fun Body(p: Paper) {
     val context = LocalContext.current
     val named = p.files.any { !it.main }
-    SelectionContainer { Text(p.title.ifBlank { tr("list.no_title") }, style = MaterialTheme.typography.titleLarge) }
-    p.titleTranslated?.let { SelectionContainer { Text(it, Modifier.padding(top = 4.dp)) } }
-    p.retraction?.let { r ->
-        val text = if (r.date == null) tr("retraction.note") else tr("retraction.note_date", "date" to r.date)
-        if (r.doi == null) Text(text, Modifier.padding(vertical = 4.dp), color = Danger)
-        else Link(text, Danger) { context.show("https://doi.org/${r.doi}") }
-    }
-    Authors(p.id, p.authors)
-    val rest = listOf(p.journal, p.issued).filter { it.isNotBlank() }
-    if (rest.isNotEmpty()) Text(rest.joinToString("  "), color = Muted)
-    p.doi?.let { Link("DOI $it") { context.show("https://doi.org/$it") } }
-    p.pmid?.let { Link("PMID $it") { context.show("https://pubmed.ncbi.nlm.nih.gov/$it") } }
-    if (p.marks.isNotEmpty() || p.later) {
-        FlowRow(Modifier.padding(top = 10.dp), Arrangement.spacedBy(14.dp)) {
-            for (m in Store.marks) if (m.id in p.marks) {
-                Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-                    MarkPic(m.shape, m.color)
-                    Text(m.name, style = MaterialTheme.typography.bodySmall)
+    Card(top = 16.dp) {
+        SelectionContainer { Text(p.title.ifBlank { tr("list.no_title") }, style = MaterialTheme.typography.titleLarge) }
+        p.titleTranslated?.let { SelectionContainer { Text(it, Modifier.padding(top = 4.dp)) } }
+        p.retraction?.let { r ->
+            val text = if (r.date == null) tr("retraction.note") else tr("retraction.note_date", "date" to r.date)
+            if (r.doi == null) Text(text, Modifier.padding(vertical = 4.dp), color = Danger)
+            else Link(text, Danger) { context.show("https://doi.org/${r.doi}") }
+        }
+        Authors(p.id, p.authors)
+        val rest = listOf(p.journal, p.issued).filter { it.isNotBlank() }
+        if (rest.isNotEmpty()) Text(rest.joinToString("  "), color = Muted)
+        p.doi?.let { Link("DOI $it") { context.show("https://doi.org/$it") } }
+        p.pmid?.let { Link("PMID $it") { context.show("https://pubmed.ncbi.nlm.nih.gov/$it") } }
+        if (p.marks.isNotEmpty() || p.later) {
+            FlowRow(Modifier.padding(top = 10.dp), Arrangement.spacedBy(14.dp)) {
+                for (m in Store.marks) if (m.id in p.marks) {
+                    Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                        MarkPic(m.shape, m.color)
+                        Text(m.name, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (p.later) Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                    Pic(R.drawable.ic_bookmark, tint = Muted, size = 16.dp)
+                    Text(tr("scope.read_later"), style = MaterialTheme.typography.bodySmall)
                 }
             }
-            if (p.later) Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-                Pic(R.drawable.ic_bookmark, tint = Muted, size = 16.dp)
-                Text(tr("scope.read_later"), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+
+    Card {
+        val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+            Store.addFiles(p.id, it)
+        }
+        FieldTitle(tr("paper.files"), main = true) {
+            PicButton(R.drawable.ic_plus, tr("paper.add_file"), tint = Muted) { pick.launch(arrayOf("*/*")) }
+        }
+        if (p.files.isEmpty()) Row(Modifier, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Text(tr("paper.no_pdf"), color = Muted)
+            if (p.doi != null) Sub(tr("pdf.find")) { Store.findPdfs(listOf(p.id)) }
+        }
+        for (f in p.files) {
+            val role = tr(if (f.main) "paper.main" else "paper.supporting").takeIf { named }
+            val promote = { Store.change("make_main", "id" to p.id, "file" to f.id); Unit }.takeIf { !f.main }
+            FileLine(f.name, role, { Store.openPdf(p, f) }, promote) {
+                askTrash(tr("paper.trash_title"), f.name) { Store.change("delete_file", "id" to p.id, "file" to f.id) }
+            }
+        }
+        for (f in p.others) FileLine(f.name, null, { Store.openAttachment(p.id, f) }, null) {
+            askTrash(tr("paper.trash_other_title"), f.name) {
+                Store.change("delete_attachment", "id" to p.id, "file" to f.id)
             }
         }
     }
 
-    Band()
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
-        Store.addFiles(p.id, it)
-    }
-    FieldTitle(tr("paper.files")) {
-        PicButton(R.drawable.ic_plus, tr("paper.add_file"), tint = Muted) { pick.launch(arrayOf("*/*")) }
-    }
-    if (p.files.isEmpty()) Row(Modifier, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Text(tr("paper.no_pdf"), color = Muted)
-        if (p.doi != null) Sub(tr("pdf.find")) { Store.findPdfs(listOf(p.id)) }
-    }
-    for (f in p.files) {
-        val role = tr(if (f.main) "paper.main" else "paper.supporting").takeIf { named }
-        val promote = { Store.change("make_main", "id" to p.id, "file" to f.id); Unit }.takeIf { !f.main }
-        FileLine(f.name, role, { Store.openPdf(p, f) }, promote) {
-            askTrash(tr("paper.trash_title"), f.name) { Store.change("delete_file", "id" to p.id, "file" to f.id) }
-        }
-    }
-    for (f in p.others) FileLine(f.name, null, { Store.openAttachment(p.id, f) }, null) {
-        askTrash(tr("paper.trash_other_title"), f.name) {
-            Store.change("delete_attachment", "id" to p.id, "file" to f.id)
-        }
-    }
-
-    Band()
-    FieldTitle(tr("label.title"))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (l in Store.labels) if (l.id in p.labels) {
-            Surface(shape = RoundedCornerShape(8.dp), color = Hover) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(l.shown, Modifier.padding(start = 12.dp))
-                    PicButton(R.drawable.ic_x, tr("label.remove"), tint = Muted) {
-                        Store.popup = Popup.Confirm(tr("label.remove_title", "name" to l.shown), null, tr("label.remove")) {
-                            Store.change("remove_label", "id" to p.id, "label" to l.id)
+    Card {
+        FieldTitle(tr("label.title"), main = true)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (l in Store.labels) if (l.id in p.labels) {
+                Surface(shape = RoundedCornerShape(8.dp), color = Hover) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(l.shown, Modifier.padding(start = 12.dp))
+                        PicButton(R.drawable.ic_x, tr("label.remove"), tint = Muted) {
+                            Store.popup = Popup.Confirm(tr("label.remove_title", "name" to l.shown), null, tr("label.remove")) {
+                                Store.change("remove_label", "id" to p.id, "label" to l.id)
+                            }
                         }
                     }
                 }
             }
-        }
-        Surface({ Store.popup = Popup.AddLabel(listOf(p.id)) }, shape = RoundedCornerShape(8.dp), color = Hover) {
-            Box(Modifier.padding(13.dp)) { Pic(R.drawable.ic_plus, tr("label.add"), Muted) }
+            Surface({ Store.popup = Popup.AddLabel(listOf(p.id)) }, shape = RoundedCornerShape(8.dp), color = Hover) {
+                Box(Modifier.padding(13.dp)) { Pic(R.drawable.ic_plus, tr("label.add"), Muted) }
+            }
         }
     }
 
-    Band()
-    Memo(p)
+    Card {
+        Memo(p)
 
-    val notes = p.notes.filter { a -> !a.deleted && a.text.isNotBlank() && p.files.any { it.id == a.file } }
-    if (notes.isNotEmpty()) FieldTitle(tr("reader.notes"))
-    for (a in notes.sortedWith(compareBy({ it.page }, { it.created }))) NoteLine(a) {
-        val file = p.files.first { it.id == a.file }
-        Store.openPdf(p, file)
-        (Store.screens.last() as Screen.Pdf).reader.showWhenReady(a)
-    }
-    val waiting = p.notes.filter { it.waiting }
-    if (waiting.isNotEmpty()) FieldTitle(tr("note.waiting")) {
-        if (p.files.any { it.main }) Sub(tr("note.place")) { Store.attachWaiting(p.id) }
-    }
-    for (a in waiting.sortedWith(compareBy({ it.page }, { it.created }))) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { NoteLine(a) }
-            PicButton(R.drawable.ic_x, tr("note.delete"), tint = Muted) {
-                Store.popup = Popup.Confirm(tr("note.delete_title"), null, tr("note.delete")) {
-                    Store.change("delete_waiting", "id" to p.id, "note" to a.id)
+        val notes = p.notes.filter { a -> !a.deleted && a.text.isNotBlank() && p.files.any { it.id == a.file } }
+        if (notes.isNotEmpty()) FieldTitle(tr("reader.notes"))
+        for (a in notes.sortedWith(compareBy({ it.page }, { it.created }))) NoteLine(a) {
+            val file = p.files.first { it.id == a.file }
+            Store.openPdf(p, file)
+            (Store.screens.last() as Screen.Pdf).reader.showWhenReady(a)
+        }
+        val waiting = p.notes.filter { it.waiting }
+        if (waiting.isNotEmpty()) FieldTitle(tr("note.waiting")) {
+            if (p.files.any { it.main }) Sub(tr("note.place")) { Store.attachWaiting(p.id) }
+        }
+        for (a in waiting.sortedWith(compareBy({ it.page }, { it.created }))) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { NoteLine(a) }
+                PicButton(R.drawable.ic_x, tr("note.delete"), tint = Muted) {
+                    Store.popup = Popup.Confirm(tr("note.delete_title"), null, tr("note.delete")) {
+                        Store.change("delete_waiting", "id" to p.id, "note" to a.id)
+                    }
                 }
             }
         }
     }
 
-    if (p.abstract != null || p.keywords.isNotEmpty()) Band()
-    p.abstract?.let { Abstract(it, p.abstractTranslated) }
-    if (p.keywords.isNotEmpty()) {
-        FieldTitle(tr("paper.keywords"))
-        Text(p.keywords.joinToString(", "))
+    if (p.abstract != null || p.keywords.isNotEmpty()) Card {
+        p.abstract?.let { Abstract(it, p.abstractTranslated) }
+        if (p.keywords.isNotEmpty()) {
+            FieldTitle(tr("paper.keywords"), main = p.abstract == null)
+            Text(p.keywords.joinToString(", "))
+        }
     }
 }
 
@@ -286,7 +294,7 @@ fun Memo(p: Paper) {
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { save() }
     DisposableEffect(p.id) { onDispose { save() } }
-    FieldTitle(tr("paper.memo"))
+    FieldTitle(tr("paper.memo"), main = true)
     Field(text, { text = it }, lines = 3)
 }
 
@@ -294,8 +302,8 @@ fun Memo(p: Paper) {
 @Composable
 fun Abstract(source: String, translated: String?) {
     var original by remember { mutableStateOf(Prefs.abstractOriginal) }
-    if (translated == null) FieldTitle(tr("paper.abstract"))
-    else FieldTitle(tr("paper.abstract")) {
+    if (translated == null) FieldTitle(tr("paper.abstract"), main = true)
+    else FieldTitle(tr("paper.abstract"), main = true) {
         PicButton(R.drawable.ic_translate, tr(if (original) "translate.show" else "translate.original"), on = !original, tint = Muted) {
             original = !original
             Prefs.abstractOriginal = original

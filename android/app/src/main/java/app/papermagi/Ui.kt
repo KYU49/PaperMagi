@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -66,7 +65,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -127,7 +125,7 @@ private val DARK = Palette(
     head = 0xFF323739,
     popover = 0xFF2C3033,
     desk = 0xFF131516,
-    hover = 0xFF2C3033,
+    hover = 0xFF3A3F43,
     picked = 0xFF5A2A2E,
     selected = 0xFF40272A,
     accent = 0xFFE0565E,
@@ -356,43 +354,41 @@ fun Modifier.scrollbar(state: LazyListState) = bar {
     else (state.firstVisibleItemIndex * each + state.firstVisibleItemScrollOffset) / all to height / all
 }
 
-private val SCROLL_SIDE = 18.dp
-
 /** 縦に並べて、はみ出したらスクロールする部分。 */
 @Composable
-fun Scroll(content: @Composable ColumnScope.() -> Unit) {
+fun Scroll(space: PaddingValues = PaddingValues(18.dp, 14.dp), content: @Composable ColumnScope.() -> Unit) {
     val state = rememberScrollState()
     Column(
         Modifier.fillMaxSize().imePadding().scrollbar(state).verticalScroll(state).navigationBarsPadding()
-            .padding(horizontal = SCROLL_SIDE, vertical = 14.dp),
+            .padding(space),
         content = content,
     )
 }
 
-/** 内容のまとまりを分ける帯。[Scroll] の中で、画面の端から端まで引く。 */
+/** 内容のまとまりを載せる面。先頭が見出しなら、上の余白は見出しが持つ。 */
 @Composable
-fun Band() = Column(
-    Modifier.padding(top = 18.dp).layout { measurable, limits ->
-        val side = SCROLL_SIDE.roundToPx()
-        val band = measurable.measure(limits.copy(minWidth = limits.maxWidth + side * 2, maxWidth = limits.maxWidth + side * 2))
-        layout(limits.maxWidth, band.height) { band.place(-side, 0) }
-    },
-) {
-    HorizontalDivider(color = Line)
-    Box(Modifier.fillMaxWidth().height(8.dp).background(Desk))
-}
+fun Card(top: Dp = 0.dp, content: @Composable ColumnScope.() -> Unit) = Column(
+    Modifier.fillMaxWidth().padding(bottom = 10.dp).background(Popover, RoundedCornerShape(12.dp))
+        .padding(start = 16.dp, top = top, end = 16.dp, bottom = 16.dp),
+    content = content,
+)
 
+/** [main] は、まとまり全体の見出し。 */
 @Composable
-fun FieldTitle(text: String, modifier: Modifier = Modifier.padding(top = 18.dp, bottom = 5.dp)) = Text(
+fun FieldTitle(
+    text: String,
+    main: Boolean = false,
+    modifier: Modifier = Modifier.padding(top = 18.dp, bottom = 5.dp),
+) = Text(
     text, modifier,
-    color = Muted, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+    color = if (main) Ink else Muted, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
 )
 
 /** 右端に操作を置いた見出し。 */
 @Composable
-fun FieldTitle(text: String, action: @Composable () -> Unit) =
+fun FieldTitle(text: String, main: Boolean = false, action: @Composable () -> Unit) =
     Row(Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        FieldTitle(text, Modifier)
+        FieldTitle(text, main, Modifier)
         action()
     }
 

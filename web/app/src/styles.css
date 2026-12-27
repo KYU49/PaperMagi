@@ -429,6 +429,12 @@ textarea {
   font-weight: 700;
 }
 
+.field-title.sub {
+  padding-top: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 /* ボタンの有無で、見出しの高さを変えない */
 .field-title > button {
   margin: -6px 0;
@@ -1012,19 +1018,29 @@ main {
 
 .detail {
   height: 100%;
-  background: var(--panel);
+  background: var(--side);
   overflow-y: auto;
-  padding: 12px 24px;
+  padding: 8px;
   overflow-wrap: anywhere;
 }
 
-/* 内容のまとまりを分ける帯。欄の端から端まで引く */
-.band {
-  height: 8px;
-  margin: 16px -24px 0;
-  border: 0;
-  border-top: 1px solid var(--line);
-  background: var(--desk);
+/* 内容のまとまりを載せる面 */
+.card {
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--popover);
+}
+
+.card + .card {
+  margin-top: 8px;
+}
+
+.card > .field-title:first-child {
+  padding-top: 0;
+}
+
+.card > .note-line:last-child {
+  padding-bottom: 0;
 }
 
 .detail-actions {

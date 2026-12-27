@@ -181,7 +181,10 @@ impl PdfView {
         let action = a.button("cited-translate", cx, click);
         let text = div().id("cited-abstract").max_h(px(ABSTRACT_HEIGHT));
         let text = text.pr_3().child(a.text).overflow_y_scrollbar();
-        let head = ui::section(tr!("paper.abstract"), div().children(action));
+        let head = ui::section(
+            ui::field_title(tr!("paper.abstract")),
+            div().children(action),
+        );
         Some(div().child(head).child(text))
     }
 }
