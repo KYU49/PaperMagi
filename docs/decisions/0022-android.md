@@ -13,5 +13,5 @@
 - **pdfiumは1つのプロセスで1回だけ始める。** 保存先を切り替えても、同じものを使う。
 - 64ビットのArm（`arm64-v8a`）と、Android 11以降だけに対応する。
 - 配布用のAPKも、今は開発用の鍵で署名する。ストアで配るときに、鍵を用意する。別のPCで作ったAPKで上書きするには、先にアプリを消す必要がある（論文は同期フォルダにあるので消えない）。
-- **できないこと:** AIチャット、翻訳の実行（デスクトップ版で作った訳文は表示できる）、Wordとの連携、オフラインでのGoogle Driveの閲覧。
+- **できないこと:** AIチャット、翻訳の実行（ほかの版で作った訳文は表示できる）、Wordとの連携、オフラインでのGoogle Driveの閲覧。
 - 確認: `python tools/build_android.py --dev --install`。模擬のGoogleにつなぐときは、`adb reverse tcp:8790 tcp:8790` と `adb shell setprop debug.papermagi.google http://127.0.0.1:8790`（開発用のビルドだけ）。

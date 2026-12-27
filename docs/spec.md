@@ -22,7 +22,7 @@
 
 * **Desktop (Windows / Linux / macOS):** Rust + **GPUI**
 
-* **Web (PCブラウザ):** TypeScript / SPA + Rust `core` (**WebAssembly**) + **File System Access API**。PC版のChromeとEdgeが対象。AIチャットと翻訳の実行は含めない（`decisions/0017-web.md`）
+* **Web (PCブラウザ):** TypeScript / SPA + Rust `core` (**WebAssembly**) + **File System Access API**。PC版のChromeとEdgeが対象。AIチャットは含めない（`decisions/0017-web.md`）。翻訳はブラウザに内蔵されたものを使う（`decisions/0032-browser-translation.md`）
 
 * **Android:** Kotlin (Jetpack Compose) + Rust `core` (**UniFFI**)（決定0022）。
 

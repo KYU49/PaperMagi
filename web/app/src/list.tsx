@@ -35,6 +35,7 @@ import {
   restoreSelected,
   titlesTranslated,
 } from "./state";
+import { canTranslate, showTitles, titlesProgress, untranslated } from "./translate";
 import { Button, cx, dragSource, Grip, Icon, IconButton, MarkIcon, Tag, TextField } from "./ui";
 
 /** 行の高さ。`styles.css` の `.paper` に合わせる。 */
@@ -114,6 +115,22 @@ export function Marks({ ids, later, max }: { ids: string[]; later?: boolean; max
   );
 }
 
+/** 題名の訳文と原文の切り替え。 */
+function TitlesButton() {
+  const has = rows.value.some((r) => r.title_ja);
+  const can = canTranslate.value && scope.value.type !== "trash" && rows.value.some(untranslated);
+  if (!has && !can) return null;
+  const on = titlesTranslated.value && (has || titlesProgress.value !== null);
+  return (
+    <IconButton
+      icon="translate"
+      on={on}
+      tip={on ? tr("translate.titles_original") : tr("translate.titles")}
+      onClick={() => showTitles(!on)}
+    />
+  );
+}
+
 function Toolbar() {
   const everywhere = searching.value && searchAll.value;
   const n = selected.value.length;
@@ -141,14 +158,7 @@ function Toolbar() {
         </Button>
       )}
       <div class="grow" />
-      {rows.value.some((r) => r.title_ja) && (
-        <IconButton
-          icon="translate"
-          on={titlesTranslated.value}
-          tip={titlesTranslated.value ? tr("translate.titles_original") : tr("translate.titles")}
-          onClick={() => (titlesTranslated.value = !titlesTranslated.value)}
-        />
-      )}
+      <TitlesButton />
       {((n > 1 && scope.value.type !== "trash") ||
         (scope.value.type === "duplicates" && rows.value.length > 0)) && (
         <Button onClick={() => (modal.value = { type: "merge", ids: chosen.value })}>

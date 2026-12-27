@@ -8,6 +8,7 @@ use papermagi_core::{
     metadata::HttpClient,
     storage::{StorageBackend, memory::MemoryBackend},
     sync::FolderSyncCoordinator,
+    translate::{Field, Translation},
 };
 use papermagi_pdf::PdfEngine;
 use serde_json::{Value, json};
@@ -100,6 +101,41 @@ async fn a_paper_from_import_to_highlight() {
     assert!(!run(&app, heading).await.as_array().unwrap().is_empty());
     let cited = run(&app, json!({ "op": "references", "doc": doc })).await;
     assert!(cited.is_array(), "{cited}");
+
+    // ブラウザで訳した本文と題名は、仮のものとして保存する
+    let list = run(&app, json!({ "op": "paragraphs", "doc": doc })).await;
+    let mut list: Vec<Value> = serde_json::from_value(list).unwrap();
+    for p in &mut list {
+        p["text"] = json!("訳文");
+        let split = run(&app, json!({ "op": "split_paragraph", "paragraph": p })).await;
+        assert_eq!(split["source"], p["source"]);
+        assert!(split["parts"][0]["text"].is_string(), "{split}");
+    }
+    let save = json!({ "op": "save_translation", "paper": id, "file": file, "paragraphs": list });
+    assert_eq!(run(&app, save.clone()).await, true);
+    let shown = run(&app, json!({ "op": "translation", "paper": id })).await;
+    assert_eq!(shown["paragraphs"].as_array().unwrap().len(), list.len());
+    let title = paper["paper"]["biblio"]["title"].as_str().unwrap();
+    let items = json!([{ "id": id, "source": title, "text": "題名" }]);
+    let save_title = json!({ "op": "save_translated", "field": "title", "items": items });
+    run(&app, save_title.clone()).await;
+    let uuid: Uuid = serde_json::from_value(id.clone()).unwrap();
+    let drafts = app.library.drafts(uuid).await.unwrap();
+    assert!(drafts.title && drafts.body && !drafts.abstract_text);
+    // デスクトップ版で訳したものは、仮の訳文では置き換えない
+    let repo = app.library.repository();
+    let mut t = Translation::load(repo, uuid).await.unwrap().unwrap();
+    t.model = "plamo".into();
+    t.save(repo).await.unwrap();
+    assert_eq!(run(&app, save).await, false);
+    let put = app
+        .library
+        .set_translated(uuid, Field::Title, title, "よい題名", "plamo");
+    assert!(put.await.unwrap());
+    run(&app, save_title).await;
+    let now = run(&app, json!({ "op": "paper", "id": id })).await;
+    assert_eq!(now["title_ja"], "よい題名");
+    assert_eq!(app.library.drafts(uuid).await.unwrap(), Default::default());
 
     let now = "2026-12-25T00:00:00Z";
     let note = json!({

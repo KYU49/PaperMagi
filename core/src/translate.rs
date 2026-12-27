@@ -7,7 +7,7 @@
 
 use crate::{
     Result,
-    model::{Paper, Rect, SCHEMA_VERSION, Timestamp, now},
+    model::{BROWSER_MODEL, Paper, Rect, SCHEMA_VERSION, Timestamp, now},
     repository::{Repository, layout},
 };
 #[cfg(feature = "native")]
@@ -20,7 +20,8 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 /// 論文のデータのうち、本文とは別に訳すもの。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Field {
     Title,
     Abstract,
@@ -40,6 +41,14 @@ impl Field {
             Self::Abstract => p.translated_abstract(),
         }
     }
+}
+
+/// 論文のうち、Web版で訳した仮の訳文があるもの。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Drafts {
+    pub title: bool,
+    pub abstract_text: bool,
+    pub body: bool,
 }
 
 /// 日本語に訳す必要がある文か。
@@ -137,6 +146,11 @@ impl Translation {
         }
     }
 
+    /// Web版で訳した、仮の訳文か。
+    pub fn is_draft(&self) -> bool {
+        self.model == BROWSER_MODEL
+    }
+
     /// 訳文だけのテキスト。本文のテキストと同じく、ページの区切りは改ページ文字にする。
     /// ページをまたぐ段落は、始まりのページに入れる。
     pub fn plain_text(&self) -> String {
@@ -169,6 +183,15 @@ impl Translation {
         repo.storage().write_atomic(&path, text.as_bytes()).await?;
         let path = layout::translation_map(self.paper_id);
         repo.write_json(&path, self).await.map(drop)
+    }
+
+    /// Web版の訳文を保存する。同じPDFのきちんとした訳文があれば、それを残して `false` を返す。
+    pub async fn save_draft(&self, repo: &Repository) -> Result<bool> {
+        let old = Self::load(repo, self.paper_id).await?;
+        if old.is_some_and(|t| !t.is_draft() && t.file_id == self.file_id) {
+            return Ok(false);
+        }
+        self.save(repo).await.map(|()| true)
     }
 }
 

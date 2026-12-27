@@ -44,7 +44,7 @@ export interface ListQuery {
 export interface Row {
   id: Id;
   title: string;
-  /** 題名の訳文。デスクトップ版で訳したもの。 */
+  /** 題名の訳文。 */
   title_ja: string | null;
   authors: string;
   year: number | null;
@@ -242,13 +242,21 @@ export interface Cited {
   /** 取り込み済みなら、その論文。 */
   paper: Id | null;
   has_pdf: boolean;
-  /** 取り込み済みで、デスクトップ版で訳してあれば、抄録の訳文。 */
+  /** 抄録の訳文。 */
   abstract_ja: string | null;
 }
 
 export interface Selected {
   text: string;
   rects: Box[];
+}
+
+/** 訳す前の段落。 */
+export interface Paragraph {
+  size: number;
+  source: string;
+  text: string;
+  parts: { page: number; rect: PdfRect; chars: number }[];
 }
 
 export interface TranslationText {
@@ -417,6 +425,15 @@ export interface Ops {
   references: [{ doc: number }, Reference[]];
   cited: [{ text: string; known?: Biblio | null }, Cited];
   translation: [{ paper: Id }, TranslationText | null];
+  paragraphs: [{ doc: number }, Paragraph[]];
+  /** 訳文を、段落の部分ごとに分ける。 */
+  split_paragraph: [{ paragraph: Paragraph }, TranslationText["paragraphs"][number]];
+  /** デスクトップ版で訳したものがあれば、保存せずに `false` を返す。 */
+  save_translation: [{ paper: Id; file: Id; paragraphs: Paragraph[] }, boolean];
+  save_translated: [
+    { field: "title" | "abstract"; items: { id: Id; source: string; text: string }[] },
+    null,
+  ];
 }
 
 interface Waiting {

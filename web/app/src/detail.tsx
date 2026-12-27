@@ -10,6 +10,7 @@ import {
   active,
   activeAttachments,
   activeFiles,
+  attempt,
   attachWaiting,
   change,
   chooseAttachments,
@@ -20,10 +21,12 @@ import {
   downloadAttachment,
   findPdfs,
   labels,
+  loadDetail,
   menu,
   modal,
   openPaper,
 } from "./state";
+import { canTranslate, isEnglish, saveAbstract, translateText } from "./translate";
 import { Button, FieldTitle, Icon, IconButton, Splitter, TextField } from "./ui";
 
 const authorName = (a: Author) => a.literal ?? [a.family, a.given].filter(Boolean).join(" ");
@@ -52,23 +55,42 @@ export const DetailEdge = () => (
   />
 );
 
-/** 抄録の見出し。訳文があれば、原文と切り替えるボタンを付ける。 */
-export const AbstractTitle = ({ translated }: { translated: string | null }) => (
-  <FieldTitle
-    action={
-      translated && (
-        <IconButton
-          icon="translate"
-          on={!abstractOriginal.value}
-          tip={abstractOriginal.value ? tr("translate.show") : tr("translate.original")}
-          onClick={() => (abstractOriginal.value = !abstractOriginal.value)}
-        />
-      )
-    }
-  >
-    {tr("paper.abstract")}
-  </FieldTitle>
-);
+/** 抄録の見出し。訳文があれば原文と切り替え、なければ翻訳するボタンを付ける。 */
+export function AbstractTitle(props: {
+  source: string;
+  translated: string | null;
+  /** 訳し終わったとき。 */
+  onText: (text: string) => Promise<unknown>;
+}) {
+  const { source, translated, onText } = props;
+  const [working, setWorking] = useState(false);
+  const translate = async () => {
+    setWorking(true);
+    abstractOriginal.value = false;
+    await attempt(async () => onText(await translateText(source)));
+    setWorking(false);
+  };
+  const button = translated ? (
+    <IconButton
+      icon="translate"
+      on={!abstractOriginal.value}
+      tip={abstractOriginal.value ? tr("translate.show") : tr("translate.original")}
+      onClick={() => (abstractOriginal.value = !abstractOriginal.value)}
+    />
+  ) : (
+    canTranslate.value &&
+    isEnglish(source) && (
+      <IconButton icon="translate" tip={tr("translate.run")} onClick={() => void translate()} />
+    )
+  );
+  return (
+    <FieldTitle
+      action={working ? <span class="working">{tr("translate.working")}</span> : button}
+    >
+      {tr("paper.abstract")}
+    </FieldTitle>
+  );
+}
 
 /** 著者名。2行に収まらなければ、続きを畳んでおく。 */
 function Authors({ names }: { names: string }) {
@@ -314,7 +336,14 @@ export function Detail() {
         <section class="card">
           {b.abstract && (
             <>
-              <AbstractTitle translated={abstract_ja} />
+              <AbstractTitle
+                source={b.abstract}
+                translated={abstract_ja}
+                onText={async (text) => {
+                  await saveAbstract(id, b.abstract!, text);
+                  await loadDetail();
+                }}
+              />
               <div>{(!abstractOriginal.value && abstract_ja) || b.abstract}</div>
             </>
           )}

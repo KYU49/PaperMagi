@@ -15,16 +15,18 @@ use papermagi_core::{
     library::{ImportAction, SyncReport},
     metadata,
     model::{
-        Annotation, AnnotationKind, AnnotationSet, Biblio, FileRole, Label, LabelSet, Mark,
-        MarkSet, now,
+        Annotation, AnnotationKind, AnnotationSet, BROWSER_MODEL, Biblio, FileRole, Label,
+        LabelSet, Mark, MarkSet, Translated, now,
     },
     pdf::sha256_hex,
     references,
     repository::layout,
-    translate::Translation,
+    translate::{Field, Paragraph, Translation},
 };
 use papermagi_pdf::{
-    OutlineItem, ViewRect, references as cited,
+    OutlineItem, PageSize, TextChar, ViewRect,
+    paragraphs::paragraphs,
+    references as cited,
     search::{SearchOptions, compile},
     select,
 };
@@ -287,6 +289,33 @@ pub enum Op {
     Translation {
         paper: Uuid,
     },
+    /// 本文の段落。Web版で、ブラウザに内蔵された翻訳に渡す。
+    Paragraphs {
+        doc: u32,
+    },
+    /// 訳文を入れた段落を、[`Op::Translation`] の段落と同じ形にする。
+    SplitParagraph {
+        paragraph: Paragraph,
+    },
+    /// Web版で訳した本文。デスクトップ版で訳したものがあれば、保存しない。
+    SaveTranslation {
+        paper: Uuid,
+        file: Uuid,
+        paragraphs: Vec<Paragraph>,
+    },
+    /// Web版で訳した題名か抄録。
+    SaveTranslated {
+        field: Field,
+        items: Vec<TranslatedItem>,
+    },
+}
+
+#[derive(Deserialize)]
+pub struct TranslatedItem {
+    id: Uuid,
+    /// 訳した原文。
+    source: String,
+    text: String,
 }
 
 #[derive(Deserialize)]
@@ -728,13 +757,7 @@ impl App {
                 })
             }
             Op::References { doc } => {
-                let sizes = self.doc(doc, |d| d.pages.clone())?;
-                let mut pages = vec![];
-                for (i, size) in sizes.iter().enumerate() {
-                    let chars = self.chars(doc, i).await?;
-                    pages.push((page_size(size), chars.to_vec()));
-                }
-                let found = cited::references(&pages);
+                let found = cited::references(&self.pages(doc).await?);
                 let one = |r: &cited::Reference| {
                     json!({
                         "label": r.label, "text": r.text,
@@ -751,7 +774,45 @@ impl App {
                     None => Value::Null,
                 }
             }
+            Op::Paragraphs { doc } => to_json(paragraphs(&self.pages(doc).await?))?,
+            Op::SplitParagraph { paragraph } => split(&paragraph),
+            Op::SaveTranslation {
+                paper,
+                file,
+                paragraphs,
+            } => {
+                // 訳している間に削除された論文の訳文を残さない
+                lib.paper(paper).await?;
+                let t = Translation::new(paper, file, BROWSER_MODEL, paragraphs);
+                json!(t.save_draft(lib.repository()).await?)
+            }
+            Op::SaveTranslated { field, items } => {
+                if field == Field::Title {
+                    let new = |i: TranslatedItem| {
+                        (i.id, Translated::new(&i.source, &i.text, BROWSER_MODEL))
+                    };
+                    lib.set_translated_titles(items.into_iter().map(new).collect())
+                        .await?;
+                } else {
+                    for i in items {
+                        lib.set_translated(i.id, field, &i.source, &i.text, BROWSER_MODEL)
+                            .await?;
+                    }
+                }
+                Value::Null
+            }
         })
+    }
+
+    /// 全てのページの大きさと文字。
+    async fn pages(&self, doc: u32) -> Result<Vec<(PageSize, Vec<TextChar>)>> {
+        let sizes = self.doc(doc, |d| d.pages.clone())?;
+        let mut pages = vec![];
+        for (i, size) in sizes.iter().enumerate() {
+            let chars = self.chars(doc, i).await?;
+            pages.push((page_size(size), chars.to_vec()));
+        }
+        Ok(pages)
     }
 
     // ---- 取り込み ----
@@ -989,17 +1050,19 @@ fn update_marks(set: &mut MarkSet, rows: Vec<MarkRow>) {
 
 /// 訳文を、段落の部分ごとに分けた形にする。
 fn translation(t: &Translation) -> Value {
-    let paragraphs = t.paragraphs.iter().map(|p| {
-        let parts = p
-            .split()
-            .into_iter()
-            .map(|(part, text)| json!({ "page": part.page, "rect": part.rect, "text": text }));
-        json!({
-            "size": p.size,
-            "source": p.source,
-            "text": p.text,
-            "parts": parts.collect::<Vec<_>>(),
-        })
-    });
-    json!({ "file": t.file_id, "paragraphs": paragraphs.collect::<Vec<_>>() })
+    let paragraphs: Vec<_> = t.paragraphs.iter().map(split).collect();
+    json!({ "file": t.file_id, "paragraphs": paragraphs })
+}
+
+fn split(p: &Paragraph) -> Value {
+    let parts = p
+        .split()
+        .into_iter()
+        .map(|(part, text)| json!({ "page": part.page, "rect": part.rect, "text": text }));
+    json!({
+        "size": p.size,
+        "source": p.source,
+        "text": p.text,
+        "parts": parts.collect::<Vec<_>>(),
+    })
 }

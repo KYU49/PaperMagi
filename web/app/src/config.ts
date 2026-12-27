@@ -67,6 +67,8 @@ export interface Config {
   labelSort?: LabelSort;
   /** 題名の訳文があれば、一覧に出す。 */
   titlesTranslated?: boolean;
+  /** 論文リストの題名を、ブラウザの翻訳で訳す。 */
+  translateTitles?: boolean;
   /** 抄録の訳文があっても、原文を出す。 */
   abstractOriginal?: boolean;
 }

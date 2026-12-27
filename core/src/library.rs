@@ -16,7 +16,7 @@ use crate::{
     repository::{Repository, layout},
     storage::{self, FileMeta, RelPath, StorageBackend},
     sync::{SyncCoordinator, conflict},
-    translate::Field,
+    translate::{Drafts, Field, Translation},
 };
 use futures_util::{StreamExt, stream};
 use rust_i18n::t;
@@ -1604,6 +1604,13 @@ impl Library {
         let meta = match field {
             Field::Title => self.write_titles([(id, new)]).await?,
             Field::Abstract => {
+                if paper
+                    .abstract_ja
+                    .as_ref()
+                    .is_some_and(|t| !t.yields_to(&new))
+                {
+                    return Ok(false);
+                }
                 paper.abstract_ja = Some(new);
                 self.repo.write_json(&layout::paper(id), &paper).await?
             }
@@ -1629,8 +1636,30 @@ impl Library {
     ) -> Result<FileMeta> {
         let mut set = self.repo.titles().await?;
         set.schema_version = SCHEMA_VERSION;
-        set.titles.extend(new);
+        for (id, title) in new {
+            if set.titles.get(&id).is_none_or(|t| t.yields_to(&title)) {
+                set.titles.insert(id, title);
+            }
+        }
         self.repo.write_json(&layout::titles(), &set).await
+    }
+
+    /// Web版で題名を訳した論文。
+    pub async fn draft_titles(&self) -> Result<BTreeSet<Uuid>> {
+        let titles = self.repo.titles().await?.titles.into_iter();
+        Ok(titles.filter(|(_, t)| t.is_draft()).map(|t| t.0).collect())
+    }
+
+    /// 論文の訳文のうち、Web版で訳したもの。
+    pub async fn drafts(&self, id: Uuid) -> Result<Drafts> {
+        let paper = self.repo.paper(id).await?;
+        let body = Translation::load(&self.repo, id).await?;
+        let has_main = paper.active_files().any(|f| f.role == FileRole::Main);
+        Ok(Drafts {
+            title: self.draft_titles().await?.contains(&id),
+            abstract_text: paper.abstract_ja.is_some_and(|t| t.is_draft()),
+            body: has_main && body.is_some_and(|t| t.is_draft()),
+        })
     }
 
     /// 論文のデータ。題名の訳文も入れる。

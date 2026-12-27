@@ -40,9 +40,20 @@ pub(super) struct Job {
     kind: Kind,
     /// 利用者が頼んだものではない翻訳。訳すものがなくても知らせない。
     auto: bool,
+    /// Web版の仮の訳文を訳し直す。終わるまでは、前の訳文を出しておく。
+    redo: bool,
 }
 
 impl Job {
+    fn redo(paper: Uuid, kind: Kind) -> Self {
+        Self {
+            paper,
+            kind,
+            auto: true,
+            redo: true,
+        }
+    }
+
     pub(super) fn is_title(&self) -> bool {
         self.kind == TITLE
     }
@@ -117,6 +128,7 @@ struct Current {
     lengths: Vec<usize>,
     /// 訳した段落の、原文の長さの合計。
     done: usize,
+    redo: bool,
 }
 
 #[derive(Default)]
@@ -131,6 +143,8 @@ pub(super) struct Jobs {
     titles: (usize, usize),
     /// 一度頼んだ題名。訳せなかったものを、何度も訳し直さないようにする。
     asked: HashSet<Uuid>,
+    /// Web版の訳文がないかを確かめた論文。中止した後に、タブを移るだけで始めないようにする。
+    checked: HashSet<Uuid>,
     /// 抄録の訳を待っている論文。
     abstracts: HashSet<Uuid>,
     /// 引用文献の抄録の、原文と訳文。待っている間は `None`。
@@ -144,6 +158,28 @@ impl Jobs {
             return Some(c.done * 100 / c.lengths.iter().sum::<usize>().max(1));
         }
         self.waiting(paper).then_some(0)
+    }
+
+    /// 論文を閉じたとき。次に開いたら、Web版の訳文がないかを確かめ直す。
+    pub(super) fn closed(&mut self, paper: Uuid) {
+        self.checked.remove(&paper);
+    }
+
+    /// 前の訳文を出したまま、訳し直しているか。
+    fn redoing(&self, paper: Uuid) -> bool {
+        match self.current.as_ref().filter(|c| c.paper == paper) {
+            Some(c) => c.redo,
+            None => {
+                let ours = |j: &Job| j.redo && j.is_body() && j.paper == paper;
+                self.lock().iter().any(ours)
+            }
+        }
+    }
+
+    /// 題名の訳が、待っているか、保存する前か。
+    fn has_title(&self, paper: Uuid) -> bool {
+        let waiting = |j: &Job| j.paper == paper && j.kind == TITLE;
+        self.lock().iter().any(waiting) || lock(&self.unsaved).iter().any(|t| t.0 == paper)
     }
 
     fn waiting(&self, paper: Uuid) -> bool {
@@ -250,7 +286,7 @@ async fn untranslated(s: &Session, job: &Job) -> Result<Option<String>, String> 
     let paper = s.library.paper(job.paper).await;
     let paper = paper.map_err(|e| e.to_string())?;
     let source = f.source(&paper).filter(|t| translate::is_foreign(t));
-    let source = source.filter(|_| f.translated(&paper).is_none());
+    let source = source.filter(|_| job.redo || f.translated(&paper).is_none());
     Ok(source.map(str::to_owned))
 }
 
@@ -415,6 +451,7 @@ impl Workspace {
             paper,
             kind: Kind::Body { again },
             auto: false,
+            redo: false,
         };
         self.enqueue(papers.into_iter().map(job).collect(), Some(window), cx);
     }
@@ -428,10 +465,42 @@ impl Workspace {
                     paper,
                     kind,
                     auto: true,
+                    redo: false,
                 })
             });
             self.enqueue(jobs.collect(), None, cx);
         }
+    }
+
+    /// Web版で訳したものがあれば、この端末のモデルで訳し直す。論文を開いたときに呼ぶ。
+    ///
+    /// モデルを用意していなければ、何もしない。
+    pub(super) fn redo_drafts(&mut self, paper: Uuid, cx: &mut Context<Self>) {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        if !self.jobs.checked.insert(paper) {
+            return;
+        }
+        self.run(
+            async move { s.library.drafts(paper).await },
+            move |this, found, cx| {
+                // 読めないときは、同期の途中かもしれないので、次に開いたときに確かめる
+                let Ok(found) = found else {
+                    this.jobs.checked.remove(&paper);
+                    return;
+                };
+                let title = found.title && !this.jobs.has_title(paper);
+                let kinds = [
+                    (found.abstract_text, ABSTRACT),
+                    (title, TITLE),
+                    (found.body, Kind::Body { again: true }),
+                ];
+                let kinds = kinds.into_iter().filter(|k| k.0);
+                this.enqueue(kinds.map(|k| Job::redo(paper, k.1)).collect(), None, cx);
+            },
+            cx,
+        );
     }
 
     /// 論文リストの題名を、訳文と原文で切り替える。
@@ -470,9 +539,35 @@ impl Workspace {
                 paper,
                 kind: TITLE,
                 auto,
+                redo: false,
             };
             self.enqueue(new.into_iter().map(job).collect(), window, cx);
         }
+        self.redo_titles(cx);
+    }
+
+    /// 論文リストの題名のうち、Web版で訳したものを訳し直す。
+    fn redo_titles(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        let rows = self.rows.iter().filter(|r| r.title_ja.is_some());
+        let rows = rows.map(|r| r.id);
+        let shown: Vec<_> = rows.filter(|id| !self.jobs.asked.contains(id)).collect();
+        if shown.is_empty() {
+            return;
+        }
+        self.run(
+            async move { s.library.draft_titles().await },
+            move |this, found, cx| {
+                let drafts = found.unwrap_or_default();
+                let again = |id: &Uuid| drafts.contains(id) && !this.jobs.asked.contains(id);
+                let ids: Vec<_> = shown.into_iter().filter(again).collect();
+                let jobs = ids.into_iter().map(|id| Job::redo(id, TITLE));
+                this.enqueue(jobs.collect(), None, cx);
+            },
+            cx,
+        );
     }
 
     /// 抄録の訳文か原文。`paper` は取り込み済みの論文。引用文献では `None` のことがある。
@@ -543,6 +638,7 @@ impl Workspace {
                 paper,
                 kind,
                 auto: false,
+                redo: false,
             };
             self.enqueue(vec![job], Some(window), cx);
         }
@@ -607,6 +703,8 @@ impl Workspace {
                         let jobs: Vec<Job> = this.jobs.lock().drain(..).collect();
                         this.stop_jobs(cx);
                         this.give_up_titles(&jobs);
+                        // モデルを用意した後に開いたら、訳し直す
+                        this.jobs.checked.clear();
                         let asked: Vec<Job> = jobs.into_iter().filter(|j| !j.auto).collect();
                         if !asked.is_empty() {
                             let next = AfterLicense::Translate(asked);
@@ -621,6 +719,8 @@ impl Workspace {
                         let jobs: Vec<Job> = this.jobs.lock().drain(..).collect();
                         this.stop_jobs(cx);
                         this.give_up_titles(&jobs);
+                        // モデルを用意した後に開いたら、訳し直す
+                        this.jobs.checked.clear();
                         if let Some(window) = window {
                             this.close_cited(cx);
                             let this = cx.entity();
@@ -708,6 +808,7 @@ impl Workspace {
         self.jobs.abstracts.clear();
         self.jobs.cited.retain(|_, text| text.is_some());
         if let Some(c) = self.jobs.current.take()
+            && !c.redo
             && let Some(view) = self.view_of(c.paper)
         {
             view.update(cx, |v, cx| {
@@ -744,16 +845,19 @@ impl Workspace {
                     paper: job.paper,
                     lengths: list.iter().map(|p| p.source.len()).collect(),
                     done: 0,
+                    redo: job.redo,
                 });
-                if let Some(v) = self.view_of(job.paper) {
+                if !job.redo
+                    && let Some(v) = self.view_of(job.paper)
+                {
                     v.update(cx, |v, cx| v.set_translation(file, list, !job.auto, cx));
                 }
             }
             Event::Text(i, text) => {
                 if let Some(c) = &mut self.jobs.current {
                     c.done += c.lengths[i];
-                    let paper = c.paper;
-                    if let Some(v) = self.view_of(paper) {
+                    let (paper, redo) = (c.paper, c.redo);
+                    if !redo && let Some(v) = self.view_of(paper) {
                         v.update(cx, |v, cx| v.put_translation(i, &text, cx));
                     }
                 }
@@ -776,7 +880,9 @@ impl Workspace {
                         }
                     }
                     Err(e) => {
-                        if let Some(v) = view {
+                        if !job.redo
+                            && let Some(v) = view
+                        {
                             v.update(cx, |v, cx| v.load_translation(false, cx));
                         }
                         if !job.auto {
@@ -876,7 +982,9 @@ impl Workspace {
         if !v.is_main() {
             return place;
         }
-        if let Some(percent) = self.jobs.progress(v.paper_id) {
+        let shown = v.shows_translation();
+        let readable = shown.is_some() && self.jobs.redoing(v.paper_id);
+        if let Some(percent) = self.jobs.progress(v.paper_id).filter(|_| !readable) {
             return place.child(
                 ui::symbol_button("translate", tr!("translate.stop"), cx)
                     .text_xs()
@@ -884,7 +992,7 @@ impl Workspace {
                     .on_click(cx.listener(|this, _, _, cx| this.stop_jobs(cx))),
             );
         }
-        let (on, tip) = match v.shows_translation() {
+        let (on, tip) = match shown {
             Some(true) => (true, tr!("translate.original")),
             Some(false) => (false, tr!("translate.show")),
             None => (false, tr!("translate.run")),

@@ -75,6 +75,8 @@
 
 - [x] PC版のChromeとEdgeで動くWeb版（`decisions/0017-web.md`）。論文の整理、検索、PDFの表示、注釈、引用、取り込み、訳文の表示
 - [x] Edgeでの確認（取り込み、表示、注釈の書き込み）
+- [x] Chromeに内蔵された翻訳での、本文・題名・抄録の翻訳（`decisions/0032-browser-translation.md`）
+- [ ] Edgeでの翻訳の確認
 - [x] https://papermagi.ejapon.icu での公開（`decisions/0031-web-site.md`）
 - [ ] Web版の確認: 実際の同期フォルダ、macOSのChrome
 - [x] Google Drive APIでの接続（`decisions/0018-google-drive.md`）。Web版とデスクトップ版。模擬のGoogleで確認済み

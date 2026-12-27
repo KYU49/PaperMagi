@@ -378,6 +378,7 @@ agree_download = "Agree and download"
 titles = "Translate titles"
 titles_original = "Show original titles"
 titles_running = "Translating titles %{i}/%{n}"
+preparing = "Downloading translation data %{percent}%"
 working = "Translating…"
 
 [cite]

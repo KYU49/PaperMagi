@@ -18,6 +18,7 @@ import {
   TextField,
   useDismiss,
 } from "../ui";
+import { canTranslate } from "../translate";
 import { anchorOf, boxesOf, GAP, rectToView } from "./geometry";
 import { CitedPopup } from "./cited";
 import {
@@ -70,6 +71,7 @@ function Toolbar({ reader }: { reader: Reader }) {
   let supporting = 0;
   const translated = reader.shownTranslation.value;
   const showing = reader.showTranslation.value;
+  const working = reader.translating.value;
   return (
     <div class="toolbar">
       {tools().map(([tool, icon, tip]) => (
@@ -122,13 +124,30 @@ function Toolbar({ reader }: { reader: Reader }) {
         on={spread.value}
         onClick={toggleSpread}
       />
-      {translated && (
+      {working !== null ? (
+        <IconButton
+          class="percent"
+          tip={tr("translate.stop")}
+          onClick={() => reader.stopTranslating()}
+        >
+          {working}%
+        </IconButton>
+      ) : translated ? (
         <IconButton
           icon="translate"
           tip={showing ? tr("translate.original") : tr("translate.show")}
           on={showing}
           onClick={() => reader.toggleTranslation()}
         />
+      ) : (
+        canTranslate.value &&
+        reader.translatable && (
+          <IconButton
+            icon="translate"
+            tip={tr("translate.run")}
+            onClick={() => void reader.translate()}
+          />
+        )
       )}
       <div class="pdf-search">
         <TextField

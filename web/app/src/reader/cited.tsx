@@ -6,6 +6,7 @@ import { type Cited, type Reference, run } from "../api";
 import { AbstractTitle, authorNames, journalLine } from "../detail";
 import { tr } from "../i18n";
 import { abstractOriginal, openPaper, showInList } from "../state";
+import { saveAbstract } from "../translate";
 import { Button, MenuAt } from "../ui";
 import type { Reader } from "./reader";
 
@@ -24,12 +25,14 @@ export function CitedPopup({
 }) {
   const found = useSignal<Cited | undefined>(reader.cited.get(r));
   const error = useSignal<string | null>(null);
+  const show = (c: Cited) => {
+    reader.cited.set(r, c);
+    found.value = c;
+  };
   useEffect(() => {
-    run("cited", { text: r.text, known: found.value?.biblio }).then(
-      (c) => {
-        reader.cited.set(r, c);
-        found.value = c;
-      },
+    const before = found.value;
+    run("cited", { text: r.text, known: before?.biblio }).then(
+      (c) => show({ ...c, abstract_ja: c.abstract_ja ?? before?.abstract_ja ?? null }),
       (e: Error) => (error.value = e.message),
     );
   }, []);
@@ -54,7 +57,15 @@ export function CitedPopup({
           </div>
           {b.abstract && (
             <>
-              <AbstractTitle translated={c.abstract_ja} />
+              <AbstractTitle
+                source={b.abstract}
+                translated={c.abstract_ja}
+                onText={async (text) => {
+                  // 取り込んでいない論文の訳文は、保存する場所がない
+                  if (c.paper) await saveAbstract(c.paper, b.abstract!, text);
+                  show({ ...c, abstract_ja: text });
+                }}
+              />
               <div class="cited-abstract">
                 {(!abstractOriginal.value && c.abstract_ja) || b.abstract}
               </div>

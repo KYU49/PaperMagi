@@ -16,3 +16,24 @@ interface Window {
     } | null>;
   };
 }
+
+// ブラウザに内蔵された翻訳。TypeScriptの型定義には、まだ入っていない
+type TranslatorAvailability = "unavailable" | "downloadable" | "downloading" | "available";
+
+interface TranslatorPair {
+  sourceLanguage: string;
+  targetLanguage: string;
+}
+
+interface Translator {
+  translate(text: string): Promise<string>;
+}
+
+declare const Translator: {
+  availability(pair: TranslatorPair): Promise<TranslatorAvailability>;
+  create(
+    options: TranslatorPair & { monitor?: (monitor: EventTarget & {
+      addEventListener(type: "downloadprogress", f: (e: ProgressEvent) => void): void;
+    }) => void },
+  ): Promise<Translator>;
+};

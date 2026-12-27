@@ -140,9 +140,17 @@ pub fn merge_papers(a: Paper, b: Paper) -> Paper {
         (a, b) => a.or(b),
     };
     // 訳文は、足しても `updated_at` を変えないので、片方にしかなければそれを使う
-    win.title_ja = win.title_ja.or(lose.title_ja);
-    win.abstract_ja = win.abstract_ja.or(lose.abstract_ja);
+    win.title_ja = translated(win.title_ja, lose.title_ja);
+    win.abstract_ja = translated(win.abstract_ja, lose.abstract_ja);
     win
+}
+
+/// `b` を使うのは、`a` がないときと、`a` がWeb版の仮の訳文のとき。
+fn translated(a: Option<Translated>, b: Option<Translated>) -> Option<Translated> {
+    match (a, b) {
+        (Some(a), Some(b)) if b.yields_to(&a) => Some(a),
+        (a, b) => b.or(a),
+    }
 }
 
 /// マークごとに新しい方を採用する。
@@ -155,7 +163,7 @@ pub fn merge_marks(a: MarkSet, b: MarkSet) -> MarkSet {
 
 /// 両方の訳文を残す。同じ論文なら、どの端末でも同じ方を選ぶ。
 pub fn merge_titles(mut a: TranslatedTitles, b: TranslatedTitles) -> TranslatedTitles {
-    let key = |t: &Translated| (t.source_sha256.clone(), t.text.clone());
+    let key = |t: &Translated| (t.source_sha256.clone(), !t.is_draft(), t.text.clone());
     for (id, title) in b.titles {
         match a.titles.get(&id) {
             Some(old) if key(old) >= key(&title) => {}
@@ -302,6 +310,14 @@ mod tests {
         let merged = merge_papers(a.clone(), b.clone());
         assert_eq!(merged.translated_title(), Some("あ"));
         assert!(merged.is_read_later);
+        // Web版の仮の訳文より、きちんと訳したものを残す
+        b.title_ja = Some(Translated::new("A", "い", BROWSER_MODEL));
+        for merged in [
+            merge_papers(a.clone(), b.clone()),
+            merge_papers(b.clone(), a.clone()),
+        ] {
+            assert_eq!(merged.translated_title(), Some("あ"));
+        }
         // 題名が変わったら、前の訳文は使わない
         b.biblio.title = "B".into();
         assert_eq!(merge_papers(b, a).translated_title(), None);

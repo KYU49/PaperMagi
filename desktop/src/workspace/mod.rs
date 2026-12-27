@@ -1120,6 +1120,13 @@ impl Workspace {
                     let notes = d.notes.annotations.clone();
                     v.update(cx, |v, cx| v.set_notes(notes, cx));
                 }
+                // PDFのない論文は、選んだときを「開いたとき」とみなす
+                if let Some(Detail { paper, .. }) = &this.detail
+                    && paper.active_files().next().is_none()
+                    && paper.abstract_ja.as_ref().is_some_and(|t| t.is_draft())
+                {
+                    this.redo_drafts(paper.id, cx);
+                }
             },
             cx,
         );
@@ -1702,6 +1709,7 @@ impl Workspace {
         }
         if let Some(i) = tab {
             self.tabs[i].view.update(cx, |v, cx| v.wake(cx));
+            self.redo_drafts(self.tabs[i].paper_id, cx);
         }
         self.remember_view(cx);
         self.mark_menu = None;
@@ -1712,6 +1720,7 @@ impl Workspace {
 
     fn close_tab(&mut self, i: usize, cx: &mut Context<Self>) {
         let tab = self.tabs.remove(i);
+        self.jobs.closed(tab.paper_id);
         tab.view.update(cx, |v, cx| v.close(cx));
         let next = match self.active {
             Some(a) if a > i => Some(a - 1),

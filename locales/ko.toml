@@ -374,6 +374,7 @@ agree_download = "동의하고 다운로드"
 titles = "제목 번역"
 titles_original = "원래 제목 보기"
 titles_running = "제목 번역 중 %{i}/%{n}"
+preparing = "번역 데이터 다운로드 중 %{percent}%"
 working = "번역 중…"
 
 [cite]

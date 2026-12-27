@@ -28,7 +28,7 @@ data class Scope(val type: String, val value: String? = null) {
 data class Row(
     val id: String,
     val title: String,
-    /** 題名の訳文。デスクトップ版で訳したもの。 */
+    /** 題名の訳文。ほかの版で訳したもの。 */
     val translated: String?,
     val authors: String,
     val year: Int?,

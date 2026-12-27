@@ -230,6 +230,13 @@ p {
   min-width: 18px;
 }
 
+/* 進み具合に変わっても、周りをずらさない */
+.icon-button.percent {
+  width: 26px;
+  font-size: 11px;
+  letter-spacing: -0.03em;
+}
+
 .icon-button.mark-button {
   padding: 0 6px;
   color: var(--ink);
@@ -427,6 +434,12 @@ textarea {
   justify-content: space-between;
   padding: 16px 0 4px;
   font-weight: 700;
+}
+
+.working {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .field-title.sub {

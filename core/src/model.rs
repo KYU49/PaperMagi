@@ -140,6 +140,11 @@ impl Paper {
     }
 }
 
+/// ブラウザに内蔵された翻訳で訳したことを示す、訳文の `model`。
+///
+/// Web版で訳した仮の訳文で、デスクトップ版で開いたときに訳し直す。
+pub const BROWSER_MODEL: &str = "browser";
+
 /// 題名や抄録の訳文。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Translated {
@@ -161,6 +166,16 @@ impl Translated {
             model: model.to_owned(),
             extra: Map::new(),
         }
+    }
+
+    /// Web版で訳した、仮の訳文か。
+    pub fn is_draft(&self) -> bool {
+        self.model == BROWSER_MODEL
+    }
+
+    /// `new` に置き換えてよいか。同じ原文のきちんとした訳文を、仮の訳文では置き換えない。
+    pub fn yields_to(&self, new: &Self) -> bool {
+        self.is_draft() || !new.is_draft() || self.source_sha256 != new.source_sha256
     }
 
     /// `source` の訳文。原文が変わっていれば `None`。

@@ -379,6 +379,7 @@ agree_download = "同意してダウンロード"
 titles = "タイトルを翻訳"
 titles_original = "タイトルを原文で表示"
 titles_running = "タイトルを翻訳中 %{i}/%{n}"
+preparing = "翻訳データをダウンロード中 %{percent}%"
 working = "翻訳中…"
 
 [cite]

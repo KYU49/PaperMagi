@@ -374,6 +374,7 @@ agree_download = "同意并下载"
 titles = "翻译标题"
 titles_original = "显示原标题"
 titles_running = "正在翻译标题 %{i}/%{n}"
+preparing = "正在下载翻译数据 %{percent}%"
 working = "正在翻译…"
 
 [cite]

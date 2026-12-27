@@ -12,6 +12,7 @@ import {
   type OutlineItem,
   type PageSize,
   type Paper,
+  type Paragraph,
   type PaperFile,
   type Cited,
   type Reference,
@@ -20,7 +21,9 @@ import {
 } from "../api";
 import { save, stored } from "../config";
 import { COLORS, HIGHLIGHTS } from "../icons";
+import { tr } from "../i18n";
 import { copy, detail, fail, failReading, modal, reason, side, spread } from "../state";
+import { isEnglish, translator as ready } from "../translate";
 import {
   boxesOf,
   columnsOf,
@@ -120,6 +123,9 @@ export class Reader {
   readonly notes = signal<Annotation[]>([]);
   readonly translation = signal<Translated | null>(null);
   readonly showTranslation = signal(false);
+  /** 翻訳の進み具合（%）。 */
+  readonly translating = signal<number | null>(null);
+  private job: object | null = null;
   /** 全体の表示と逆にしている段落。 */
   readonly flipped = signal<ReadonlySet<number>>(new Set());
 
@@ -308,6 +314,7 @@ export class Reader {
 
   async close() {
     this.stop();
+    this.job = null;
     this.finishEdit();
     this.savePosition();
     await this.flush();
@@ -684,13 +691,84 @@ export class Reader {
 
   private async loadTranslation() {
     const t = await run("translation", { paper: this.paper }).catch(() => null);
-    if (!t) return;
+    if (t) this.putTranslation(t);
+  }
+
+  private putTranslation(t: TranslationText) {
     // 文字数で数えた真ん中の大きさを、本文とみなす
     const sizes = t.paragraphs.map((p) => [p.size, p.source.length]).sort((a, b) => a[0] - b[0]);
     const half = sizes.reduce((sum, [, n]) => sum + n, 0) / 2;
     let seen = 0;
     const body = sizes.find(([, n]) => (seen += n) >= half)?.[0] ?? 10;
     this.translation.value = { ...t, heading: body * 1.15 };
+  }
+
+  /** 翻訳できるPDF（本文）を表示しているか。 */
+  get translatable() {
+    return this.pdf.value !== null && this.files.value[this.file.value]?.role === "main";
+  }
+
+  /** 本文を、見ているページから訳す。押したときの処理の中で呼ぶ。 */
+  async translate() {
+    const [pdf, file] = [this.pdf.value, this.fileId];
+    if (!pdf || !file || this.job) return;
+    const job = (this.job = {});
+    const going = () => this.job === job;
+    this.translating.value = 0;
+    try {
+      const translator = await ready();
+      const list = await run("paragraphs", { doc: pdf.doc });
+      // 開いた後に、ほかの端末から届いた訳文
+      await this.loadTranslation();
+      if (!going()) return;
+      this.showTranslation.value = true;
+      if (this.shownTranslation.value) return;
+      const left = new Set([...list.keys()].filter((i) => isEnglish(list[i].source)));
+      if (left.size === 0) throw new Error(tr("translate.no_text"));
+      const empty = (p: Paragraph) => ({ ...p, parts: p.parts.map((x) => ({ ...x, text: "" })) });
+      this.putTranslation({ file, paragraphs: list.map(empty) });
+      const all = [...left].reduce((sum, i) => sum + list[i].source.length, 0);
+      let done = 0;
+      while (left.size > 0) {
+        const ahead = (i: number) => list[i].parts.some((p) => p.page >= this.page.value);
+        const waiting = [...left];
+        const i = waiting.find(ahead) ?? waiting[0];
+        left.delete(i);
+        const paragraph = list[i];
+        // 訳せなかった段落は、原文のままにする
+        paragraph.text = (await translator.translate(paragraph.source).catch(() => "")).trim();
+        const split = await run("split_paragraph", { paragraph });
+        if (!going()) return;
+        done += paragraph.source.length;
+        const t = this.translation.value!;
+        this.translation.value = { ...t, paragraphs: t.paragraphs.with(i, split) };
+        this.translating.value = Math.floor((done * 100) / all);
+      }
+      if (list.every((p) => !p.text)) throw new Error(tr("translate.failed"));
+      await run("save_translation", { paper: this.paper, file, paragraphs: list });
+      // 訳している間に、デスクトップ版の訳文が届いていれば、そちらを出す
+      await this.loadTranslation();
+    } catch (e) {
+      if (!going()) return;
+      this.dropTranslation();
+      fail(e);
+    } finally {
+      if (going()) this.job = this.translating.value = null;
+    }
+  }
+
+  /** 翻訳をやめる。途中の訳文は残さない。 */
+  stopTranslating() {
+    this.job = this.translating.value = null;
+    this.dropTranslation();
+  }
+
+  private dropTranslation() {
+    batch(() => {
+      this.translation.value = null;
+      this.showTranslation.value = false;
+    });
+    void this.loadTranslation();
   }
 
   /** 表示しているPDFの訳文。 */

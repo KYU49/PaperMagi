@@ -40,6 +40,7 @@ import {
   supported,
   tabs,
 } from "./state";
+import { preparing, titlesProgress, watchTitles } from "./translate";
 import { Button, composing, Icon, IconButton, Splitter, Switch } from "./ui";
 
 const sidebarWidth = signal(stored.sidebarWidth ?? 212);
@@ -108,6 +109,17 @@ const Tabs = () => (
   </div>
 );
 
+/** 裏で進んでいること。 */
+function runningText(): string | null {
+  if (preparing.value !== null) {
+    return tr("translate.preparing", { percent: Math.floor(preparing.value * 100) });
+  }
+  if (titlesProgress.value) return tr("translate.titles_running", { ...titlesProgress.value });
+  const p = progress.value;
+  if (!p) return null;
+  return p.all ? tr("folder.reading", { ...p }) : tr("folder.opening");
+}
+
 function Status() {
   const now = status.value;
   const s = now?.reader && now.reader !== active.value ? null : now;
@@ -124,12 +136,12 @@ function Status() {
       </div>
     );
   }
-  const p = progress.value;
-  if (!s && p && !opening.value) {
+  const running = opening.value ? null : runningText();
+  if (!s && running) {
     return (
       <div class="status">
         <div class="popup" role="status">
-          <span>{p.all ? tr("folder.reading", { ...p }) : tr("folder.opening")}</span>
+          <span>{running}</span>
         </div>
       </div>
     );
@@ -248,5 +260,6 @@ if (finishLogin()) {
   render(<div class="welcome muted">{tr("drive.finished")}</div>, root);
 } else {
   render(<App />, root);
+  watchTitles();
   void start();
 }
